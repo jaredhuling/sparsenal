@@ -1,0 +1,108 @@
+---
+title: "Coriell copy number"
+description: "Changes in DNA copy number along the genome for 15 cell strains with a known karyotype, estimated with fusion penalties and compared with DNAcopy."
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7.6, fig.height = 4, dpi = 120, message = FALSE, warning = FALSE)
+source("../_style.R")
+source("../../analysis/_common.R")
+source("_article.R")
+library(sparsenal)
+result <- read_results("coriell", "distant")
+```
+
+Many genetic conditions change the number of copies of a region of the genome. An array measures this number with noise at about 2,000 locations, and the task is to find the regions in which it differs from two. We use 15 cell strains whose changes are known from the karyotype ([Snijders et al., 2001](https://doi.org/10.1038/ng754)), so that the estimates can be compared with the truth. The fused lasso estimates a mean that is constant along the genome except at a few jumps.
+
+| Section | Content |
+|:-----------------|:-------------------------------------------------|
+| [Estimated copy number](#estimate) | One strain with a gain and a loss |
+| [Model and code](#model) | Fusion penalty within each chromosome |
+| [Comparison with the karyotype](#comparison) | Detected changes and errors for 15 strains, with DNAcopy |
+| [Correlated noise](#noise) | Estimate of the noise level and choice of $\lambda$ |
+
+```{r button, echo=FALSE}
+article_button()
+```
+
+## Estimated copy number {#estimate}
+
+```{r figure, fold="Code for the figure", eval=has_pkg("ggplot2"), fig.cap="Strain GM05296. Gray: log ratio of the strain to a normal reference at each location. Black: average ratio of each known region. Purple: fused lasso. Vertical lines separate the chromosomes."}
+library(ggplot2)
+shown <- transform(result$shown, location = seq_along(y))
+borders <- which(diff(shown$chromosome) != 0) + 0.5
+middle <- tapply(shown$location, shown$chromosome, mean)
+labeled <- c(1:12, 14, 16, 18, 20, 22)
+ggplot(shown, aes(location)) +
+  geom_vline(xintercept = borders, color = "grey90", linewidth = 0.3) +
+  geom_point(aes(y = y), size = 0.5, color = "grey72") +
+  geom_step(aes(y = mean), color = "grey10", linewidth = 1.1) +
+  geom_line(aes(y = fit), color = sn_color("fused_lasso")[[1]], linewidth = 0.7) +
+  scale_x_continuous(breaks = middle[as.character(labeled)], labels = labeled, expand = expansion(mult = 0.01)) +
+  coord_cartesian(ylim = c(-1.2, 1)) + labs(x = "Chromosome", y = "log2 ratio") + theme_sn(13) +
+  theme(panel.grid.major.x = element_blank(), panel.grid.minor = element_blank())
+```
+
+```{r checks, include=FALSE}
+total <- function(penalty, lag, s, v) { r <- result$scores; sum(r[r$penalty == penalty & (if (is.na(lag)) is.na(r$lag) else r$lag %in% lag) & r$s == s, v]) }
+rmse <- function(penalty, lag, s) { r <- result$scores; r <- r[r$penalty == penalty & (if (is.na(lag)) is.na(r$lag) else r$lag %in% lag) & r$s == s, ]; setNames(r$rmse, r$line) }
+jumps <- function(k) { b <- shown$fit[shown$chromosome == k]; max(abs(diff(b))) }
+stopifnot(jumps(10) > 0.3, jumps(11) > 0.5, all(sapply(setdiff(1:22, 10:11), jumps) < 0.1))
+wins <- sum(rmse("genlasso", 10, "lambda.1se") < rmse("dnacopy", NA, ""))
+```
+
+The strain has a gain on chromosome 10 and a loss on chromosome 11, and the fused lasso has large jumps only at the ends of these two regions. All other jumps are smaller than 0.1. For comparison, a third copy of a region increases the log ratio by at most $\log_2(3/2)\approx 0.58$, and the loss of one copy decreases it by up to 1.
+
+## Model and code {#model}
+
+Let $y_i$ be the log ratio at location $i$, in the order along the genome. Values far from those of all neighboring locations are first moved toward them by the function `smooth.CNA()` of the package DNAcopy, for all methods in this article. We minimize
+$$\frac12\sum_i (y_i-\beta_i)^2 + \lambda\sum_{i}\lvert\beta_{i+1}-\beta_i\rvert ,$$
+where the second sum is over neighboring locations on the same chromosome. The absolute value sets most of the differences to zero, so that $\beta$ is constant within regions. A matrix $D$ with one row for each difference defines the penalty, and leaving out the rows between chromosomes separates them.
+
+```{r fit, eval=FALSE}
+# y: log ratios of one strain; chromosome: chromosome of each location, both in genome order
+n <- length(y)
+same <- which(chromosome[-1] == chromosome[-n])
+D <- fusion_matrix_1d(n)[same, ]
+
+apart <- which(chromosome[1:(n - 10)] == chromosome[11:n])           # pairs of locations that are 10 apart
+sigma <- mad(y[apart + 10] - y[apart]) / sqrt(2)
+fit <- cv.sparsenal(NULL, y, penalty = "genlasso", D = D, method = "thin", sigma = sigma)
+copy_number <- coef(fit, s = "lambda.1se")
+```
+
+With `penalty = "genmcp"` large jumps are not shrunk. With one observation at each location, $\lambda$ cannot be chosen by leaving out locations. The option `method = "thin"` instead divides each observation into independent parts with the help of added noise ([Hyperparameter tuning](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html)), which requires the noise level `sigma`.
+
+## Comparison with the karyotype {#comparison}
+
+The 15 strains have `r total("dnacopy", NA, "", "true")` changes within chromosomes. A change is detected if the estimate has a jump at most two locations away from it. We compare the fits with circular binary segmentation, a widely used method for these data, in the package [DNAcopy](https://bioconductor.org/packages/DNAcopy) at its default settings ([Olshen et al., 2004](https://doi.org/10.1093/biostatistics/kxh008)).
+
+```{r table, fold="Code for the table"}
+rows <- list(c("genlasso", 10, "lambda.1se", "Fused lasso, lambda.1se"), c("genlasso", 10, "lambda.min", "Fused lasso, lambda.min"),
+             c("genmcp", 10, "lambda.1se", "Generalized MCP, lambda.1se"), c("dnacopy", NA, "", "DNAcopy"))
+cell <- function(r, v) total(r[1], as.numeric(r[2]), r[3], v)
+knitr::kable(data.frame(sapply(rows, `[`, 4), sapply(rows, cell, "detected"), sapply(rows, cell, "false_large"), sapply(rows, cell, "false"),
+                        sapply(rows, function(r) sprintf("%.3f", median(rmse(r[1], as.numeric(r[2]), r[3]))))),
+             align = "lrrrr", col.names = c("Method", paste("Detected, of", total("dnacopy", NA, "", "true")), "Large false jumps", "All false jumps", "Median error"),
+             caption = "Totals over 15 strains. Large false jumps exceed two standard deviations of the noise. The error is the root mean squared difference from the average ratio of each known region.")
+```
+
+```{r table-checks, include=FALSE}
+stopifnot(total("genlasso", 10, "lambda.1se", "detected") == 18, total("dnacopy", NA, "", "detected") == 17,
+          total("genlasso", 10, "lambda.1se", "false_large") <= 2, total("dnacopy", NA, "", "false_large") > 20,
+          median(rmse("genlasso", 10, "lambda.1se")) < median(rmse("dnacopy", NA, "")), wins >= 9, wins <= 11,
+          total("genlasso", 1, "lambda.1se", "false") > 3 * total("genlasso", 10, "lambda.1se", "false"),
+          median(rmse("genlasso", 1, "lambda.1se")) > median(rmse("dnacopy", NA, "")))
+```
+
+The fused lasso at `lambda.1se` detects one change more than DNAcopy, has almost no large false jumps, and has a smaller error in `r wins` of the 15 strains. The additional change is a loss of only two locations at the end of a chromosome. No method detects a loss at a single location, which cannot be distinguished from an outlier. The fused lasso has more small jumps than DNAcopy. They arise where the measurements drift slowly within a region, and most of them would be removed by ignoring jumps below a fixed size.
+
+## Correlated noise {#noise}
+
+The measurements at neighboring locations are positively correlated in these data. The default estimate of the noise level uses differences between neighbors, which are then too small, and the selected $\lambda$ is too small as well. We therefore estimate the noise level from locations that are 10 apart. This increases the estimate by a median of `r with(result$scores, round(100 * (median(sigma[which(lag == 10 & s == "lambda.1se" & penalty == "genlasso")] / sigma[which(lag == 1 & s == "lambda.1se" & penalty == "genlasso")]) - 1)))` percent. With the default estimate, the fused lasso at `lambda.1se` has `r format(total("genlasso", 1, "lambda.1se", "false"), big.mark = ",")` false jumps in place of `r total("genlasso", 10, "lambda.1se", "false")`, and a median error of `r sprintf("%.3f", median(rmse("genlasso", 1, "lambda.1se")))`.
+
+The use of distant locations was introduced after the default had given too many jumps for these strains. The distance of 10 was the only one that we tried, and it does not depend on the karyotype, but the results for these strains are not an independent evaluation of it. For a new array, the noise level can also be estimated from replicate measurements.
+
+```{r scripts, echo=FALSE}
+article_script()
+```

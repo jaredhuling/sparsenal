@@ -1,0 +1,129 @@
+---
+title: "Bullet Cluster X-ray image"
+description: "Reconstruction of an X-ray image from photon counts with a fusion penalty for Poisson data, and the location of the sharp edge of a gas cloud."
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 8.4, fig.height = 2.7, dpi = 130, message = FALSE, warning = FALSE)
+source("../_style.R")
+source("../../analysis/_common.R")
+source("_article.R")
+library(sparsenal)
+result <- read_results("bullet-cluster", "summary")
+```
+
+The Bullet Cluster is a pair of colliding clusters of galaxies. A cloud of gas, called the bullet, has a sharp boundary, and the first X-ray observation of the Chandra observatory was short, so that most pixels of the image have at most two photons. Can the boundary be located from this observation alone? Nine later observations with a total of `r with(read.csv("data/bullet-cluster/observations.csv"), round(sum(livetime[-1]) / livetime[1]))` times the observing time show the true position. We estimate the image with a penalty that joins neighboring pixels into regions of equal brightness, and compare it with a smoothed image.
+
+| Section | Content |
+|:-----------------|:-------------------------------------------------|
+| [Estimated images](#images) | Short observation, two estimates, and later observations |
+| [Model and code](#model) | Poisson counts with a fusion penalty on neighboring pixels |
+| [Position of the edge](#edge) | Brightness along the direction of motion |
+| [Prediction of the later counts](#prediction) | Errors for the image and for the region of the edge |
+
+```{r button, echo=FALSE}
+article_button()
+```
+
+## Estimated images {#images}
+
+```{r data, fold="Code for the data and the smoothed image", eval=has_pkg("ggplot2")}
+library(ggplot2)
+observations <- read.csv("data/bullet-cluster/observations.csv")
+counts <- read.csv("data/bullet-cluster/counts.csv.gz")
+exposure <- read.csv("data/bullet-cluster/exposure.csv.gz")
+columns <- sprintf("obs%05d", observations$obsid)
+first <- counts[[columns[1]]]; first_time <- exposure[[columns[1]]]
+later <- rowSums(counts[columns[-1]]); later_time <- rowSums(exposure[columns[-1]])
+
+smoothed <- function(counts, time, h, N = 150) {          # Gaussian kernel with standard deviation of h pixels
+  K <- outer(1:N, 1:N, function(i, j) dnorm(i - j, sd = h))
+  as.vector((K %*% matrix(counts, N) %*% t(K)) / (K %*% matrix(time, N) %*% t(K)))
+}
+images <- list("Short observation" = first / first_time, "Kernel smoother" = smoothed(first, first_time, result$kernel$h_held),
+               "Fused lasso" = exp(result$tv554$map_selected), "Nine later observations" = later / later_time)
+```
+
+```{r figure, fold="Code for the images", eval=has_pkg("ggplot2"), fig.cap="Photons per second and pixel on a logarithmic scale. The kernel smoother and the fused lasso use the short observation only. The white line in the last image is the sector that is used below, and distances are in arcseconds."}
+limits <- range(log10(images[[4]][images[[4]] > 0]))
+long <- do.call(rbind, lapply(names(images), function(k) data.frame(west = counts$west, north = counts$north, panel = k,
+  value = pmin(pmax(log10(images[[k]]), limits[1]), limits[2]))))
+long$panel <- factor(long$panel, names(images))
+sector <- result$sector
+arc <- function(r, angle) data.frame(west = sector$center[["west"]] + r * cos(angle * pi / 180), north = sector$center[["north"]] + r * sin(angle * pi / 180))
+half <- sector$half_angle
+outline <- rbind(arc(sector$r[1], -half), arc(sector$r[2], seq(-half, half, 2)), arc(sector$r[1], half))
+outline$panel <- factor(names(images)[4], names(images))
+ggplot(long, aes(west, north)) + geom_raster(aes(fill = value)) + geom_path(data = outline, color = "white", linewidth = 0.4) +
+  facet_wrap(~panel, nrow = 1) + scale_fill_viridis_c(option = "inferno", guide = "none", na.value = "black") +
+  coord_equal(expand = FALSE) + labs(x = NULL, y = NULL) + theme_sn(12)
+```
+
+In the estimate with the fused lasso, the bullet on the right has a sharp boundary, and the faint part of the image consists of a few large regions. The kernel smoother averages over the same area in each part of the image. The boundary is therefore blurred, and the faint part has many local maxima that are absent from the later observations.
+
+## Model and code {#model}
+
+The count $y_i$ of pixel $i$ has the Poisson mean $e_i\exp(\beta_0+\beta_i)$, where $e_i$ is the time during which the pixel was observed. We minimize
+$$\sum_i\{\mu_i-y_i\log\mu_i\} + \lambda\sum_{i\sim j}\lvert\beta_i-\beta_j\rvert ,\qquad \mu_i=e_i\exp(\beta_0+\beta_i),$$
+where the second sum is over the `r format(result$meta$n_edges, big.mark = ",")` pairs of adjacent pixels. Most of these differences are zero, so that the image consists of regions with a constant brightness, whose number and shape are determined by the data and $\lambda$.
+
+```{r fit, eval=FALSE}
+N <- 150
+pixel <- matrix(1:N^2, N, N)
+neighbors <- rbind(cbind(c(pixel[-N, ]), c(pixel[-1, ])), cbind(c(pixel[, -N]), c(pixel[, -1])))
+D <- graph_diff_matrix(neighbors, N^2)
+fit <- cv.sparsenal(NULL, first, family = "poisson", penalty = "genlasso", D = D, offset = log(first_time),
+                    nlambda = 30, lambda.min.ratio = 0.01)
+```
+
+The value of $\lambda$ is chosen from the short observation alone. The photons of each pixel are divided at random into five parts, and each part is predicted from the others ([Hyperparameter tuning](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html)).
+
+The data are ten public observations from the [Chandra Data Archive](https://cxc.harvard.edu/cda/), with photons between 0.8 and 4 keV in pixels of 2 arcseconds. The first observation is from 2000 and has `r format(sum(first), big.mark = ",")` photons in the `r format(result$meta$p, big.mark = ",")` pixels. This research has made use of data obtained from the Chandra Data Archive provided by the Chandra X-ray Center (CXC).
+
+## Position of the edge {#edge}
+
+```{r profile, fold="Code for the figure", eval=has_pkg("ggplot2"), fig.width=7.4, fig.height=4, fig.cap="Average brightness in the sector as a function of the distance from the brightest point of the bullet. Points: later observations, with intervals of two standard errors. Lines: estimates from the short observation."}
+distance <- sqrt((counts$west - sector$center[["west"]])^2 + (counts$north - sector$center[["north"]])^2)
+angle <- atan2(counts$north - sector$center[["north"]], counts$west - sector$center[["west"]]) * 180 / pi
+inside <- abs(angle) <= half & distance >= sector$r[1] & distance <= sector$r[2]
+bin <- cut(distance[inside], seq(sector$r[1], sector$r[2], by = 3), include.lowest = TRUE)
+middle <- seq(sector$r[1] + 1.5, sector$r[2] - 1.5, by = 3)
+time <- tapply(later_time[inside], bin, sum)
+profile <- function(rate) as.vector(tapply(rate[inside] * later_time[inside], bin, sum) / time)
+total <- function(rate) sum(later) / sum(rate * later_time)        # same total number of photons
+seen <- as.vector(tapply(later[inside], bin, sum))
+lines <- rbind(data.frame(distance = middle, rate = profile(images[[3]]) * total(images[[3]]), method = "Fused lasso"),
+               data.frame(distance = middle, rate = profile(images[[2]]) * total(images[[2]]), method = "Kernel smoother"))
+points <- data.frame(distance = middle, rate = seen / as.vector(time), se = sqrt(seen) / as.vector(time))
+colors <- c("Fused lasso" = sn_color("fused_lasso")[[1]], "Kernel smoother" = "grey35")
+ggplot(points, aes(distance, rate)) +
+  geom_step(data = transform(lines, distance = distance - 1.5), aes(color = method, linetype = method), linewidth = 0.9) +
+  geom_pointrange(aes(ymin = rate - 2 * se, ymax = rate + 2 * se), size = 0.2, color = "grey15") +
+  scale_y_log10() + scale_color_manual(values = colors, name = NULL) +
+  scale_linetype_manual(values = c("Fused lasso" = "solid", "Kernel smoother" = "42"), name = NULL) + theme_sn(13) +
+  labs(x = "Distance (arcseconds)", y = "Photons per second and pixel") + theme(legend.position = c(0.72, 0.85), legend.background = element_blank(),
+                                                                           legend.key.width = unit(2.2, "lines"))
+```
+
+```{r checks, include=FALSE}
+fall <- function(v) v[seq_len(length(v) - 2)] / v[-(1:2)]
+f <- list(later = fall(points$rate), tv = fall(lines$rate[lines$method == "Fused lasso"]), kernel = fall(lines$rate[lines$method == "Kernel smoother"]))
+k <- which.max(f$later)
+held <- result$tv554$held; i <- result$tv554$index; kh <- result$kernel$held; ih <- which(kh$h == result$kernel$h_held)
+gain <- 100 * (held$overall[i] / kh$overall[ih] - 1)
+s <- result$sector$sensitivity; west <- s$type == "center" & grepl("^center \\+10 W", s$label)
+stopifnot(which.max(f$tv) == k, f$tv[k] > 3, f$later[k] > 3, max(f$kernel) < 2, gain > 0.5, gain < 1.5, all(kh$sector > held$sector[i]),
+          all(s$kernel_held[west] < s$tv[west]), result$tv554$selected_certified, held$regions[i] > 100)
+```
+
+Between `r middle[k]` and `r middle[k] + 6` arcseconds the brightness in the later observations falls by a factor of `r one(f$later[k])`. The estimate with the fused lasso has its steepest decrease at the same place, by a factor of `r one(f$tv[k])`. In the smoothed image the decrease over any 6 arcseconds is at most by a factor of `r one(max(f$kernel))`. The boundary can thus be located from the short observation with the fused lasso, at the position known from [Markevitch et al. (2002)](https://doi.org/10.1086/339619).
+
+## Prediction of the later counts {#prediction}
+
+We also compare how well the two images predict the photon counts of the later observations, with the Poisson deviance as the measure of error. In the sector that contains the edge, the deviance of the fused lasso is smaller than that of the kernel smoother at each bandwidth. Over the whole image, the kernel smoother has a deviance that is `r one(gain)` percent smaller, because most of the image changes gradually and has no edges. The bandwidth of the smoother was chosen with the later observations, which gives it an advantage.
+
+The sector was chosen after a first comparison had been seen, and the result for it depends on its position. The fused lasso has the smaller deviance when the sector is widened, narrowed or moved north, south or east by 10 arcseconds, and the larger one when it is moved west by 10 arcseconds, where the edge is no longer inside it. The advantage of the fusion penalty is therefore limited to the neighborhood of a sharp edge.
+
+```{r scripts, echo=FALSE}
+article_script()
+```

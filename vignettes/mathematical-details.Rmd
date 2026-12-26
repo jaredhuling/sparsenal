@@ -1,0 +1,1400 @@
+---
+title: "Mathematical details: models, certificates and algorithms"
+description: "The optimization problem for each penalty, the optimality certificate, the algorithm common to most penalties, the semismooth Newton augmented Lagrangian method, and the details for generalized linear, Cox, multi-response, robust and nonconvex models."
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    toc_depth: 2
+vignette: >
+  %\VignetteIndexEntry{Mathematical details: models, certificates and algorithms}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+<!-- Use MathJax's TeX web fonts: locally installed STIX fonts can lack the script letters of \mathcal{A}, which then show as empty boxes. -->
+<script type="text/x-mathjax-config">
+MathJax.Hub.Config({ "HTML-CSS": { availableFonts: [], preferredFont: null, webFont: "TeX" } });
+</script>
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
+                      fig.height = 4.5, dpi = 120)
+source("_style.R")
+```
+
+<style>
+body { box-sizing: border-box; width: 100%; max-width: 900px; padding: 0 1.25em; font-size: 16px; line-height: 1.55; }
+#TOC { width: auto; max-width: 100%; margin-left: 0; }
+table, pre { display: block; max-width: 100%; overflow-x: auto; }
+img { max-width: 100%; height: auto; margin: 0; }
+p code, td code, li code { white-space: normal; overflow-wrap: anywhere; }
+a:focus-visible, summary:focus-visible { outline: 2px solid #006c77; outline-offset: 2px; }
+
+h2 { margin-top: 2em; border-bottom: 1px solid #bfd5dc; padding-bottom: .35em; }
+h3 { color: #174b5b; margin-top: 1.7em; }
+.math.display, .MathJax_Display { overflow-x: auto; overflow-y: hidden; padding: .3em 0; }
+</style>
+
+The lasso, the group lasso, the fused lasso and their nonconvex counterparts are usually presented as separate methods, each with its own optimality conditions and its own algorithm. Most of them have a common form, however. Each penalty is a function of the sizes of certain linear combinations of the coefficients, such as single coefficients, groups of coefficients or differences between neighboring coefficients, and in the solution some of these combinations are exactly zero. In this article we use the common form to describe the penalties in sparsenal together.
+
+This has two advantages. The first concerns the accuracy of a fitted model. A numerical solution is always approximate, and it is natural to ask how far its objective is from the minimum. For the convex penalties we derive an upper bound on this difference that can be computed without knowing the minimum. The second concerns the computation. Once it is known which combinations are zero, the remaining problem is smooth and usually has few parameters, so that a few steps of Newton's method solve it. Most of the penalties can therefore be fitted with the same algorithm, which alternates between solving this smaller problem and revising the set of combinations that are zero.
+
+Sections 1 and 2 define the notation and the optimization problems. We derive the bound for a general penalty in Section 3 and the algorithm in Section 4. Section 5 describes a dual method for problems in which the smaller problem is not readily accessible. Sections 6 to 9 then give the results that are specific to each penalty and model, and a reader who is interested in one of them can turn to it after Sections 3 and 4. Section 10 describes the sequence of $\lambda$ values, and Section 11 lists the algorithm used in each case.
+
+| Section | Content |
+|:--|:--|
+| [1. Notation](#notation) | Symbols, the working scale and the residual |
+| [2. Optimization problems](#optimization-problems) | Loss functions, penalties and their scaling |
+| [3. Optimality conditions and certificates](#optimality-conditions-and-certificates) | Stationarity, the duality gap and the reported fields |
+| [4. The active-set Newton algorithm](#active-set-newton) | The steps common to most penalties |
+| [5. The semismooth Newton augmented Lagrangian method](#ssnal) | The dual problem and its Newton system |
+| [6. Convex penalties](#convex-penalties) | Lasso, elastic net, groups, differences and sign constraints |
+| [7. Generalized linear models](#generalized-linear-models) | Newton steps, links with a restricted domain |
+| [8. Other loss functions](#other-losses) | Cox, multi-response and Huber regression |
+| [9. Nonconvex penalties](#nonconvex-penalties) | MCP, the spike-and-slab lasso and TWIN |
+| [10. The solution path](#solution-path) | The largest value of $\lambda$, starting values and stopping rules |
+| [11. Default algorithms](#default-algorithms) | The algorithm used for each penalty and family |
+
+The companion article [Computational details](https://jaredhuling.github.io/sparsenal/articles/computational-details.html) explains how a path with many predictors is computed quickly. It is not needed to understand the estimates or their accuracy.
+
+## 1. Notation {#notation}
+
+```{r notation, child = "notation.md"}
+```
+
+**The working scale.** Penalties differ in the scale on which they are applied. The lasso and the group penalties compare coefficients of different predictors, so the predictors are standardized by default. A penalty on differences $D\beta$ usually concerns coefficients that already have the same units, such as the effects at neighboring time points, and it is applied in these units. To describe both cases with one set of symbols, $X$, $y$ and $\beta$ denote the design, the response and the coefficients *on the scale where the penalty is applied*, except where the original scale is mentioned explicitly. For a Gaussian response, the intercept, the observation weights and the constant $c$ are absorbed into $X$ and $y$ as well, so that the objective is
+
+$$
+F(\beta)=\tfrac12\lVert y-X\beta\rVert_2^2+P_\lambda(\beta).
+$$
+
+To see what this means for the lasso, let $x^{\rm raw}_{ij}$ and $y^{\rm raw}_i$ be the original data, $\bar x_j$ and $\bar y$ their weighted means, and $\mathrm{sd}_j$ the weighted standard deviation of predictor $j$ with divisor $n$. Then
+
+$$
+X_{ij}=\sqrt{\tfrac{w_i}{n}}\;\frac{x^{\rm raw}_{ij}-\bar x_j}{\mathrm{sd}_j},\qquad
+y_i=\sqrt{\tfrac{w_i}{n}}\;(y^{\rm raw}_i-\bar y),
+$$
+
+and each column of $X$ has norm one. The coefficients returned to the user are $\beta_j/\mathrm{sd}_j$, and the intercept is $\bar y-\sum_j\bar x_j\beta_j/\mathrm{sd}_j$.
+
+**The residual.** The results of the following sections hold for several loss functions, and the residual vector connects them. Throughout, $r$ is the negative derivative of the loss with respect to the linear predictor,
+
+$$
+r=-\nabla_\eta L(\eta).
+$$
+
+For the Gaussian model on the working scale this is the usual residual $r=y-X\beta$. For the other models it plays the same role. In a logistic regression, for example, $r_i$ is a multiple of $y_i-\hat\mu_i$. By the chain rule the negative gradient of the loss with respect to $\beta$ is $X^\top r$ in all of these models, and $X_j^\top r$ is called the *score* of predictor $j$.
+
+## 2. Optimization problems {#optimization-problems}
+
+### Loss functions
+
+For the generalized linear models we measure the fit by the deviance, which equals twice the difference between the largest possible log likelihood and that of the model, up to the dispersion. The loss is a multiple of the deviance,
+
+$$
+L(\beta_0,\beta)=\frac{c}{2}\sum_{i=1}^n w_i\,d(y_i,\mu_i).
+$$
+
+For penalties on coefficients $c=1/n$, and the observation weights are rescaled to sum to $n$. For penalties on $D\beta$ we have $c=1$ and the weights are used as given. Since $\lambda$ balances the loss against the penalty, its numerical value depends on these scales. The same number can thus correspond to very different amounts of shrinkage for the two kinds of penalty, and values of $\lambda$ should not be compared between them. The losses for [Cox, multi-response and Huber regression](#other-losses) are given in Section 8.
+
+### Penalties {#penalties}
+
+Except for the spike-and-slab lasso, each penalty is a sum of terms that depend on the size of one block of linear combinations of the coefficients,
+
+$$
+P_\lambda(\beta)=\sum_{g}p_g\bigl(\lVert D_g\beta\rVert_2\bigr),
+$$
+
+where the matrix $D_g$ defines block $g$ and $p_g$ is a function of the size of the block with $p_g(0)=0$ and a positive slope at zero. The statistical behavior of the penalty follows from two choices, which can be made separately. The matrices $D_g$ determine *what* can be zero and hence which structure the estimate can have. The function $p_g$ determines how strongly the nonzero blocks are shrunk.
+
+| Choice of $D_g$ | What a zero block means | Convex penalty |
+|:--|:--|:--|
+| One row of the identity | A coefficient is zero | Lasso |
+| Several rows of the identity | All coefficients of a group are zero | Group lasso |
+| One difference $\beta_j-\beta_k$ | Two coefficients are equal | Fused lasso |
+| One second difference $\beta_{j+2}-2\beta_{j+1}+\beta_j$ | Three coefficients lie on a line | Trend filtering |
+| The same difference in several series | The series have no change at that location | Group fused lasso |
+
+For the convex penalties $p_g(t)=\lambda w_gt$, so that the amount of shrinkage does not depend on the size of the block. The nonconvex penalties use a function $p_g$ that levels off or decreases, which reduces the shrinkage of large blocks. They are defined in [Section 9](#nonconvex-penalties). The following table gives the objective for each value of the argument `penalty`. In the column of families, GLM denotes the generalized linear models and links listed by `sparsenal_capabilities()`.
+
+| `penalty` | $c$ | $P_\lambda(\beta)$ | Families |
+|:--|:--|:--|:--|
+| `"lasso"` | $1/n$ | $\lambda \sum_j f_j\lvert\beta_j\rvert$ | GLM, Cox; for several responses see [Section 8](#multi-response-gaussian-model) |
+| `"group"`, `"sgl"` | $1/n$ | $\lambda[\alpha\lVert\beta\rVert_1 + (1-\alpha)\sum_g w_g \lVert \beta_g \rVert_2]$, with $\alpha=0$ for `"group"` | GLM, Cox |
+| `"genlasso"` | $1$ | $\lambda(\kappa \lVert\beta\rVert_1 + \lVert D\beta\rVert_1)$ | GLM, Cox |
+| `"groupfused"` | $1$ | $\lambda \sum_g w_g \lVert (D\beta)_g \rVert_2$ | Gaussian, binomial logit, Poisson log, Cox |
+| `"mcp"` | $1/n$ | $\sum_j \mathrm{MCP}(\lvert\beta_j\rvert; \lambda f_j, \gamma)$ | GLM, Cox |
+| `"groupmcp"` | $1/n$ | $\sum_g \mathrm{MCP}(\lVert\beta_g\rVert_2; \lambda w_g, \gamma)$ | GLM, Cox |
+| `"genmcp"` | $1$ | $\sum_\ell n_X\,\mathrm{MCP}(\lvert (D\beta)_\ell\rvert; \lambda/n_X, \gamma)$ | GLM, Cox |
+| `"groupfusedmcp"` | $1$ | $\sum_g n_X\,\mathrm{MCP}(\lVert (D\beta)_g\rVert_2; \lambda w_g/n_X, \gamma)$ | Gaussian, binomial logit, Poisson log, Cox |
+| `"ssl"` | $1/n$ | $\frac1n\sum_j \mathrm{pen}(\beta_j)$, indexed by the spike rate $\lambda_0$ | GLM |
+| `"twin.a"`, `"twin.b"` | $1/n$ | $\lambda\sum_j f_j\,\rho(\lvert\beta_j\rvert)$ | GLM, Cox (`"twin.b"`) |
+| `"grouptwin.a"`, `"grouptwin.b"` | $1/n$ | $\lambda\sum_g w_g\,\rho(\lVert\beta_g\rVert_2)$ | Gaussian |
+| `"gentwin.*"`, `"groupfusedtwin.*"` | $1$ | $\lambda\sum_g w_g\,\rho(\lVert (D\beta)_g\rVert_2)$, with $\tau$ in the units of $D\beta$ | Gaussian with `x = NULL`; `"groupfusedtwin.*"` also with a design for overlapping groups |
+
+Here $f_j\ge0$ is the penalty factor of predictor $j$ (argument `penalty.factor`), equal to one by default. The finite factors are rescaled to have mean one, and a predictor with $f_j=0$ is not penalized. For a response that is not Gaussian, the parameter $\gamma$ of `"mcp"` and `"groupmcp"` is by default divided by the average curvature of the loss, as explained in [Section 9](#mcp). The constant
+
+$$
+n_X=\frac{1}{p}\lVert X\rVert_F^2
+$$
+
+is the mean squared norm of the columns of the design, so that $n_X=1$ when each coefficient has one observation of its own (`x = NULL`) and $n_X=n$ when the columns have mean square one. It appears in the penalties on $D\beta$ because the default concavity of the MCP is meant for columns of norm one. [Section 9](#differences-mcp) gives the reason.
+
+### Constant and linear trends {#a-constant-mean-and-a-linear-trend}
+
+A small example illustrates how $D$ determines the structure of the estimate. Let $\beta_j$ be the mean at time $j$ for $p$ equally spaced times. If every first difference $\beta_{j+1}-\beta_j$ is zero, the mean is constant. If every second difference $\beta_{j+2}-2\beta_{j+1}+\beta_j$ is zero, successive slopes are equal and $\beta_j$ is linear in $j$. The two fits below use the same observations and the same function, and only the rows of $D$ differ. Each panel shows the fit at the largest value of $\lambda$ on its path, at which all differences are zero.
+
+```{r difference-fits}
+library(sparsenal)
+visit <- 1:24
+response <- 3 + 0.18 * visit + sin(visit / 2) + 0.3 * cos(2 * visit)
+fit_order <- function(k) {
+  D <- diff(diag(length(visit)), differences = k)
+  sparsenal(NULL, response, D = D, penalty = "groupfused",
+            d.groups = seq_len(nrow(D)), nlambda = 5)
+}
+constant <- fit_order(1)
+linear <- fit_order(2)
+```
+
+```{r difference-check, include=FALSE}
+stopifnot(constant$certified[1], linear$certified[1],
+          max(abs(constant$beta[, 1] - mean(response))) < 1e-5,
+          max(abs(linear$beta[, 1] - fitted(lm(response ~ visit)))) < 1e-5)
+```
+
+```{r difference-figure, echo=FALSE, fig.width=8, fig.height=3.6, fig.alt="The same 24 observations with a horizontal mean on the left and an increasing least squares line on the right."}
+local({
+  old <- par(mfrow = c(1, 2), mar = c(4, 4, 2.6, 0.7), las = 1)
+  on.exit(par(old))
+  for (k in 1:2) {
+    fit_k <- list(constant, linear)[[k]]
+    plot(visit, response, pch = 16, col = "#697887", bty = "l",
+         xlab = "Visit", ylab = "Response", ylim = range(response, linear$beta[, 1]),
+         main = c("First differences", "Second differences")[k])
+    lines(visit, fit_k$beta[, 1], lwd = 3, col = "#0B5394", lty = k)
+    legend("topleft", c("Overall mean", "Least squares line")[k],
+           bty = "n", col = "#0B5394", lwd = 3, lty = k)
+  }
+})
+```
+
+### Direct and latent penalties for overlapping groups {#two-penalties-for-overlapping-groups}
+
+When groups share coefficients, there are two different ways to define a group penalty, and they select different sets of predictors. Suppose the groups are $\{1,2\}$ and $\{2,3\}$, with unit weights. The *direct* penalty is
+
+$$
+\lambda\Bigl\{\sqrt{\beta_1^2+\beta_2^2}+\sqrt{\beta_2^2+\beta_3^2}\Bigr\}.
+$$
+
+Both terms contain the same coefficient $\beta_2$. If either group is zero, $\beta_2=0$, so the set of zero coefficients is a union of groups. In `sparsenal()` this penalty is requested with a list of groups and `overlap = "direct"`. As a penalty on $D\beta$, its matrix has four rows, which select the coefficients $1,2,2,3$ in that order. The function `overlap_group_matrix()` returns this matrix for use with `penalty = "groupfused"`, which applies the penalty in the original units of the predictors.
+
+The *latent* penalty of Obozinski, Jacob and Vert (2011) is the default for a list of groups (`overlap = "latent"`). It divides the shared coefficient into two parts, one for each group,
+
+$$
+\lambda\min_{a+b=\beta_2}
+\Bigl\{\sqrt{\beta_1^2+a^2}+\sqrt{b^2+\beta_3^2}\Bigr\}.
+$$
+
+If the first group is zero, $\beta_2$ can still be nonzero through the second, so the set of *nonzero* coefficients is a union of groups. For $\beta=(0,1,0)^\top$ the direct penalty is $2\lambda$ and the latent penalty is $\lambda$. For the sparse group lasso with overlapping groups, the additional $\ell_1$ penalty applies to the separate parts.
+
+
+## 3. Optimality conditions and certificates {#optimality-conditions-and-certificates}
+
+The coefficients returned by an iterative algorithm are an approximation to the minimizer of the objective. The size of the last step is not a reliable measure of the remaining error, because an algorithm that converges slowly also takes small steps. The package therefore evaluates each solution against the original problem, using two quantities. One measures how closely the solution satisfies the optimality conditions. The other, which is available for convex problems, is an upper bound on the amount by which the objective could still be reduced. The following fields of a fitted object contain these quantities for each $\lambda$.
+
+| Field of the fit | Meaning at a given $\lambda$ |
+|:--|:--|
+| `kkt` | Relative violation of the optimality (or stationarity) equations |
+| `gap` | Relative bound on the excess of the objective over its minimum, for convex problems |
+| `local_gap` | The same bound for a convex approximation of a nonconvex problem at the returned point |
+| `certified` | Whether all required checks passed at the tolerance `tol` ($10^{-6}$ by default) |
+| `polished` | Whether a refinement step replaced the original solution, on paths that record it |
+
+It is important to recognize that these fields concern the numerical solution of the stated problem, and that prediction error and sampling variability are separate questions. Moreover, when several coefficient vectors minimize the objective, a gap of zero identifies one of them but does not show that it is the only one.
+
+### Optimality conditions {#stationarity-and-complementarity}
+
+We begin with the conditions that characterize an exact solution, since both quantities are derived from them. Consider the convex penalties
+
+$$
+P_\lambda(\beta)=\lambda\sum_g w_g\lVert D_g\beta\rVert_2 .
+$$
+
+The lasso has $D=I$ with one coefficient per block, the group lasso has one block per group, and the sparse group lasso and the generalized lasso with $\kappa>0$ are obtained by stacking the rows of two such matrices. The Euclidean norm has the representation $\lambda w_g\lVert v\rVert_2=\max\{z_g^\top v:\lVert z_g\rVert_2\le\lambda w_g\}$. The vector $z_g$ is a *dual variable* for block $g$. At a nonzero block the maximum is attained at a single point, the vector of length $\lambda w_g$ in the direction of $D_g\beta$. At a zero block every vector in the ball attains it.
+
+The coefficients $\beta$ and the unpenalized intercept minimize $F=L+P_\lambda$ if and only if there is a vector $z$ with
+
+$$
+\mathbf 1^\top r=0,\qquad X^\top r=D^\top z,\qquad \lVert z_g\rVert_2\le\lambda w_g,\qquad z_g^\top D_g\beta=\lambda w_g\lVert D_g\beta\rVert_2\quad\text{for all }g .
+$$
+
+These are the Karush-Kuhn-Tucker (KKT) conditions. The first two equations state that the derivative of the loss is balanced by the derivative of the penalty. The last one, called complementarity, states that $z_g$ is a maximizer in the representation above. For the lasso the conditions reduce to
+
+$$
+X_j^\top r=\lambda f_j\operatorname{sign}(\beta_j)\ \text{ if }\beta_j\ne0,\qquad
+\lvert X_j^\top r\rvert\le\lambda f_j\ \text{ if }\beta_j=0 .
+$$
+
+In other words, a predictor is selected only if its inner product with the residuals is as large as the penalty permits, and all selected predictors have this property in common.
+
+### The duality gap {#an-objective-bound-from-weak-duality}
+
+At an approximate solution the conditions above hold only approximately, and the size of the violation does not directly show how much the objective exceeds its minimum. We now derive a bound on this excess that is valid at any $\beta$. The idea is to find a number that the objective cannot fall below, whatever the coefficients. The difference between the objective at the returned coefficients and this number then bounds the excess. Let $L^*(v)=\sup_\eta\{v^\top\eta-L(\eta)\}$ denote the convex conjugate of the loss as a function of the linear predictor $\eta=o+\beta_0\mathbf 1+X\beta$.
+
+**Proposition 1.** Suppose $L$ is convex and the vectors $u$ and $z$ satisfy
+
+$$
+\mathbf 1^\top u=0,\qquad X^\top u=D^\top z,\qquad \lVert z_g\rVert_2\le\lambda w_g\ \text{ for all }g .
+$$
+
+Then for every $(\beta_0,\beta)$
+
+$$
+F(\beta_0,\beta)\ \ge\ B(u)=-L^*(-u)-u^\top o ,
+$$
+
+and consequently
+
+$$
+F(\beta_0,\beta)-\min F\ \le\ G=\bigl\{L(\eta)+L^*(-u)+u^\top\eta\bigr\}+\bigl\{P_\lambda(\beta)-u^\top X\beta\bigr\},
+$$
+
+where both terms in braces are nonnegative.
+
+**Proof.** The definition of the conjugate gives $L^*(-u)\ge-u^\top\eta-L(\eta)$, so the first brace is nonnegative and $L(\eta)\ge-L^*(-u)-u^\top\eta$. The bounds on $z$ give $P_\lambda(\beta)\ge z^\top D\beta=u^\top X\beta$, so the second brace is nonnegative. Adding the two inequalities gives $F\ge-L^*(-u)-u^\top(\eta-X\beta)$, and $u^\top(\eta-X\beta)=u^\top o+\beta_0u^\top\mathbf 1=u^\top o$. The bound $G$ is $F(\beta_0,\beta)-B(u)$, with $u^\top o$ written as $u^\top\eta-u^\top X\beta$.
+
+The number $G$ is the *duality gap*. Because it depends only on the returned coefficients and on a vector $u$ that we can choose, it can be computed although the minimum is unknown. Any $u$ that satisfies the constraints gives a valid bound, but only a suitable choice gives a small one. At an exact solution we can take $u=r$ and the dual vector $z$ from the KKT conditions. The first brace is then zero, because $-r=\nabla L(\eta)$ gives equality in the definition of the conjugate, and the second is zero by complementarity. The bound is therefore attained at the solution, and near the solution a vector $u$ close to $r$ yields a small gap. For the lasso, Osborne, Presnell and Turlach (2000b) derived the dual problem and noted that the gap can be used to check a solution.
+
+For the Gaussian model on the working scale, $L^*(-u)=\tfrac12\lVert u\rVert_2^2-y^\top u$, and the gap is
+
+$$
+G=\tfrac12\lVert r-u\rVert_2^2+\sum_g\bigl\{\lambda w_g\lVert D_g\beta\rVert_2-z_g^\top D_g\beta\bigr\}.
+$$
+
+The first term measures how far the residual must be moved to satisfy the constraints, and the remaining terms measure the violation of complementarity in each block.
+
+The field `gap` is $G/F(\beta)$. If it is at most $\epsilon<1$, then $F(\beta)\le\min F/(1-\epsilon)$, so that the objective exceeds its minimum by a fraction of about $\epsilon$.
+
+### Construction of the dual vector {#dual-vector}
+
+This suggests using $u=r$. At an approximate solution, however, $r$ usually violates some of the constraints in Proposition 1 slightly, and the bound is then not valid. We therefore modify $r$ as little as possible so that all constraints hold. The appropriate modification depends on $D$.
+
+**Penalties on coefficients.** For the lasso, the constraints are $\lvert X_j^\top u\rvert\le\lambda f_j$. We first refit the intercept so that $\mathbf 1^\top r=0$, and then take
+
+$$
+u=\theta r,\qquad \theta=\min\Bigl\{1,\ \min_{j}\frac{\lambda f_j}{\lvert X_j^\top r\rvert}\Bigr\}.
+$$
+
+Multiplying $r$ by $\theta\le1$ reduces all scores by the same factor, so that the largest one satisfies its constraint and the others do as well. For the group lasso and sparse group lasso, $\theta$ is the largest value in $[0,1]$ for which $\lVert S_{\alpha\lambda}(\theta X_g^\top r)\rVert_2\le(1-\alpha)\lambda w_g$ in every group, where $S_t(v)_j=\operatorname{sign}(v_j)(\lvert v_j\rvert-t)_+$ is soft thresholding. [Section 6](#group-penalties) shows that this inequality is equivalent to the existence of the dual vector.
+
+For the Gaussian model the first brace is then $\tfrac12(1-\theta)^2\lVert r\rVert_2^2$. For the other models it involves the conjugate of the loss, which is available in closed form for the common links. Where a numerical supremum would be needed, convexity gives a simple bound. Since $L\ge0$, we have $L^*(0)\le0$, and since $L^*(-r)=-r^\top\eta-L(\eta)$, convexity of $L^*$ yields $L^*(-\theta r)\le-\theta\{r^\top\eta+L(\eta)\}$ and hence
+
+$$
+L(\eta)+L^*(-\theta r)+\theta r^\top\eta\ \le\ (1-\theta)L(\eta).
+$$
+
+If some predictors are not penalized ($f_j=0$), their scores must be exactly zero. In the Gaussian model $r$ is replaced by its projection onto the orthogonal complement of these columns, and in the other models these coefficients are refitted together with the intercept.
+
+**Penalties on differences.** Here the equation $X^\top u=D^\top z$ must hold for a vector $z$ within its bounds, and scaling the residual does not suffice. Suppose that the algorithm provides a candidate $z$ that satisfies the bounds, and let $e=X^\top r-D^\top z$ be the error in the equation. When $X$ has full column rank, we solve
+
+$$
+X^\top X h=e\qquad\text{and set}\qquad u=r-Xh ,
+$$
+
+which gives $X^\top u=D^\top z$. Among all corrections of $r$ with this property, $Xh$ has the smallest norm, because any other one differs from it by a vector $v$ with $X^\top v=0$, which is orthogonal to $Xh$. For the given $z$ the first term of the gap is therefore as small as possible.
+
+For groups that overlap, with the direct penalty, each row of $D$ selects one coefficient, and the error $e_j$ can instead be divided equally among the $m_j$ rows that contain coefficient $j$. The vector $\tilde z=z+D\operatorname{diag}(1/m_j)e$ satisfies $D^\top\tilde z=X^\top r$, and multiplying $\tilde z$ and $r$ by the largest common factor $\theta\le1$ for which the bounds hold gives a pair that satisfies the conditions of Proposition 1.
+
+**Rounding.** The proof of Proposition 1 uses the equation $X^\top u=D^\top z$ exactly. In floating point arithmetic it holds only up to a small error $\varepsilon=X^\top u-D^\top z$. It changes the lower bound at the minimizer $\beta^\star$ by $\varepsilon^\top\beta^\star$, which is not computable but can be bounded when the penalty bounds the coefficients. For overlapping groups that cover all coefficients, with $a=\lambda\min_gw_g>0$,
+
+$$
+a\lVert\beta^\star\rVert_2\le a\lVert D\beta^\star\rVert_2\le P_\lambda(\beta^\star)\le F(\beta),
+$$
+
+so it suffices to add $\lVert\varepsilon\rVert_2\{\lVert\beta\rVert_2+F(\beta)/a\}$ to the gap. For pure fusion penalties, which do not bound the coefficients, the size of $\varepsilon$ is checked instead, and the bound refers to a problem in which the stationarity equation is perturbed at the level of rounding.
+
+**Objectives with minimum zero.** A relative gap is informative only when the minimum of the objective is not itself close to zero. Suppose $XN$ is square and nonsingular, where the columns of $N$ span the vectors with $D\beta=0$. Then $\beta=N(XN)^{-1}y$ satisfies $X\beta=y$ and $D\beta=0$, the objective is zero, and the same coefficients solve the problem at every $\lambda$. The relative gap is then a ratio of two rounding errors. For the Gaussian generalized lasso the solution is checked directly in this case. In general such a point can remain uncertified, with the absolute objective reported in a warning. A path of this kind has little use, since the unpenalized part of the model already interpolates the data.
+
+### The optimality residual {#a-fixed-point-residual-for-the-lasso}
+
+The duality gap requires a convex objective and a conjugate that can be evaluated. A measure of accuracy that is available more generally can be obtained by writing the optimality conditions as a single equation for $\beta$. For a convex function $P$ define the *proximal map*
+
+$$
+\operatorname{prox}_P(v)=\arg\min_b\ \tfrac12\lVert b-v\rVert_2^2+P(b).
+$$
+
+Its optimality condition is $v-b\in\partial P(b)$, where $\partial P$ denotes the set of subgradients. Setting $v=\beta+X^\top r$ shows that $\beta$ satisfies the optimality conditions if and only if
+
+$$
+\beta=\operatorname{prox}_{P_\lambda}(\beta+X^\top r).
+$$
+
+For the lasso the proximal map is soft thresholding. The field `kkt` measures the violation of this equation, relative to the size of the quantities in it. For the Gaussian lasso it is
+
+$$
+R=\frac{\lVert\beta-S_\lambda(\beta+X^\top r)\rVert_2}{1+\lVert\beta\rVert_2+\lVert r\rVert_2}.
+$$
+
+For a generalized linear model the numerator also includes the score of the intercept, and $\lVert r\rVert_2$ in the denominator is replaced by $\lVert X^\top r\rVert_2$, so that
+
+$$
+R=\frac{\max\bigl(\lVert\beta-\operatorname{prox}_{P_\lambda}(\beta+X^\top r)\rVert_2,\ \lvert\mathbf 1^\top r\rvert\bigr)}{1+\lVert\beta\rVert_2+\lVert X^\top r\rVert_2}.
+$$
+
+A Euclidean norm can conceal a large violation in a single group when there are many predictors. For the group penalties with the logit, Poisson log and Gamma log links and a dense design, the residual is therefore based on maxima. Its numerator is the largest violation over the intercept, the coefficients of the nonzero groups and the conditions for the zero groups, and its denominator is $1+\max(\lvert\beta_0\rvert,\max_j\lvert\beta_j\rvert)$.
+
+The score of the intercept must be included because the equations for the coefficients can hold while the intercept is wrong. Suppose 70% of the outcomes in a logistic regression are events. With the intercept and all coefficients equal to zero, each fitted probability is 0.5, and for a sufficiently large $\lambda$ the equations for the coefficients hold, whereas the average of $y_i-\hat\mu_i$ is $0.2$.
+
+### Computation of a certificate from a fitted path {#recomputing-a-certificate}
+
+Because both quantities depend only on the data and the returned coefficients, they can be computed independently of the algorithm. To demonstrate this, we simulate a lasso problem with $n=100$ and $p=300$ and fit the path.
+
+```{r cert-fit}
+library(sparsenal)
+set.seed(20261101)
+n <- 100; p <- 300
+x <- matrix(rnorm(n * p), n, p)
+y <- drop(x[, 1:5] %*% c(2, -2, 1.5, -1, 1)) + rnorm(n)
+fit <- sparsenal(x, y)
+```
+
+The following code places the data on the working scale and evaluates $R$ and $G$ at each $\lambda$.
+
+```{r cert-check}
+s <- sqrt(colMeans(sweep(x, 2, colMeans(x))^2))   # standard deviations with divisor n
+X <- scale(x, center = TRUE, scale = s) / sqrt(n)
+Y <- (y - mean(y)) / sqrt(n)
+soft <- function(v, t) sign(v) * pmax(abs(v) - t, 0)
+cert <- t(sapply(seq_along(fit$lambda), function(k) {
+  lambda <- fit$lambda[k]
+  b <- fit$beta[, k] * s                          # coefficients on the working scale
+  r <- drop(Y - X %*% b)
+  score <- drop(crossprod(X, r))
+  theta <- min(1, lambda / max(abs(score)))
+  G <- (1 - theta)^2 * sum(r^2) / 2 + sum(lambda * abs(b) - theta * b * score)
+  c(R = sqrt(sum((b - soft(b + score, lambda))^2)) / (1 + sqrt(sum(b^2)) + sqrt(sum(r^2))),
+    gap = G / (sum(r^2) / 2 + lambda * sum(abs(b))))
+}))
+c(largest_R = max(cert[, "R"]), largest_gap = max(cert[, "gap"]),
+  difference_from_kkt = max(abs(cert[, "R"] - fit$kkt)),
+  difference_from_gap = max(abs(cert[, "gap"] - fit$gap)))
+```
+
+```{r cert-guards, include = FALSE}
+# statements in the prose below; stop if a package change breaks them
+stopifnot(max(abs(cert[, "R"] - fit$kkt)) < 1e-10, max(cert[, "R"]) <= 1e-6,
+          all(cert[, "gap"] > -1e-12), max(cert[, "gap"]) <= 1e-6,
+          max(abs(cert[, "gap"] - fit$gap)) < 1e-9, all(fit$certified))
+```
+
+The values agree with `fit$kkt` and `fit$gap` up to rounding error. The objective at each point of this path exceeds the minimum at its $\lambda$ by at most a fraction $10^{-6}$ of its value. The gap is a conservative bound, because the scaled residual satisfies the constraints but is generally not the best dual vector.
+
+
+## 4. The active-set Newton algorithm {#active-set-newton}
+
+A penalized regression problem is difficult mainly because we do not know in advance which blocks $D_g\beta$ are zero. If we knew the set $\mathcal Z$ of zero blocks, the coefficients would satisfy known linear constraints, the penalty would be a smooth function of the remaining blocks, and Newton's method could be applied to a problem with few parameters. The algorithm therefore proposes a set $\mathcal Z$, solves the corresponding problem, and uses the optimality conditions of Section 3 to determine whether the set has to be revised.
+
+1. **Restriction.** Hold the blocks in $\mathcal Z$ at zero and express $\beta$ in terms of the free parameters.
+2. **Newton steps.** Minimize the objective over the free parameters. When a block reaches zero on the way, add it to $\mathcal Z$.
+3. **Check of the zero blocks.** Determine whether the blocks in $\mathcal Z$ satisfy the optimality conditions. If they do, the solution is found. Otherwise remove blocks that violate them from $\mathcal Z$ and return to the first step.
+
+**Relation to earlier work.** Active-set methods of this kind are standard in quadratic programming, and the algorithm combines ideas that were developed for different penalties. For the lasso it is very close to the descent algorithm of Osborne, Presnell and Turlach (2000a, 2000b), which solves the equations for the current nonzero coefficients and signs, reverses the sign of a coefficient that reaches zero or removes the coefficient, and adds a predictor that violates the optimality conditions. The authors show that the algorithm ends after a finite number of steps. Their algorithm is stated for the lasso with a bound on $\lVert\beta\rVert_1$. Lee, Battle, Raina and Ng (2007) give a similar algorithm for the penalized form, called feature-sign search, with an exact search over the points at which signs change. Roth and Fischer (2008) extend the algorithm of Osborne, Presnell and Turlach to the group lasso for generalized linear models, where the problem for the active groups is solved by projected gradient steps. Park and Hastie (2007) compute lasso paths for generalized linear models by solving the problem on the active predictors and revising that set at each $\lambda$.
+
+For differences on a graph, Hoefling (2010) determines whether a set of equal coefficients has to be split, and where, from a maximum flow problem. Landrieu and Obozinski (2016) alternate between solving the problem for a given partition of the graph and refining the partition with a minimum cut, for a smooth convex loss. For the fused lasso the algorithm of this section has the same two steps. Wytock, Sra and Kolter (2014) use an active set of change points together with a Newton method for the group fused lasso on a sequence. More generally, Bareilles, Iutzeler and Malick (2023) combine proximal gradient steps, which identify a set on which the objective is smooth, with Newton steps on that set. The relation to semismooth Newton methods is described in [Section 5](#ssnal-relation).
+
+These steps are particularly effective along a solution path. The solution at the previous value of $\lambda$ provides the starting value, and $\mathcal Z$ often changes by only a few blocks. We now describe each step for a general penalty $\sum_gp_g(\lVert D_g\beta\rVert_2)$, with $p_g(t)=\lambda w_gt$ for the convex penalties.
+
+### Restriction to the zero blocks
+
+Let $D_{\mathcal Z}$ contain the rows of $D$ in the zero blocks, and let the columns of $N$ form a basis of the vectors with $D_{\mathcal Z}\beta=0$. Then
+
+$$
+\beta=Na
+$$
+
+for a vector $a$ of free parameters, and the linear predictor is $\eta=o+\beta_0\mathbf 1+(XN)a$. The matrix $N$ has a simple form for the common penalties.
+
+| Penalty | Zero blocks $\mathcal Z$ | Columns of $N$ | Meaning of $a$ |
+|:--|:--|:--|:--|
+| Lasso, elastic net, MCP, TWIN | Zero coefficients | The unit vectors of the selected predictors | The nonzero coefficients |
+| Group penalties | Zero groups | The unit vectors of the predictors in no zero group | The coefficients of the selected groups |
+| Fused penalties on a graph | Edges with equal coefficients at both ends | One indicator vector for each connected set of equal coefficients | The common value of each set |
+| Group fused penalties | Locations at which no series changes | One indicator vector for each connected set and series | The level of each series on each set |
+
+For example, let $\beta$ have six elements, and suppose that the penalty holds the differences $\beta_1-\beta_2$, $\beta_2-\beta_3$ and $\beta_4-\beta_5$ at zero. The free parameters are the common value of coefficients 1 to 3, the common value of coefficients 4 and 5, and the sixth coefficient. The reduced design $XN$ has the three columns $X_1+X_2+X_3$, $X_4+X_5$ and $X_6$. If a further row of $D$ penalizes the coefficient $\beta_2$ itself and is held at zero as well, the entire first set is zero, and its column is removed.
+
+### Newton steps {#newton-step}
+
+Let $t_g=\lVert D_g\beta\rVert_2$ and $v_g=D_g\beta/t_g$ denote the length and the direction of a nonzero block. As long as these blocks stay away from zero, the objective is a smooth function of $(\beta_0,a)$. Differentiating the norm gives $\nabla_at_g=(D_gN)^\top v_g$, and differentiating again gives the Hessian $t_g^{-1}(D_gN)^\top(I-v_gv_g^\top)D_gN$. By the chain rule the gradient and the Hessian of the objective with respect to $a$ are
+
+$$
+\nabla F=-N^\top X^\top r+\sum_{g\notin\mathcal Z}p_g'(t_g)\,(D_gN)^\top v_g,
+$$
+
+$$
+\nabla^2F=(XN)^\top W(XN)+\sum_{g\notin\mathcal Z}(D_gN)^\top\Bigl\{\frac{p_g'(t_g)}{t_g}\bigl(I-v_gv_g^\top\bigr)+p_g''(t_g)\,v_gv_g^\top\Bigr\}D_gN ,
+$$
+
+where $W$ is the diagonal matrix of second derivatives of the loss with respect to $\eta$, equal to the identity for the Gaussian model on the working scale. An unpenalized intercept adds a column of ones to $XN$.
+
+The two parts of the penalty term describe two ways in which a block can change. The first is the curvature of the norm as the *direction* of the block changes, and the second is the curvature of $p_g$ as its *length* changes. Which of them is present determines how difficult the Newton step is for a given penalty.
+
+- For a block with a single row, $v_g=\pm1$ and the first part is zero. With the lasso or the fused lasso the second part is zero as well. The penalty is linear in $a$ as long as no sign changes, and for the Gaussian model a single linear system gives the exact minimizer.
+- For the group lasso and the group fused lasso only the first part remains, with $p_g'(t_g)=\lambda w_g$.
+- For the MCP the second part is $-1/\gamma$ below the point at which the penalty becomes constant (with the additional factor $n_X$ for penalties on $D\beta$). This concavity can make the Hessian indefinite.
+
+The concavity of the penalty has to be taken into account in the choice of the step. If the Hessian is positive definite, the Newton direction is $-(\nabla^2F)^{-1}\nabla F$. If it is not, the direction could increase the objective, and a positive definite matrix is used in its place. Depending on the penalty, either the negative part is omitted or the negative eigenvalues are replaced by their absolute values ([Section 9](#nonconvex-penalties)). In both cases the direction is a descent direction, and since the omitted concavity means that the objective decreases faster than the approximation predicts, the step is lengthened as long as the objective decreases.
+
+**Blocks that reach zero.** The set $\mathcal Z$ can also be too small, in which case some of the free blocks become zero during the Newton steps. The objective is not differentiable where a nonzero block becomes zero, so the smooth formulas hold only up to such a point. For blocks with one row, the points at which signs change along the step are known, and for the Gaussian model the objective along the step is a piecewise quadratic function that can be minimized exactly, as in the search of Lee, Battle, Raina and Ng (2007). The blocks whose sign would change are first held at zero together if this lowers the objective. For blocks with several rows, a group that is about to vanish would limit each step to a small length, and such groups are also set to zero when this does not increase the objective.
+
+### Check of the zero blocks {#active-set-descent}
+
+The Newton steps yield the best solution for the proposed set $\mathcal Z$, and it remains to determine whether the set itself is correct. Suppose $a$ minimizes the objective for the current set. The dual vectors of the nonzero blocks are then known, $z_g=p_g'(t_g)v_g$. Let
+
+$$
+h=X^\top r-\sum_{g\notin\mathcal Z}D_g^\top z_g
+$$
+
+be the part of the score that has to be balanced by the zero blocks. For the convex penalties, $\beta$ is a solution if and only if there are vectors with
+
+$$
+\sum_{g\in\mathcal Z}D_g^\top z_g=h,\qquad \lVert z_g\rVert_2\le\lambda w_g\quad\text{for all }g\in\mathcal Z .
+$$
+
+For the lasso this is the condition $\lvert X_j^\top r\rvert\le\lambda f_j$ for each excluded predictor. For the fused lasso the entries of $z$ are flows along the edges of the graph, which have to satisfy the demand $h$ within the capacities $\lambda w_g$. If no such vectors exist, the set $\mathcal Z$ is not correct, and we need to know how to change it. The following result shows that the violation itself indicates the change.
+
+**Proposition 2.** Suppose the zero blocks cannot satisfy the condition above. Then there is a vector $v$ with
+
+$$
+h^\top v>\lambda\sum_{g\in\mathcal Z}w_g\lVert D_gv\rVert_2 ,
+$$
+
+and for each such $v$ the one-sided derivative of the objective at $\beta$ along $v$ is
+
+$$
+F'(\beta;v)=\lambda\sum_{g\in\mathcal Z}w_g\lVert D_gv\rVert_2-h^\top v<0 .
+$$
+
+**Proof.** The set $\{\sum_{g\in\mathcal Z}D_g^\top z_g:\lVert z_g\rVert_2\le\lambda w_g\}$ is convex and compact and does not contain $h$. By the separating hyperplane theorem there is a vector $v$ for which $h^\top v$ exceeds the maximum of $\sum_{g\in\mathcal Z}z_g^\top D_gv$ over this set, which is $\lambda\sum_{g\in\mathcal Z}w_g\lVert D_gv\rVert_2$. For the derivative, the loss contributes $-r^\top Xv$, a nonzero block contributes $z_g^\top D_gv$, and a zero block contributes $\lambda w_g\lVert D_gv\rVert_2$, since $\lVert D_g(\beta+tv)\rVert_2=t\lVert D_gv\rVert_2$ for $t>0$. The sum of the first two parts is $-h^\top v$.
+
+Thus, whenever the proposed set is not correct, there is a direction that releases some of the zero blocks and decreases the objective. For the lasso, $v$ is the unit vector of a predictor with $\lvert X_j^\top r\rvert>\lambda f_j$, with the sign of its score. For the fused lasso, $v$ is the indicator of a set of vertices $V$. Its elements sum to a demand $\sum_{j\in V}h_j$ that exceeds the total capacity of the edges leaving $V$, and moving the coefficients in $V$ away from the others lowers the objective.
+
+The zero blocks with $D_gv\ne0$ are removed from $\mathcal Z$, and the Newton steps resume. Several violations can be treated together. If this does not lower the objective, the largest is treated alone, for which Proposition 2 gives a decrease.
+
+**Finite termination.** It remains to show that the revisions of $\mathcal Z$ come to an end. For the lasso and the fused lasso with a Gaussian response, each pass ends at the minimizer of the objective for one combination of zero blocks and signs, and the objective decreases from one pass to the next. No combination is therefore visited twice. Since there are finitely many, the algorithm ends at a solution in exact arithmetic, provided that the linear systems are nonsingular. In the implementation the number of linear systems is limited, and a point is accepted only if it passes the certificate of [Section 3](#optimality-conditions-and-certificates).
+
+### Example: a sequence of eight observations
+
+To illustrate the algorithm, consider the fused lasso for eight observations of a sequence, with $X=I$ and the penalty $\lambda\sum_j\lvert\beta_{j+1}-\beta_j\rvert$. The free parameters are the levels of the segments between changes. For a segment $C$ of $n_C$ observations, with $s_{\rm left}$ and $s_{\rm right}$ the signs of the changes at its two ends (zero at the ends of the sequence), setting the gradient to zero gives the level
+
+$$
+a_C=\bar y_C+\frac{\lambda(s_{\rm right}-s_{\rm left})}{n_C}.
+$$
+
+The dual variable of the difference between positions $j$ and $j+1$ follows from the cumulative sum of the residuals, $z_j=-\sum_{i\le j}r_i$, and has to satisfy $\lvert z_j\rvert\le\lambda$. The code starts from a constant fit and adds the change with the largest violation.
+
+```{r active-set-example}
+y8 <- c(1.1, 0.8, 1.0, 3.2, 2.9, 3.1, 2.0, 2.2)
+lambda <- 0.3
+cuts <- signs <- integer(0)
+steps <- NULL
+repeat {
+  segment <- findInterval(seq_along(y8), cuts + 1) + 1
+  level <- tapply(y8, segment, mean) + lambda * (c(signs, 0) - c(0, signs)) / tabulate(segment)
+  fit8 <- as.numeric(level[segment])
+  z <- -cumsum(y8 - fit8)[-length(y8)]
+  steps <- rbind(steps, data.frame(changes = paste(cuts, collapse = ", "),
+    objective = sum((y8 - fit8)^2) / 2 + lambda * sum(abs(diff(fit8))),
+    largest_z = max(abs(z)) / lambda))
+  if (max(abs(z)) <= lambda * (1 + 1e-10)) break
+  new <- which.max(abs(z))
+  order_new <- order(c(cuts, new))
+  signs <- c(signs, sign(z[new]))[order_new]; cuts <- c(cuts, new)[order_new]
+}
+steps$changes[1] <- "none"
+steps
+```
+
+```{r active-set-check, include = FALSE}
+pkg8 <- sparsenal(NULL, y8, D = fusion_matrix_1d(8), penalty = "genlasso", gamma = 0, lambda = lambda, tol = 1e-10)
+stopifnot(max(abs(pkg8$beta[, 1] - fit8)) < 1e-7, nrow(steps) == 3, all(diff(steps$objective) < 0),
+          identical(steps$changes, c("none", "3", "3, 6")), all(sign(diff(level)) == signs))
+```
+
+The first column lists the positions after which the level changes, and the last column gives the largest dual variable as a multiple of its bound. The constant fit violates the bound at the change after position 3, which separates the low from the high observations. A second violation occurs after position 6. With both changes present all bounds hold, and the solution has the levels `r paste(formatC(level, digits = 2, format = "f"), collapse = ", ")`. The segment means are `r paste(formatC(tapply(y8, segment, mean), digits = 2, format = "f"), collapse = ", ")`, so that the penalty has moved each level toward its neighbors. Each step lowers the objective, in agreement with Proposition 2.
+
+### Problems with many predictors
+
+With many predictors, evaluating the score of each excluded predictor can take more time than all other steps. The algorithm is then applied to a *working set* $J$ of predictors, and the predictors outside $J$ are examined after the problem on $J$ has been solved. Those that violate the optimality conditions join the working set, and the problem is solved again. A predictor is therefore never excluded without a check. How the working set is chosen, and how most of the scores can be bounded without being computed, is described in [Computational details](https://jaredhuling.github.io/sparsenal/articles/computational-details.html#score-bounds).
+
+## 5. The semismooth Newton augmented Lagrangian method {#ssnal}
+
+The algorithm of Section 4 is most useful when the basis $N$ is simple, as it is for single coefficients, groups and differences between two coefficients. For trend filtering, a zero block fixes a linear relation among three or more coefficients, and the basis changes in a complicated way when blocks enter or leave $\mathcal Z$. The semismooth Newton augmented Lagrangian (SSNAL) method of Li, Sun and Toh (2018) avoids this difficulty by solving the dual problem. In the package it is the main algorithm for the spike-and-slab lasso and for several penalties on $D\beta$, and it completes solution paths for the other penalties when the default algorithm does not reach the required accuracy ([Section 11](#default-algorithms)). We describe it for the Gaussian lasso and then for a general $D$.
+
+### Dual problem and proximal point steps
+
+The dual problem has one variable for each observation and is smooth except for its constraints, which makes it attractive when there are many more predictors than observations. By Proposition 1 the dual of the Gaussian lasso is
+
+$$
+\max_u\ y^\top u-\tfrac12\lVert u\rVert_2^2\quad\text{subject to}\quad\lvert X_j^\top u\rvert\le\lambda\ \text{ for all }j,
+$$
+
+and its solution is the residual $u=y-X\hat\beta$. The augmented Lagrangian method for this problem is equivalent to the *proximal point* iteration for the primal problem,
+
+$$
+\beta^{k+1}=\arg\min_\beta\Bigl\{F(\beta)+\frac{1}{2\omega}\lVert\beta-\beta^k\rVert_2^2\Bigr\},\qquad\omega>0 .
+$$
+
+The added term makes each subproblem strongly convex, and it vanishes at a solution, so that a fixed point of the iteration is a solution of the original problem. The dual of the subproblem has no constraints. It is the minimization of
+
+$$
+\Phi(u)=\tfrac12\lVert u\rVert_2^2-y^\top u+\frac{1}{2\omega}\bigl\lVert S_{\omega\lambda}(\beta^k+\omega X^\top u)\bigr\rVert_2^2 .
+$$
+
+The function $\tfrac12\lVert S_t(v)\rVert_2^2$ is half the squared distance from $v$ to the box $[-t,t]^p$, and its gradient is $S_t(v)$. By the chain rule,
+
+$$
+\nabla\Phi(u)=u-y+X\beta(u),\qquad\beta(u)=S_{\omega\lambda}(\beta^k+\omega X^\top u).
+$$
+
+Setting the gradient to zero gives $u=y-X\beta(u)$. The solution of the subproblem is $\beta^{k+1}=\beta(u)$ at this $u$.
+
+### Semismooth Newton steps
+
+To minimize $\Phi$ we would like to use Newton's method, which requires the derivative of $\nabla\Phi$. This gradient is piecewise linear and has no derivative at the points where a coefficient becomes zero. It is, however, *semismooth*, a property under which Newton steps with an element of the generalized derivative converge superlinearly near the solution. Such an element is
+
+$$
+M=I_n+\omega X_SX_S^\top,\qquad S=\{j:\lvert\beta^k_j+\omega X_j^\top u\rvert>\omega\lambda\},
+$$
+
+where $X_S$ contains the columns of the coefficients that soft thresholding does not set to zero. The Newton direction $d$ solves $Md=-\nabla\Phi(u)$, and the step length is halved, starting from one, until $\Phi(u+\varsigma d)\le\Phi(u)+10^{-4}\varsigma\nabla\Phi(u)^\top d$.
+
+The matrix depends only on the columns in $S$, which Li, Sun and Toh (2018) call second-order sparsity. When $\lvert S\rvert$ is smaller than $n$, the Woodbury identity
+
+$$
+M^{-1}=I_n-X_S\bigl(\omega^{-1}I+X_S^\top X_S\bigr)^{-1}X_S^\top
+$$
+
+reduces the computation to a system with one equation per selected predictor. The cost of a step therefore depends on the number of selected predictors, although the dual problem has $n$ variables.
+
+### Relation to the active-set Newton algorithm {#ssnal-relation}
+
+The two algorithms of this article solve nearly the same linear systems. In Section 4 the matrix is $X_S^\top X_S$, and here it is $\omega^{-1}I+X_S^\top X_S$. This similarity has a known explanation. For quadratic problems with bounds on the variables, Hintermüller, Ito and Kunisch (2002) show that a primal-dual active-set method, in which the active set is predicted from the current primal and dual variables, is identical to a semismooth Newton method. The lasso dual is a quadratic problem of a related kind, with bounds on $X^\top u$.
+
+The methods differ in how the set $S$ is determined and revised. In SSNAL it follows from the thresholding operation at the current dual vector, so that many coefficients can enter or leave in one step. A basis $N$ is not needed, and the method applies whenever the proximal map or the dual problem is tractable. On the other hand, the subproblem changes with $\beta^k$ and $\omega$, and several of them have to be solved for each $\lambda$. In the active-set algorithm the free coefficients satisfy the equations of the original problem. For a Gaussian response and penalties on single coefficients or differences, one linear system gives the exact solution once $\mathcal Z$ and the signs are correct, and the matrix does not contain a parameter that changes between steps, so that its factorization can be used at the next $\lambda$. The additional cost is the check of the zero blocks, which is simple for the lasso and requires a flow calculation for differences on a graph. For these reasons sparsenal uses the active-set algorithm for most penalties whose basis $N$ and check are simple, and SSNAL for trend filtering, the spike-and-slab lasso and the other cases listed in [Section 11](#default-algorithms).
+
+### Convergence and the choice of $\omega$
+
+The choice of $\omega$ involves a compromise between the number of outer steps and the difficulty of each subproblem. The parameter determines how far a proximal point step can move. For the lasso, Li, Sun and Toh (2018, Theorem 3) show that the distance of $\beta^k$ to the solution set eventually contracts by a factor that approaches $\Lambda/(\Lambda^2+\omega_\infty^2)^{1/2}$, provided that the subproblems are solved with sufficient accuracy. Here $\omega_\infty$ is the limit of $\omega$, and $\Lambda$ bounds the distance to the solution set by a multiple of the violation of the optimality conditions. A larger $\omega$ thus gives faster convergence of the outer iteration. It also increases the condition number of $M$, whose eigenvalues range up to $1+\omega\lVert X_S\rVert_2^2$. For the Gaussian lasso $\omega$ is multiplied by 1.5 after each step, up to a limit of $10^3$ for $p>n$ and $10^6$ otherwise (argument `sigma_max` of `sparsenal.control()`). The other penalties use different factors and limits. The iteration ends when the optimality residual $R$ falls below `tol`.
+
+For another convex penalty, soft thresholding is replaced by the proximal map of $\omega P_\lambda$, and $X_SX_S^\top$ by $X\mathcal JX^\top$, where $\mathcal J$ is an element of the generalized derivative of this map.
+
+### Penalties on $D\beta$ {#selection-newton}
+
+The derivation above uses the closed form of the proximal map for the lasso. For a general matrix $D$ the proximal map of $\lambda\sum_gw_g\lVert D_g\beta\rVert_2$ has no closed form. We can instead introduce the dual variable $z$ of the penalty. Let $H=X^\top X+\omega^{-1}I$ and $q=X^\top y+\omega^{-1}\beta^k$. Using $\lambda w_g\lVert D_g\beta\rVert_2=\max\{z_g^\top D_g\beta:\lVert z_g\rVert_2\le\lambda w_g\}$, the proximal point subproblem becomes
+
+$$
+\min_\beta\max_z\ \tfrac12\beta^\top H\beta-q^\top\beta+z^\top D\beta\quad\text{subject to}\quad\lVert z_g\rVert_2\le\lambda w_g .
+$$
+
+For fixed $z$ the minimizer is $\beta(z)=H^{-1}(q-D^\top z)$. Substituting it gives a concave quadratic function of $z$ with gradient $D\beta(z)$ and Hessian $-DH^{-1}D^\top$, to be maximized over a product of balls. This is a problem with simple constraints. For blocks with a single row the balls are intervals. A Newton step moves the entries of $z$ in a set $\mathcal F$ that are either inside their interval or at an endpoint from which the gradient points back into it, and solves
+
+$$
+D_{\mathcal F}H^{-1}D_{\mathcal F}^\top d=D_{\mathcal F}\beta(z).
+$$
+
+The remaining entries stay at their endpoints. The set $\mathcal F$ corresponds to the zero blocks of Section 4, because at the solution an entry of $z$ strictly inside its interval requires $(D\beta)_\ell=0$.
+
+For blocks with several rows, an outward gradient at the boundary of the ball $\lVert z_g\rVert_2=\lambda w_g$ allows movement along the surface of the ball. With $v_g=z_g/\lVert z_g\rVert_2$, the direction $d_g$ is restricted to the tangent space $v_g^\top d_g=0$, and the curvature of the constraint adds the term $c_gd_g$ to the equations of this block, where
+
+$$
+c_g=\frac{v_g^\top D_g\beta(z)}{\lambda w_g}
+$$
+
+is the Lagrange multiplier of the constraint $\tfrac12(\lVert z_g\rVert_2^2-\lambda^2w_g^2)=0$. For a block strictly inside its ball, or with a gradient that points inward, all directions are free and $c_g=0$.
+
+
+## 6. Convex penalties {#convex-penalties}
+
+To apply the results of Sections 3 and 4 to a particular penalty, we need the condition under which a block is zero, the derivatives for the nonzero blocks and the proximal map, which appears in the optimality residual. We now derive these for the convex penalties. In several cases the structure of the penalty also permits a simpler calculation than the general algorithm, and we describe these cases as well.
+
+### Lasso
+
+For the lasso the general algorithm has a particularly simple form. Let $S$ be the set of nonzero coefficients with signs $s_S$, and $f_S$ their penalty factors. For a Gaussian response, the optimality conditions on $S$ are the linear equations
+
+$$
+X_S^\top X_S\,\beta_S(\lambda)=X_S^\top y-\lambda\,(f_S\circ s_S),
+$$
+
+where $\circ$ denotes elementwise multiplication. As long as $S$ and the signs do not change, the solution is a linear function of $\lambda$, and the matrix is the same at each value. The solution for a proposed set $S$ is accepted if the signs of $\beta_S$ agree with $s_S$ and the excluded predictors satisfy $\lvert X_j^\top r\rvert\le\lambda f_j$. Otherwise the set is revised as described in [Section 4](#active-set-descent). This is essentially the algorithm of Osborne, Presnell and Turlach (2000a, 2000b), applied to the penalized form of the problem as in the feature-sign search of Lee, Battle, Raina and Ng (2007).
+
+**Coordinate descent.** The lasso can also be computed by minimizing over one coefficient at a time. With the other coefficients fixed, let $v_j=X_j^\top r+\lVert X_j\rVert_2^2\beta_j$. The minimizer is
+
+$$
+\beta_j\leftarrow\frac{S_{\lambda f_j}(v_j)}{\lVert X_j\rVert_2^2}.
+$$
+
+An update requires a single pass over one column. Many sweeps can be necessary when the selected predictors are strongly correlated. For two predictors of norm one with correlation 0.99, for example, each sweep multiplies the error by $0.99^2$ as long as the signs do not change, and after 50 sweeps about 37% of the initial error remains. The Newton steps of Section 4 update the coefficients jointly and are not affected by this. Coordinate descent is used where it is faster, for instance for sparse designs whose selected columns are nearly orthogonal ([Computational details](https://jaredhuling.github.io/sparsenal/articles/computational-details.html#sparse-lasso)).
+
+### Elastic net {#ridge-part}
+
+When several predictors are highly correlated, the lasso often selects only one of them, and the selected predictor can change with small changes in the data. Adding a squared penalty favors similar coefficients for such predictors. The result is the elastic net (Zou and Hastie, 2005). With $\varrho\in[0,1)$ the value of the argument `ridge`, the package minimizes
+
+$$
+F(\beta_0,\beta)=L(\beta_0,\beta)+\sum_j\Bigl\{p(\lvert\beta_j\rvert;\ell_j)+\frac{q_j}{2}\beta_j^2\Bigr\},
+\qquad \ell_j=\lambda(1-\varrho)f_j,\qquad q_j=\frac{\lambda\varrho f_j}{u_y},
+$$
+
+where $p(t;\ell)=\ell t$ for the lasso and $p(t;\ell)=\mathrm{MCP}(t;\ell,\gamma)$ for `penalty = "mcp"`. For a Gaussian response $u_y$ is the standard deviation of the response after subtraction of the offset, computed with the observation weights and divisor $n$, and $u_y=1$ otherwise. Zou and Hastie call this estimate the naive elastic net and recommend rescaling it to reduce the shrinkage. In sparsenal the coefficients are not rescaled, because the certificate refers to the stated objective.
+
+**Units of the response.** The two parts of the penalty depend differently on the units of the response, since one contains $\lvert\beta_j\rvert$ and the other $\beta_j^2$. Without the division by $u_y$, the same value of `ridge` would describe different models for a blood pressure in mmHg and in kPa. The division makes the estimate equivariant to the units. To see this, suppose the response and the offset are multiplied by $k>0$, and multiply $\lambda$ and the coefficients by $k$ as well. The loss is multiplied by $k^2$, and so is $\ell_j\lvert\beta_j\rvert$, a product of two quantities that are each multiplied by $k$. In the squared part, $\lambda$ contributes $k$, $\beta_j^2$ contributes $k^2$ and $1/u_y$ contributes $1/k$. The whole objective is multiplied by $k^2$, and its minimizer is $k$ times the original one. The argument also holds for the MCP, because $\mathrm{MCP}(kt;k\ell,\gamma)=k^2\,\mathrm{MCP}(t;\ell,\gamma)$.
+
+**Updates.** The squared part adds $q_j$ to the curvature. The coordinate update becomes $S_{\ell_j}(v_j)/(\lVert X_j\rVert_2^2+q_j)$, and the Newton matrix has the additional diagonal terms $q_j$.
+
+**Largest value of $\lambda$.** The squared part has derivative zero at zero. With $r$ the residual of the fit without penalized predictors, all penalized coefficients are zero if and only if $\lvert X_j^\top r\rvert\le\lambda(1-\varrho)f_j$ for all $j$. The first value of $\lambda$ is therefore $1/(1-\varrho)$ times that of the lasso. It increases without bound as $\varrho$ approaches one, and `ridge = 1` is an error.
+
+**Duality gap.** The certificate is simpler for the elastic net than for the lasso, because the dual problem has no constraints on the scores and every residual vector yields a finite bound. Following the proof of Proposition 1 with $\varrho>0$ and all $f_j>0$, any $u$ with $\mathbf 1^\top u=0$ gives
+
+$$
+F(\beta_0,\beta)\ \ge\ -L^*(-u)-u^\top o+\sum_j\min_t\Bigl\{\ell_j\lvert t\rvert+\frac{q_j}{2}t^2-tX_j^\top u\Bigr\}.
+$$
+
+The minimum is attained at a $t$ with the sign of $X_j^\top u$. As a function of $m=\lvert t\rvert$ the expression is $\tfrac{q_j}{2}m^2-(\lvert X_j^\top u\rvert-\ell_j)m$, and its minimum over $m\ge0$ is $-(\lvert X_j^\top u\rvert-\ell_j)_+^2/(2q_j)$. Without the squared part this minimum would be $-\infty$ whenever $\lvert X_j^\top u\rvert>\ell_j$, which is the reason for the constraints of the lasso. With $u=\theta r$ and $0\le\theta\le1$ the gap is
+
+$$
+G(\theta)=\bigl\{L(\eta)+L^*(-\theta r)+\theta r^\top\eta\bigr\}
++\sum_j\Bigl\{\ell_j\lvert\beta_j\rvert+\frac{q_j}{2}\beta_j^2-\theta\beta_jX_j^\top r
++\frac{(\theta\lvert X_j^\top r\rvert-\ell_j)_+^2}{2q_j}\Bigr\}.
+$$
+
+Each part is nonnegative, and at an exact solution $G(1)=0$. To verify the latter, note that a nonzero coefficient satisfies $X_j^\top r=\ell_j\operatorname{sign}(\beta_j)+q_j\beta_j$, so that its terms are $\ell_j\lvert\beta_j\rvert+\tfrac{q_j}{2}\beta_j^2-(\ell_j\lvert\beta_j\rvert+q_j\beta_j^2)+\tfrac{q_j}{2}\beta_j^2=0$.
+
+For $\theta=1$ the first part is zero and the conjugate of the loss is not needed, so this value is computed first. When $q_j$ is small, a slight excess of $\lvert X_j^\top r\rvert$ over $\ell_j$ is divided by a small number, and a smaller $\theta$ can give a better bound. Since each part is convex in $\theta$, a search over one variable finds a value close to the best one, and the bound is valid for whichever $\theta$ the search returns. Predictors with $f_j=0$ are treated as in [Section 3](#dual-vector).
+
+### Group lasso and sparse group lasso {#group-penalties}
+
+The indicators of a categorical predictor, or the basis functions of a smooth effect, are meaningful only together. The group lasso selects or excludes such a set of coefficients as a whole, and the sparse group lasso additionally allows some coefficients in a selected group to be zero. The penalty on group $g$ is $\alpha\lambda\lVert\beta_g\rVert_1+(1-\alpha)\lambda w_g\lVert\beta_g\rVert_2$, with $\alpha=0$ for the group lasso.
+
+**Condition for a zero group.** The algorithm has to determine whether an entire group is zero, which cannot be decided from its coefficients one at a time. The subgradients of this penalty at $\beta_g=0$ are the sums of a vector with entries in $[-\alpha\lambda,\alpha\lambda]$ and a vector of length at most $(1-\alpha)\lambda w_g$. A score $h$ is such a sum if and only if its distance to the box is at most $(1-\alpha)\lambda w_g$. The closest point of the box is obtained by truncating each entry, and the difference is $S_{\alpha\lambda}(h)$. A group is therefore zero if and only if
+
+$$
+\lVert S_{\alpha\lambda}(h)\rVert_2\le(1-\alpha)\lambda w_g ,
+$$
+
+where $h=X_g^\top r$ is computed with $\beta_g=0$. This inequality was used for the dual vector in [Section 3](#dual-vector).
+
+**Proximal map.** The proximal map is soft thresholding followed by shrinkage of the group,
+
+$$
+\operatorname{prox}(v)_g=\Bigl(1-\frac{(1-\alpha)\lambda w_g}{\lVert S_{\alpha\lambda}(v_g)\rVert_2}\Bigr)_+S_{\alpha\lambda}(v_g),
+$$
+
+defined as zero when the denominator is zero (Zhang, Zhang, Sun and Toh, 2020, Proposition 2.1).
+
+[]{#group-newton}**Newton steps.** For the group lasso, the penalty term of the Hessian in [Section 4](#newton-step) is
+
+$$
+\frac{\lambda w_g}{\lVert\beta_g\rVert_2}\Bigl(I-\frac{\beta_g\beta_g^\top}{\lVert\beta_g\rVert_2^2}\Bigr)
+$$
+
+for each nonzero group. It is zero in the direction of $\beta_g$ and positive in the directions orthogonal to it. For the sparse group lasso $\lambda$ is replaced by $(1-\alpha)\lambda$ and the signs of the nonzero coefficients are held fixed.
+
+**Exact update of one group.** With many observations and few predictors, repeated passes over the groups can be faster than Newton steps for all groups jointly. For the Gaussian group lasso the minimization over one group has a solution that requires only a scalar equation. Let $H=X_g^\top X_g$ and $h=X_g^\top r+H\beta_g$. The problem is
+
+$$
+\min_v\ \tfrac12v^\top Hv-h^\top v+\lambda w_g\lVert v\rVert_2 .
+$$
+
+If $\lVert h\rVert_2\le\lambda w_g$ the solution is zero. Otherwise $(H+\chi I)v=h$, where $\chi=\lambda w_g/\lVert v\rVert_2$. To find $\chi$, let $d_i$ be the eigenvalues of $H$ and $h_i^\ast$ the coordinates of $h$ in the corresponding eigenvectors. Then
+
+$$
+\chi^2\lVert v\rVert_2^2=\sum_{i:\,d_i>0}\Bigl(\frac{\chi}{d_i+\chi}\Bigr)^2(h_i^\ast)^2 ,
+$$
+
+which must equal $\lambda^2w_g^2$. Coordinates with $d_i=0$ do not contribute, because $h$ lies in the range of $X_g^\top$. The right side increases strictly in $\chi$ from zero to $\lVert h\rVert_2^2>\lambda^2w_g^2$, so there is a unique solution. The update is exact for any correlation within the group, and no step size has to be chosen. Repeating it over the groups gives block coordinate descent.
+
+**Latent overlapping groups.** For the latent penalty, each group has its own copy of the shared coefficients, and the coefficient of a predictor is the sum of its copies. In terms of the copies the groups are disjoint, and the results above apply to the design in which the shared columns are repeated.
+
+### Direct overlapping groups {#nested-regression}
+
+When a predictor belongs to several groups, the groups can no longer be treated one at a time. For the direct penalty, a coefficient is free when none of its groups is zero, and the Newton steps of Section 4 apply with a Hessian that sums the terms of all groups that contain a coefficient. The check of the zero groups is more involved, because the score of a shared coefficient has to be divided among its groups in such a way that each group satisfies its bound. The package computes such a division by a sequence of projections. If none exists, the calculation yields a direction $v$ as in Proposition 2.
+
+**Nested groups.** Groups that are disjoint or nested are an important special case. An example is the set of groups $\{1,2,3\}$, $\{2,3\}$ and $\{3\}$ for the linear, quadratic and cubic terms of a predictor. The first group can remove the predictor, the second both nonlinear terms, and the third the cubic term alone. Here the proximal map has a closed form, which is due to [Jenatton et al. (2011)](https://jmlr.org/papers/v12/jenatton11a.html).
+
+**Proposition 3.** Let the groups be pairwise disjoint or nested. Start with $q=v$. Visit the groups in an order in which each group comes after all groups contained in it, let $z_g$ be the projection of $q_g$ on the ball of radius $\lambda w_g$, and replace $q_g$ by $q_g-z_g$. The final vector $q$ is the proximal map of $\lambda\sum_gw_g\lVert\beta_g\rVert_2$ at $v$.
+
+**Proof.** The sum of the updates gives $v-q=\sum_gD_g^\top z_g$ with $\lVert z_g\rVert_2\le\lambda w_g$, where $D_g$ selects the entries of group $g$. It remains to show that $z_g$ is a subgradient of $\lambda w_g\lVert\cdot\rVert_2$ at the final $q_g$. Immediately after the update of group $g$, the vector $q_g$ is zero or a positive multiple of $z_g$ with $\lVert z_g\rVert_2=\lambda w_g$. A later group either does not intersect $g$ or contains it, and in the second case it multiplies all entries of $q_g$ by the same nonnegative factor. The final $q_g$ is therefore still zero or a positive multiple of $z_g$.
+
+When two groups cross, a later projection can rescale only some of the entries of an earlier group, and the argument no longer applies.
+
+The following calculation uses an orthogonal design, for which the solution is the proximal map at the observed values. With $\lambda=1$ and unit weights, the smallest group changes the value 4 to 3, the second multiplies $(5,3)^\top$ by $1-1/\sqrt{34}$, and the last multiplies the entire vector by a common factor.
+
+```{r nested-orthogonal}
+op <- overlap_group_matrix(list(1:3, 2:3, 3L), p = 3)
+observed <- c(6, 5, 4)
+nested_fit <- sparsenal(diag(3), observed, penalty = "groupfused",
+  D = op$D, d.groups = op$d.groups, group.weights = rep(1, 3), lambda = 1)
+partial <- c(6, (1 - 1 / sqrt(34)) * c(5, 3))
+expected <- (1 - 1 / sqrt(sum(partial^2))) * partial
+cbind(observed, expected, fitted = nested_fit$beta[, 1])
+```
+
+```{r nested-check, include = FALSE}
+stopifnot(max(abs(expected - nested_fit$beta[, 1])) < 1e-10, nested_fit$certified[1])
+```
+
+For correlated predictors the proximal map is applied to a quadratic approximation of the loss with Hessian $\ell I$, where $\ell$ is large enough that the approximation does not lie below the loss. Such a step cannot increase the objective, and it determines the zero groups. A Newton step on the nonzero coefficients follows.
+
+### Penalties on differences {#dense-components}
+
+For the fused lasso and the group fused lasso, each row of $D$ is a multiple of a difference $\beta_j-\beta_k$ or of a single coefficient, and the differences define the edges of a graph whose vertices are the coefficients. A set of zero differences divides the graph into connected components on which $\beta$ is constant. The columns of $N$ are the indicators of these components, except for those that contain a coefficient fixed at zero by a row of its own.
+
+**Regression with few components.** Suppose exposures to two pollutants are measured in each of 52 weeks, and a health outcome is regressed on the 104 measurements. The group fused lasso with one group per pair of adjacent weeks favors changes of both associations at the same weeks. If the associations change after weeks 12 and 32 only, there are three periods per pollutant, and the Newton system has six equations, one for each sum of the measurements in a period. This holds irrespective of the correlation among the measurements and of whether there are more predictors than observations.
+
+**Check of the zero differences.** After the levels have been estimated, we need to verify that the coefficients within each component should be equal. Let $h$ be the part of the score that the zero differences must balance. On a component without cycles the equations $D_{\mathcal Z}^\top z=h$ determine $z$ uniquely, and it is computed by removing the leaves of the tree one after another. With cycles there are many solutions, and one of them can satisfy the bounds although another does not. Consider three sites connected in a triangle, where each edge has the bound one and the demand is $1.8u$ at site 1, zero at site 2 and $-1.8u$ at site 3 for a vector $u$ of length one. If the amount $tu$ is sent directly from site 1 to site 3 and the remainder through site 2, the squared norms are smallest in total for $t=1.2$, which exceeds the bound. The choice $t=1$ gives edges with norms $1$, $0.8$ and $0.8$, which is feasible. The calculation must therefore search among the solutions. For penalties on single differences this is a maximum flow problem, and for groups of differences it is solved by alternating projections on the two sets of constraints. When no solution exists, these methods return a direction as in Proposition 2.
+
+### Coefficients and differences of one sign {#directions}
+
+In some applications the direction of an effect is known in advance. The risk of a disease, for example, may be assumed not to decrease from one age group to the next. Such an effect satisfies the constraints $\beta_{j+1}-\beta_j\ge0$. More generally, let every block have one row, write $\delta=D\beta$, and let $A$ be the set of blocks with the constraint $\delta_g\ge0$. The problem is
+
+$$
+\min_\beta\ F(\beta)=L(\beta)+\lambda\sum_gw_g\lvert\delta_g\rvert\quad\text{subject to }\delta_g\ge0,\ g\in A.
+$$
+
+These constraints can be included without a separate algorithm. The constraint is replaced by the penalty $M\sum_{g\in A}\max(-\delta_g,0)$ with a constant $M$. We show that the two problems have the same solutions once $M$ is large enough.
+
+Let $\hat\beta$ solve the constrained problem. Because $F$ is convex and finite and the constraints are linear, there are multipliers $\nu_g\ge0$ with $\nu_g\hat\delta_g=0$ and $F(\beta)-\sum_{g\in A}\nu_g\delta_g\ge F(\hat\beta)$ for all $\beta$. Since $\delta_g\ge-\max(-\delta_g,0)$,
+
+$$
+F(\beta)+M\sum_{g\in A}\max(-\delta_g,0)\ \ge\ F(\hat\beta)+\sum_{g\in A}(M-\nu_g)\max(-\delta_g,0).
+$$
+
+If $M>\max_g\nu_g$, the right side is at least $F(\hat\beta)$, with equality only if all constraints hold. The point $\hat\beta$ attains this value, so the minimizers of the two problems are the same. The multipliers are unknown, and $M$ is increased by a factor of ten until the solution has no negative difference in $A$. Any solution of the penalized problem that satisfies the constraints also solves the constrained problem, because the two objectives agree at all points that satisfy them.
+
+Because $\max(-\delta,0)=\tfrac12\lvert\delta\rvert-\tfrac12\delta$, the penalized objective equals
+
+$$
+L(\beta)-\frac M2\sum_{g\in A}\delta_g+\sum_g\Bigl(\lambda w_g+\frac M21\{g\in A\}\Bigr)\lvert\delta_g\rvert .
+$$
+
+This is again a weighted fused lasso with an additional linear term, and the algorithms above apply without change.
+
+**Certificate.** The bound refers to the constrained problem. For $\delta_g\ge0$ the inequality $z_g\delta_g\le\lambda w_g\lvert\delta_g\rvert$ requires only $z_g\le\lambda w_g$, and the lower bound on $z_g$ is not needed for $g\in A$. With this change of the constraints, the proof of Proposition 1 applies for all $\beta$ that satisfy the sign constraints.
+
+### Groups with a common sign {#common-sign}
+
+In a study with several sites, a predictor that increases the risk at one site is likely to increase it at the others, although the direction is not known in advance. The group lasso does not use this information, since its penalty is the same whatever the signs of the coefficients. The cooperative lasso (Chiquet, Grandvalet and Charbonnier, 2012) penalizes the positive and the negative coefficients of a group separately,
+
+$$
+\lambda\sum_gw_g\bigl(\lVert\beta_{g,+}\rVert_2+\lVert\beta_{g,-}\rVert_2\bigr),
+$$
+
+where $v_+$ and $v_-$ have the entries $\max(v_j,0)$ and $\max(-v_j,0)$. For a group with coefficients of one sign the penalty is that of the group lasso. A group with both signs has a larger penalty and is therefore selected only if the data provide stronger support for it, because $\lVert\beta_{g,+}\rVert_2+\lVert\beta_{g,-}\rVert_2>\lVert\beta_g\rVert_2$ when both parts are nonzero.
+
+**Proximal map.** The minimizer of $\tfrac\ell2\lVert\beta_g-v\rVert_2^2$ plus the penalty has no entry with a sign opposite to that of $v_j$, since setting such an entry to zero reduces both terms. The problem therefore separates into a group lasso problem for the entries with $v_j>0$ and another for those with $v_j<0$, with the solution
+
+$$
+\Bigl(1-\frac{\lambda w_g}{\ell\lVert v_+\rVert_2}\Bigr)_+v_+-\Bigl(1-\frac{\lambda w_g}{\ell\lVert v_-\rVert_2}\Bigr)_+v_- ,
+$$
+
+where a part with norm zero remains zero. Steps of this form determine the zero coefficients and the signs. With the signs fixed the objective is smooth in the nonzero coefficients, and Newton steps follow.
+
+**Relation to the constrained problem.** Write $\beta=b-b'$ with $b\ge0$ and $b'\ge0$, and consider
+
+$$
+\min_{b\ge0,\,b'\ge0}\ L(b-b')+\lambda\sum_gw_g\bigl(\lVert b_g\rVert_2+\lVert b'_g\rVert_2\bigr).
+$$
+
+For a given $\beta$ every such pair satisfies $b_j\ge\max(\beta_j,0)$ and $b'_j\ge\max(-\beta_j,0)$. The norms do not decrease when nonnegative entries increase, so the smallest penalty is attained at $b=\beta_+$ and $b'=\beta_-$, where it equals the penalty of $\beta$. The two problems have the same minimum, and $b-b'$ solves the original one. This form has group penalties and sign constraints as in the preceding subsection. It is used for the certificate and when the groups are combined with other penalties. The argument does not require disjoint groups, and it applies to the MCP as well, which also does not decrease when its argument increases.
+
+
+## 7. Generalized linear models {#generalized-linear-models}
+
+The certificate and the algorithm of Sections 3 and 4 require only that the loss is convex in the linear predictor and that its derivatives are available. They therefore extend to generalized linear models. Two new difficulties arise. The curvature of the loss depends on the estimates, so that a single Newton step is no longer exact, and for some links the linear predictor is restricted to an interval, whose boundary can contain the solution. We give the derivatives first and then address each of these.
+
+### Derivatives of the loss
+
+For a generalized linear model the loss is $\tfrac c2$ times the deviance. Let $\mu_i'=d\mu_i/d\eta_i$ be the derivative of the inverse link and $V$ the variance function. The elements of the residual vector $r=-\nabla_\eta L$ and the expected second derivatives of the loss are
+
+$$
+r_i=c\,w_i\,\frac{(y_i-\mu_i)\,\mu_i'}{V(\mu_i)},\qquad
+W_i=c\,w_i\,\frac{\mu_i'^2}{V(\mu_i)} .
+$$
+
+For the canonical links (the logit link for binomial and the log link for Poisson responses) $\mu_i'=V(\mu_i)$, so that $r_i=cw_i(y_i-\mu_i)$, and the expected and actual second derivatives agree. For the Gamma family with the log link the actual second derivative is $cw_iy_i/\mu_i$, whereas $W_i=cw_i$. Both are nonnegative, and the loss is convex in $\eta$.
+
+Convexity in $\eta$ is needed for the results of Section 3, and it does not hold for every combination of family and link. The package fits the inverse Gaussian family with the links $1/\mu^2$ and $1/\mu$, the negative binomial family with the log link, and the Tweedie family with the log link for variance powers in $(1,2]$ and the inverse link for powers in $[2,3]$. Other links of these families are refused, because their losses are not convex in $\eta$. For some supported models only stationarity can be established, such as the Gaussian family with the log link. The column `residual_type` of `sparsenal_capabilities()` gives this information for each combination of penalty, family and link.
+
+With `family = "negbin"` the dispersion parameter $\theta$ is estimated. At each $\lambda$ the penalized fit for fixed $\theta$ alternates with the maximum likelihood update of $\theta$ for fixed coefficients, as in `MASS::glm.nb()`.
+
+### Newton steps on the penalized likelihood {#glm-active-newton}
+
+The algorithm of Section 4 applies with the Hessian given there. For the lasso with nonzero coefficients $S$ and signs $s_S$, for example, the step $(d_0,d_S)$ for the intercept and the nonzero coefficients solves
+
+$$
+\begin{pmatrix}\mathbf 1^\top W\mathbf 1&\mathbf 1^\top WX_S\\ X_S^\top W\mathbf 1&X_S^\top WX_S\end{pmatrix}
+\begin{pmatrix}d_0\\ d_S\end{pmatrix}
+=\begin{pmatrix}\mathbf 1^\top r\\ X_S^\top r-\lambda\,(f_S\circ s_S)\end{pmatrix}.
+$$
+
+This system differs from that of the Gaussian model in two respects. Because the loss is not quadratic, a full step can increase the objective, and the step length is determined by a line search on the penalized likelihood. The matrix also changes with the estimates through $W$, which would make each step expensive if it had to be computed and factored again. This can usually be avoided, and [Computational details](https://jaredhuling.github.io/sparsenal/articles/computational-details.html#preconditioning) describes how an earlier factorization can be used to solve the current system.
+
+A predictor enters when its score exceeds its bound. A few cycles of coordinate descent on the quadratic approximation of the loss determine the signs of the entering coefficients, and the Newton steps continue with the larger set. Before a solution is accepted, the linear predictor is recomputed from the coefficients and the conditions are checked for all $p$ predictors.
+
+This method is used with the lasso, MCP and TWIN for the logit link and the Poisson and Gamma log links. The group penalties use it for the same links with a dense design. For the generalized lasso and the group fused lasso, each Newton step is a Gaussian problem with the same penalty, which is solved by the methods of Section 6.
+
+### Weighted least squares steps {#glm-lasso-active}
+
+The Newton steps above work with the likelihood itself. For the other links a simpler scheme is used, in which the loss is replaced by a quadratic approximation at the current $\eta$. With the working response
+
+$$
+\zeta_i=\eta_i-o_i+\frac{y_i-\mu_i}{\mu_i'} ,
+$$
+
+the approximation equals $\tfrac12\sum_iW_i(\zeta_i-\beta_0-x_i^\top\beta)^2$ up to a constant. Each step therefore solves a weighted Gaussian problem with the original penalty. Methods of this form are known as proximal Newton methods (Lee, Sun and Saunders, 2014). If $\beta^{\rm new}$ is the solution, the direction $\beta^{\rm new}-\beta$ is a descent direction whenever the weights are positive and $\beta$ is not optimal. The step is halved until the penalized deviance decreases sufficiently and each linear predictor lies in the domain of the link. This is the default (`glm_method = "direct"`), in which the weighted problem is solved only as accurately as the current residual $R$ requires. With `glm_method = "irls"` each weighted problem is solved accurately and full steps are taken.
+
+These steps also complete paths that the Newton steps above do not finish. The certificate always refers to the penalized likelihood and not to the weighted problem.
+
+### Links with a restricted domain {#closed-likelihood-domains}
+
+The usual argument for Newton's method assumes that the solution is in the interior of the set of possible linear predictors. For some links this is not the case, because the linear predictor is restricted. With the log link for a binomial response, $\eta_i=\log\mu_i\le0$. With the identity or square root link for a Poisson response, $\eta_i\ge0$. The solution can lie on the boundary of the domain, where the usual formula for the score divides by zero.
+
+**Example.** Consider three observations with $x=(-1,0,1)$ and $y=(0,1,1)$, the binomial log link and the penalty $\lambda\lvert\beta\rvert$. At the solution the third fitted probability equals one. Along the boundary $\beta_0=-\beta$ with $\beta>0$ the objective is
+
+$$
+-\log(1-e^{-2\beta})+(1+\lambda)\beta ,
+$$
+
+and its derivative vanishes at $\beta=\tfrac12\log\{1+2/(1+\lambda)\}$. To verify that this point is optimal over both parameters, we need a vector $r$ that satisfies the conditions of Section 3. At the third observation the loss is $-\eta_3$ for $\eta_3\le0$ and infinite otherwise, so that any $r_3\le1$ is the negative of a valid subgradient at $\eta_3=0$. The first two elements are determined by the derivatives at the solution, $r_1=-(1+\lambda)/2$ and $r_2=1$, and the condition $\mathbf 1^\top r=0$ gives $r_3=-(1-\lambda)/2$. The score of the predictor is then $r_3-r_1=\lambda$, as required for a positive coefficient.
+
+```{r probability-boundary}
+x3 <- matrix(-1:1, ncol = 1)
+fit3 <- sparsenal(x3, c(0, 1, 1), family = binomial("log"),
+                  penalty = "genlasso", D = diag(1), gamma = 0,
+                  lambda = 0.03, tol = 1e-8, control = sparsenal.control(sieve = FALSE))
+b3 <- as.numeric(fit3$beta)
+c(estimate = b3, formula = log1p(2 / 1.03) / 2)
+data.frame(x = x3[, 1], probability = exp(fit3$a0[1] + x3[, 1] * b3))
+```
+
+```{r probability-boundary-check, include = FALSE}
+stopifnot(abs(b3 - log1p(2 / 1.03) / 2) < 1e-6, fit3$certified[1],
+          abs(exp(fit3$a0[1] + b3) - 1) < 1e-6)
+```
+
+**Conditions in general.** Let $L$ be infinite outside the domain. The conditions of Section 3 hold with $-r$ any subgradient of $L$ at $\eta$. In the interior $r$ is the usual residual, and at the boundary the subgradients form an interval, one element of which has to satisfy the equations for the coefficients. The field `kkt` is computed from these conditions. The dual bound is not computed for these models, and `gap` is `NA`.
+
+**Newton steps with constraints.** An observation can lie on the boundary only if its loss is finite there, that is, for a count of zero, a success under the binomial log link, or an observation with weight zero. For these observations the loss is a linear or quadratic function of $\eta_i$ inside the domain, and it can be continued past the boundary. The only remaining restriction is $s\eta_i\ge0$, with $s=1$ for the Poisson and $s=-1$ for the binomial family. For each such observation we add the term
+
+$$
+\frac1{2\xi}\bigl\{\max(0,\nu_i-\xi s\eta_i)^2-\nu_i^2\bigr\}
+$$
+
+of an augmented Lagrangian with multiplier $\nu_i\ge0$ and parameter $\xi>0$. While $\nu_i-\xi s\eta_i>0$ the term is quadratic with curvature $\xi$, which keeps $\eta_i$ close to zero, and otherwise it is constant. After a Newton step that leaves the set of observations on the boundary unchanged, the multipliers are updated by $\nu_i\leftarrow\max(0,\nu_i-\xi s\eta_i)$. The parameter $\xi$ is 1,000 times the average curvature of the loss at first, and it is increased when the violation of the constraints decreases slowly. A few updates usually suffice. At the solution $r_i$ equals the negative derivative of the continued loss plus $s\nu_i$.
+
+These steps are used for the generalized lasso and the generalized MCP. The lasso, and any generalized lasso solution that fails the check, is computed with the alternating direction method of multipliers (Boyd et al., 2011). It introduces a copy $\varphi$ of the linear predictor and alternates between a Gaussian problem with the original penalty and the proximal map of the loss, which is calculated for each observation separately. Both methods end with the check described above.
+
+**Starting values.** With an offset, a fit that starts from coefficients and intercept equal to zero can lie outside the domain. The generalized lasso therefore starts from a constant. Let $b$ be the link applied to an initial mean and $\bar o$ the weighted mean of the offsets. When $\eta_i$ must be positive the intercept is $\max(b-\bar o,\ b/2-\min_io_i)$, for which the smallest linear predictor is at least $b/2>0$. The binomial log link uses the corresponding minimum.
+
+When a constraint is active, explicit cross-validation should be used to choose $\lambda$. The approximation in `alo_curve()` does not include the constraint, and a warning marks such results as unreliable.
+
+## 8. Other loss functions {#other-losses}
+
+The three models in this section do not have the form of a generalized linear model for a single response. In the Cox model the contribution of an event depends on all observations at risk, the multi-response model has several outcomes for each observation, and the Huber loss does not have a second derivative everywhere. For each of them we describe which parts of Sections 3 and 4 change.
+
+### Cox proportional hazards model {#cox-newton}
+
+With `family = "cox"` the response consists of a time $t_i$ and an event indicator $\delta_i$. The linear predictor $\eta_i=o_i+x_i^\top\beta$ has no intercept, because a constant added to $\eta$ is absorbed by the baseline hazard. Let $R_i$ be the risk set of observation $i$, the observations of the same stratum with $t_k\ge t_i$. Without tied event times the loss is based on the negative log partial likelihood
+
+$$
+\ell(\beta)=-\sum_{i=1}^nw_i\delta_i\Bigl[\eta_i-\log\sum_{k\in R_i}w_ke^{\eta_k}\Bigr].
+$$
+
+**Tied event times.** Let $E_m$ be the set of the $d_m$ events at the $m$th distinct event time of a stratum, $W_m$ their total weight, and $R_m$ the risk set at that time. If the events of $E_m$ had occurred one after another, the risk set of each of them would exclude the events before it. The order is unknown. The method of Efron (1977, equation 6.7), the default, approximates the average over the possible orders by reducing the contribution of each event in $E_m$ by the same fraction. The events at this time contribute
+
+$$
+-\sum_{i\in E_m}w_i\eta_i+\frac{W_m}{d_m}\sum_{r=0}^{d_m-1}\log\Bigl[\sum_{k\in R_m}w_ke^{\eta_k}-\frac r{d_m}\sum_{k\in E_m}w_ke^{\eta_k}\Bigr]
+$$
+
+to $\ell(\beta)$. The average over $r$ is multiplied by the total weight $W_m$, as in `survival::coxph()`. With `ties = "breslow"` the second sum in the brackets is omitted, so that all events of a tie have the full risk set (Breslow, 1974). Both methods give the expression above when each $d_m=1$. With many ties, the method of Breslow tends to shrink the coefficients toward zero.
+
+**Infimum of the loss.** The gap is reported relative to the objective, which is meaningful only if the loss has a natural zero. For the partial likelihood such a value can be derived. With the method of Efron
+
+$$
+\ell(\beta)\ge\ell_0=\sum_mW_m\Bigl[\log W_m+\frac{\log(d_m!)}{d_m}-\log d_m\Bigr],
+$$
+
+and with the method of Breslow $\ell_0=\sum_mW_m\log W_m$. To see this, note that the term in brackets for the index $r$ is at least $(1-r/d_m)\sum_{k\in E_m}w_ke^{\eta_k}$, that the factors $1-r/d_m$ have the product $d_m!/d_m^{d_m}$, and that by Jensen's inequality
+
+$$
+\log\sum_{i\in E_m}\frac{w_i}{W_m}e^{\eta_i}\ge\sum_{i\in E_m}\frac{w_i}{W_m}\eta_i .
+$$
+
+The contribution of the events at this time to $\ell$ is thus at least the $m$th term of $\ell_0$. We subtract $\ell_0$ from the loss, so that $L\ge0$ and the relative gap is meaningful.
+
+**Objective.** For the penalties on coefficients, the weights are rescaled to sum to $n$, the predictors are standardized, and the objective is $\{\ell(\beta)-\ell_0\}/n+P_\lambda(\beta)$, as in `glmnet`. For the penalties on $D\beta$ the weights and predictors are used as given and the objective is $\ell(\beta)-\ell_0+P_\lambda(\beta)$, where $P_\lambda$ is the penalty in the [table of Section 2](#penalties).
+
+**Hessian.** In the Cox model the second derivative with respect to $\eta$ is not a diagonal matrix, because observations in the same risk set contribute to the same terms. With respect to $\eta$, the Hessian of $\ell$ is the sum over the event times of
+
+$$
+\frac{W_m}{d_m}\sum_{r=0}^{d_m-1}\bigl\{\operatorname{diag}(\pi_{mr})-\pi_{mr}\pi_{mr}^\top\bigr\},
+$$
+
+where $\pi_{mr}$ contains the values $w_ke^{\eta_k}$ over the risk set, with those of the events in $E_m$ multiplied by $1-r/d_m$, divided by their sum. With the method of Breslow this factor is one. For a given $m$ the vectors $\pi_{mr}$ are combinations of two vectors, one for $E_m$ and one for the other observations in the risk set, and the risk sets of a stratum are nested. Therefore a matrix $B$ with $B^\top B$ equal to this Hessian can be multiplied by a vector in time proportional to the number of observations. The Newton steps of Section 4 then use the matrix $(BXN)^\top BXN$ in place of $(XN)^\top W(XN)$. With penalties on $D\beta$ each step is a Gaussian problem with the design $BX$, and $B$ is kept over several steps as long as the residual $R$ decreases by a factor of at least five per step.
+
+**Certificate.** For convex penalties the gap of Proposition 1 is computed with a scaled residual $\theta r$. For the penalties on $D\beta$ the conjugate is bounded by $L^*(-\theta r)\le\theta L^*(-r)$, which follows from its convexity and $L^*(0)=-\inf L=0$. The nonconvex penalties have the local gap of [Section 9](#nonconvex-penalties).
+
+**Paths for nonconvex penalties.** With an MCP penalty on $D\beta$, a second solution is computed from the solution with the convex penalty, and the one with the lower objective is returned. This is omitted for differences when recent solutions did not depend on the starting value. With many predictors the partial likelihood can approach its infimum along a direction that orders the events perfectly, and the path then ends as described [below](#existence).
+
+The [Cox regression](https://jaredhuling.github.io/sparsenal/articles/cox.html) article demonstrates each penalty, and [Hyperparameter tuning](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html#measures-of-prediction-error) defines the measures of prediction error for cross-validation.
+
+### Multi-response Gaussian model
+
+When several outcomes are measured on the same observations, it is often plausible that the same predictors are relevant for all of them. With `family = "mgaussian"` the response is an $n\times Q$ matrix $Y$, the coefficients form a $p\times Q$ matrix $B$ with rows $B_{j\cdot}$, and the objective is
+
+$$
+\frac1{2n}\bigl\lVert Y-\mathbf 1\beta_0^\top-XB\bigr\rVert_F^2+\lambda\sum_{j=1}^pf_j\lVert B_{j\cdot}\rVert_2 .
+$$
+
+The penalty treats the coefficients of one predictor for all responses as a group, so that a predictor is selected for all responses or for none. For a column with $X_j^\top X_j=n$, let $v_j=R_{-j}^\top X_j/n$, where $R_{-j}$ is the residual matrix without predictor $j$. Because the same column enters each response, the quadratic term for the row $B_{j\cdot}$ is a multiple of the identity, and the minimizer has a closed form:
+
+$$
+B_{j\cdot}^\top=\Bigl(1-\frac{\lambda f_j}{\lVert v_j\rVert_2}\Bigr)_+v_j .
+$$
+
+Cross-validation sums the squared or absolute errors over the responses. Observation weights and offsets are not available for this family.
+
+### Huber regression {#huber-path}
+
+A few responses that are far from the values expected given their predictors can have a large effect on a least squares fit. The function `fit_robust()` replaces $r^2/2$ by the Huber loss $h_\delta(r)$, which equals $r^2/2$ for $\lvert r\rvert\le\delta$ and $\delta\lvert r\rvert-\delta^2/2$ otherwise. With residuals $e_i=y_i-x_i^\top\beta$ the objective for the lasso is
+
+$$
+F(\beta)=\sum_{i=1}^nh_\delta(e_i)+\lambda\sum_{j=1}^pq_j\lvert\beta_j\rvert ,
+$$
+
+where an intercept is a column of ones with $q_j=0$. Observation weights are included by scaling the rows, since $w\,h_\delta(e)=h_{\sqrt w\delta}(\sqrt w\,e)$.
+
+**Newton steps.** In the notation of this article $r_i=\max\{-\delta,\min(\delta,e_i)\}$. An observation with $\lvert e_i\rvert>\delta$ has a constant $r_i$ and does not contribute to the second derivative. Let $I$ index the other observations. The step for the nonzero coefficients solves
+
+$$
+X_{IS}^\top X_{IS}\,d=X_S^\top r-\lambda\,(q_S\circ s_S).
+$$
+
+The optimality conditions are linear as long as $I$ and the signs do not change. If they are the same after a full step, the step has solved the problem on the working set. When a few observations cross the threshold, the matrix changes by the terms $\pm x_ix_i^\top$ for these observations.
+
+**Step length.** When the signs or the set $I$ change during a step, the quadratic approximation is no longer exact, and we need to ensure that the objective decreases. The signs are determined by minimizing the quadratic approximation
+
+$$
+Q(t)=-(t-\beta)^\top X^\top r+\tfrac12(t-\beta)^\top X_I^\top X_I(t-\beta)+\lambda\sum_jq_j\lvert t_j\rvert .
+$$
+
+Let $t$ be its minimizer and $d=t-\beta$. Because the penalty is convex, its one-sided derivative along $d$ is at most $\lambda\sum_jq_j(\lvert t_j\rvert-\lvert\beta_j\rvert)$, and hence
+
+$$
+F'(\beta;d)\le Q(t)-Q(\beta)-\tfrac12d^\top X_I^\top X_Id .
+$$
+
+The right side is negative unless $\beta$ already minimizes $Q$. The function $a\mapsto F(\beta+ad)$ is convex and piecewise quadratic, so its minimizer on $[0,1]$ can be found exactly.
+
+**Certificate.** The Huber loss is convex, so the duality gap of Section 3 is available. Its conjugate is $u^2/2$ for $\lvert u\rvert\le\delta$ and infinite otherwise. By Proposition 1, each $u$ with $\lvert u_i\rvert\le\delta$ and $\lvert X_j^\top u\rvert\le\lambda q_j$ for all $j$ gives the bound
+
+$$
+F(\beta)\ge\sum_{i=1}^n\bigl(u_iy_i-\tfrac12u_i^2\bigr)\qquad\text{for all }\beta .
+$$
+
+The vector $u$ is obtained from $r$, whose elements satisfy the first set of constraints by construction. The methods for the other penalties are described in `?fit_robust`.
+
+
+## 9. Nonconvex penalties {#nonconvex-penalties}
+
+The convex penalties shrink each nonzero block by an amount that does not depend on its size. Large coefficients are therefore biased toward zero, and reducing this bias with a smaller $\lambda$ admits more coefficients that should be zero. The minimax concave penalty (MCP), the spike-and-slab lasso (SSL) and the TWIN penalties reduce the shrinkage of large coefficients. The cost is that the objective is no longer convex.
+
+The figure shows the penalties for a single coefficient and the resulting estimates in the simplest case, a predictor with $\lVert X_j\rVert_2=1$ whose score with the other coefficients held fixed is $v$. The tuning parameters are $\lambda=1$, $\gamma=3$ for the MCP and $\tau=1$ for TWIN-B. The lasso estimate is $v$ reduced by $\lambda$. The MCP and TWIN estimates equal $v$ when $\lvert v\rvert$ is large.
+
+```{r nonconvex-figure, echo=FALSE, fig.width=8.4, fig.height=4, fig.alt="Left: the lasso penalty increases linearly, the MCP levels off at three, and TWIN-B rises to a peak at one, falls and levels off at half of its peak. Right: the lasso estimate is parallel to and below the diagonal, the MCP estimate reaches the diagonal at three, and the TWIN-B estimate is zero up to about 1.2, jumps to a positive value and then follows the diagonal."}
+local({
+  gam <- 3; tau <- 1
+  mcp <- function(t) ifelse(t <= gam, t - t^2 / (2 * gam), gam / 2)
+  rho <- function(t) ifelse(t < 1.5 * tau, 1 - ((t - tau) / tau)^2,
+                            ifelse(t <= 2 * tau, ((t - 2 * tau) / tau)^2 + 0.5, 0.5))
+  pens <- list(identity, mcp, rho)
+  t <- seq(0, 6, length.out = 2401); v <- seq(0, 5, length.out = 1001)
+  est <- function(p) { pt <- p(t); sapply(v, function(a) t[which.min((t - a)^2 / 2 + pt)]) }
+  col <- unname(sn_family_colors[c("lasso", "mcp", "twin")]); lty <- c("solid", "13", "42")
+  old <- par(mfrow = c(1, 2), mar = c(4, 4, 2.4, 0.8), las = 1, mgp = c(2.6, 0.8, 0))
+  on.exit(par(old))
+  plot(NA, xlim = c(0, 5), ylim = c(0, 3), bty = "l", xlab = "Size of the coefficient", ylab = "Penalty", main = "Penalty")
+  for (i in 1:3) { y <- pens[[i]](t); lines(t[y <= 3 & t <= 5], y[y <= 3 & t <= 5], col = col[i], lty = lty[i], lwd = 3) }
+  text(c(2.6, 4.3, 4.3), c(2.75, 1.5, 0.5), c("Lasso", "MCP", "TWIN-B"), pos = c(2, 3, 3), offset = 0.4, col = col, font = 2)
+  plot(NA, xlim = c(0, 5), ylim = c(0, 5), bty = "l", xlab = "Unpenalized estimate v", ylab = "Penalized estimate", main = "Estimate")
+  abline(0, 1, col = "#949494")
+  for (i in 1:3) {
+    e <- est(pens[[i]]); jump <- which(diff(e) > 0.2)
+    if (length(jump)) { segments(v[jump], e[jump], v[jump], e[jump + 1], col = col[i], lty = "12"); e[jump] <- NA }
+    lines(v, e, col = col[i], lty = lty[i], lwd = 3)
+  }
+  text(c(4.1, 1.95, 1.15), c(2.7, 0.75, 2.1), c("Lasso", "MCP", "TWIN-B"), pos = c(4, 4, 2), offset = 0.3, col = col, font = 2)
+})
+```
+
+### Stationary points
+
+For a nonconvex objective the optimality conditions of Section 3 are necessary but not sufficient. For a penalty $\sum_jp_j(\lvert\beta_j\rvert)$ they are
+
+$$
+X_j^\top r=p_j'(\lvert\beta_j\rvert)\operatorname{sign}(\beta_j)\ \text{ if }\beta_j\ne0,\qquad
+\lvert X_j^\top r\rvert\le p_j'(0+)\ \text{ if }\beta_j=0 ,
+$$
+
+where $p_j'(0+)$ is the slope at zero. A point that satisfies them is called *stationary*. Each local minimizer is stationary, but a stationary point can also be a saddle point, and there are often several local minimizers. The sequence of $\lambda$ values, the starting value and the algorithm can all affect which point is returned. For this reason, two solutions of a nonconvex problem should be compared by their objective values as well as their coefficients. In cross-validation the path is refitted on each training set.
+
+### The local gap {#scope-of-a-local-gap}
+
+The optimality conditions of a nonconvex problem can be checked as in Section 3, but the duality gap cannot be computed, since it requires a convex objective. We can nevertheless obtain a related measure by applying it to a convex function that lies above the objective and agrees with it at the returned point. Suppose $Q$ is convex, $Q\ge F$ everywhere, and $Q(\hat\beta)=F(\hat\beta)$ at the returned point. Such a function is called a *majorizer* of $F$ at $\hat\beta$. The field `local_gap` is the duality gap of $Q$ at $\hat\beta$, divided by $F(\hat\beta)$. It bounds the improvement $Q(\hat\beta)-\min Q$ that is possible in the convex problem.
+
+For the MCP and the SSL, which are concave functions of $\lvert\beta_j\rvert$, the tangent at the current value lies above the penalty. Replacing the penalty by its tangent gives a weighted lasso or group lasso with the slopes $p_j'(\lvert\hat\beta_j\rvert)\ge0$ as weights (Zou and Li, 2008). The TWIN penalty decreases beyond its peak, where the tangent has a negative slope and does not give a convex function. There a quadratic upper bound is used. Let $b_0$ be the current value of a block, with $t_0=\lVert b_0\rVert_2>\tau$ and direction $v_0=b_0/t_0$. The function
+
+$$
+\rho(t_0)+\rho'(t_0)\,v_0^\top(b-b_0)+\tfrac{a}{2}\lVert b-b_0\rVert_2^2
+$$
+
+is an upper bound on $\rho(\lVert b\rVert_2)$ if $a\ge0$ is at least
+
+$$
+\sup_{t\ge0,\,t\ne t_0}\ \frac{2\{\rho(t)-\rho(t_0)-\rho'(t_0)(t-t_0)\}}{(t-t_0)^2},
+$$
+
+because among all $b$ of length $t$ both the linear and the quadratic term are smallest at $b=tv_0$. The package computes this supremum separately on each piece of $\rho$, with the sharp quadratic bound of de Leeuw and Lange (2009). At or below the peak the tangent is used, which lies above $\rho$ because the first piece is concave and $\rho$ does not exceed its peak.
+
+**Interpretation.** A small local gap should not be read as a statement about the global minimum. If $\beta_Q$ minimizes $Q$, then
+
+$$
+F(\hat\beta)-F(\beta_Q)=\{Q(\hat\beta)-Q(\beta_Q)\}+\{Q(\beta_Q)-F(\beta_Q)\}.
+$$
+
+The local gap bounds only the first difference, and the second, which is nonnegative, can be large. What a small local gap does establish is that one step of the convex approximation cannot improve the point substantially. Together with a small optimality residual it establishes that the point is numerically stationary.
+
+### MCP {#mcp}
+
+The MCP (Zhang, 2010) is
+
+$$
+\mathrm{MCP}(t;\lambda,\gamma)=
+\begin{cases}
+\lambda t-t^2/(2\gamma), & 0\le t\le\gamma\lambda,\\
+\gamma\lambda^2/2, & t>\gamma\lambda .
+\end{cases}
+$$
+
+Its slope decreases linearly from $\lambda$ at zero to zero at $\gamma\lambda$. Small coefficients are therefore penalized as by the lasso, and coefficients larger than $\gamma\lambda$ are not shrunk. The parameter $\gamma$ determines how quickly the shrinkage is reduced. As $\gamma$ increases, the MCP approaches the lasso.
+
+**Update of one coefficient.** With the other coefficients fixed, the objective (for a generalized linear model, its quadratic approximation) as a function of $t=\lvert\beta_j\rvert$ is, up to a constant,
+
+$$
+\tfrac12(q-1/\gamma)t^2-(\lvert v\rvert-\lambda)t\ \text{ on }[0,\gamma\lambda],\qquad
+\tfrac q2t^2-\lvert v\rvert t+\tfrac12\gamma\lambda^2\ \text{ on }[\gamma\lambda,\infty),
+$$
+
+where $q$ is the curvature of the loss in this coordinate and $v=X_j^\top r+q\beta_j$. On the second interval the minimizer is $\max(\lvert v\rvert/q,\gamma\lambda)$. On the first it is $\min\{(\lvert v\rvert-\lambda)/(q-1/\gamma),\gamma\lambda\}$ if $q>1/\gamma$ and $\lvert v\rvert>\lambda$, and an endpoint otherwise. The best of these candidates is the global minimizer in this coordinate, so the update does not increase the objective even when the one-dimensional problem is not convex. For $q=1$ and $\gamma>1$ it is the firm thresholding update of Breheny and Huang (2011).
+
+**Scale of $\gamma$.** The interpretation of $\gamma$ depends on the curvature of the loss, which differs between models. The condition $q>1/\gamma$ compares the curvature of the loss with the concavity of the penalty. For a Gaussian response and standardized predictors $q=1$, and the default $\gamma=3$ makes each one-dimensional problem convex. In a logistic model without prior weights the working weights at the intercept-only fit equal $\hat p(1-\hat p)\le1/4$, where $\hat p$ is the event proportion. Then $q\le1/4<1/3$, and with $\gamma=3$ each one-dimensional problem would be nonconvex from the start of the path. For a response that is not Gaussian, the fitted objective therefore uses $\gamma/\bar q$, where
+
+$$
+\bar q=\frac1n\sum_{i=1}^nW^{\rm raw}_{i}(\hat\beta_0)
+$$
+
+is the average working weight at the intercept-only fit, with prior weights scaled to average one. When $\hat p=1/2$, $\gamma=3$ gives the value 12. For a Poisson model $\bar q$ is the mean count. Breheny and Huang (2011) divide $\gamma$ by the current curvature of each coordinate, which changes with the estimates. Here $\bar q$ is a single constant for each data set, so that the objective is well defined and the certificate applies to it. The curvature can decrease along the path, for example as fitted probabilities approach zero or one, and the one-dimensional problems can then be nonconvex again. With `gamma_scale = "none"` the value of $\gamma$ is used as given.
+
+**Joint updates.** []{#mcp-joint}The update above changes one coefficient at a time. As for the lasso, coordinate descent converges slowly when many correlated predictors are selected. The Newton steps of Section 4 update the nonzero coefficients jointly, with the Hessian $X_S^\top WX_S-\operatorname{diag}(\nu_S)$, where $\nu_j=1/\gamma$ if $0<\lvert\beta_j\rvert<\gamma\lambda f_j$ and $\nu_j=0$ otherwise. For the Gaussian model the objective is quadratic as long as no coefficient crosses zero or $\gamma\lambda f_j$, and a step ends at the first such point.
+
+The concavity of the penalty can give this matrix negative eigenvalues, in which case the Newton step need not decrease the objective. For the Gaussian model we use a subset $E\subseteq S$ for which it is positive definite, and take the Newton step for these coefficients. Suppose this step has converged, so that the gradient on $E$ is zero, and let $g_j\ne0$ be the negative gradient for a coefficient $j$ outside $E$. Write $H$ for the matrix above. Along the direction with $d_j=\operatorname{sign}(g_j)$ and $d_E=-H_{EE}^{-1}H_{Ej}d_j$, the objective changes by
+
+$$
+-\lvert g_j\rvert t+\tfrac12\bigl(H_{jj}-H_{jE}H_{EE}^{-1}H_{Ej}\bigr)t^2 .
+$$
+
+If the term in parentheses is not positive, the objective decreases in $t$ until a coefficient reaches zero or $\gamma\lambda f_j$, which happens at a finite distance because the objective is bounded below. If it is positive, $j$ can be added to $E$ and the matrix remains positive definite. For the other likelihoods the terms $\nu_j$ are omitted when a direction with nonpositive curvature is found, which gives a descent direction, and the step is lengthened as long as the objective decreases.
+
+**Which coefficients can be zero.** A small score does not suffice to conclude that $\beta_j=0$ is optimal in its coordinate, because the one-dimensional problem can have a second, lower minimum away from zero. From the expressions above, zero is the global minimizer in coordinate $j$ if and only if
+
+$$
+\lvert X_j^\top r\rvert\le\lambda f_j\min\{1,\sqrt{\gamma q}\} .
+$$
+
+For $\gamma q\ge1$ this is the usual condition. For $\gamma q<1$ the comparison is with the value of the objective on the flat part of the penalty, $\min_t\{\tfrac q2t^2-\lvert v\rvert t\}+\tfrac12\gamma\lambda^2f_j^2=\tfrac12(\gamma\lambda^2f_j^2-v^2/q)$, which is nonnegative if and only if $\lvert v\rvert\le\lambda f_j\sqrt{\gamma q}$. The final check includes this comparison for all predictors, so that an accepted point is a minimizer in each coordinate of the quadratic model.
+
+**SSNAL.** The proximal map of $\omega\,\mathrm{MCP}$ is unique only for $\omega<\gamma$, which limits the parameter $\omega$ of Section 5. The package uses at most $0.35\gamma$. With $\omega$ limited in this way the outer iteration does not accelerate, and SSNAL is used for the MCP only when the methods above do not reach the required accuracy.
+
+### Group MCP
+
+The group lasso shrinks all coefficients of a selected group, and this bias increases with the size of $\lambda$. Group MCP reduces it by applying the MCP to the norm $\lVert\beta_g\rVert_2$ with $\lambda$ replaced by $\lambda w_g$. The algorithm is that of the group lasso. In the Hessian of Section 4 the direction $v_g=\beta_g/\lVert\beta_g\rVert_2$ has the curvature $-1/\gamma$ below $\gamma\lambda w_g$, and the directions orthogonal to it have the curvature $\lambda w_g/\lVert\beta_g\rVert_2-1/\gamma\ge0$. If the Hessian is not positive definite, the negative term is omitted.
+
+### MCP for differences {#differences-mcp}
+
+With a fused lasso penalty, large changes are shrunk by the same amount as small ones, so that the estimated levels on the two sides of a change are too close to each other. The generalized MCP and the group fused MCP reduce this bias. Their penalty for a difference of size $t$ is
+
+$$
+n_X\,\mathrm{MCP}(t;\lambda w_g/n_X,\gamma)=
+\begin{cases}
+\lambda w_gt-n_Xt^2/(2\gamma), & t\le\gamma\lambda w_g/n_X,\\
+\gamma\lambda^2w_g^2/(2n_X), & t>\gamma\lambda w_g/n_X .
+\end{cases}
+$$
+
+The slope at zero is $\lambda w_g$, as for the generalized lasso, so that the two paths start at the same value of $\lambda$. The concavity is $n_X/\gamma$. Since the average curvature of the loss per coefficient is $n_X$, dividing the two shows that $\gamma$ has the same meaning as for standardized predictors. Without this factor, the default $\gamma$ would give almost no departure from the generalized lasso when the columns have squared norm $n$. For a generalized linear model the columns are centered with the prior weights, and $n_X$ does not include the curvature of the likelihood.
+
+**Local linear approximation.** []{#local-linear-approximation-and-group-refinement}Replacing the penalty by its tangent at the current estimate $\check\beta$ gives a generalized lasso with the weights
+
+$$
+\Bigl(1-\frac{n_X\lvert(D\check\beta)_\ell\rvert}{\gamma\lambda}\Bigr)_+
+$$
+
+for the rows of $D$ (here with $w_\ell=1$). Solving this problem cannot increase the original objective, because the tangent is an upper bound that touches the penalty at $\check\beta$. Large differences receive a weight of zero and are no longer shrunk. The problem is solved repeatedly until the point is stationary. This sequence also determines which differences are zero and provides the certificate.
+
+**Newton steps between the approximations.** Each approximation can lower the objective by only a small amount, and many may be needed. Between two of them the zero differences are therefore held fixed and the original objective is minimized over the free parameters $a$ of Section 4. The Hessian is $H-\tfrac{n_X}{\gamma}M^\top M$, where $H$ is the Hessian of the loss in $a$ and $M$ contains the rows of $DN$ for the nonzero differences below the point $\gamma\lambda/n_X$. If it is not positive definite, let $H=\mathsf L\mathsf L^\top$ be the Cholesky factorization and $B=(n_X/\gamma)^{1/2}\mathsf L^{-1}M^\top$, so that
+
+$$
+H-\tfrac{n_X}{\gamma}M^\top M=\mathsf L\,(I-BB^\top)\,\mathsf L^\top .
+$$
+
+With the eigendecomposition $I-BB^\top=U\operatorname{diag}(e)U^\top$, the step is
+
+$$
+d=-\mathsf L^{-\top}U\operatorname{diag}\bigl(\max\{\lvert e_k\rvert,0.02\}\bigr)^{-1}U^\top\mathsf L^{-1}\nabla F .
+$$
+
+Each eigenvalue is replaced by its absolute value, so that a direction of negative curvature contributes a step that decreases the objective, as does a direction of positive curvature. The matrix that multiplies $-\nabla F$ is positive definite, so $d$ is a descent direction. The eigenvectors with $e_k\ne1$ follow from the smaller matrix $B^\top B$, whose order is the number of rows of $M$. With more than 200 such rows, a regression uses $H$ alone, and denoising reduces the concavity of each row until the matrix is diagonally dominant.
+
+**Groups of differences.** For the group fused MCP the Newton steps between the approximations use the Hessian of Section 4 with $p_g'(t_g)=(\lambda w_g-n_Xt_g/\gamma)_+$ and $p_g''(t_g)=-n_X/\gamma$ below the point at which the penalty becomes constant. When it is not positive definite, the last term is omitted. Groups that are about to vanish are set to zero together when this lowers the objective.
+
+**Starting values.** The solution at a value of $\lambda$ can depend on the starting value. For the group fused MCP two starting values are used, the solution at the previous $\lambda$ and the group fused lasso solution at the current one, and the solution with the lower objective is returned. The second is omitted when recent solutions along the path did not depend on it. For the generalized MCP the argument `lla_start = "convex"` adds the second start.
+
+### Spike-and-slab lasso
+
+The spike-and-slab lasso (Ročková and George, 2018) reduces the shrinkage of large coefficients in a way that depends on the data. It is derived from a prior distribution. Each coefficient has the prior density $(1-\theta)\psi_0+\theta\psi_1$ with Laplace densities $\psi_k(t)=\tfrac{\lambda_k}{2}e^{-\lambda_k\lvert t\rvert}$. The spike $\psi_0$ has a large rate $\lambda_0$ and concentrates near zero, and the slab $\psi_1$ has a small rate $\lambda_1$. The penalty is the negative logarithm of this density,
+
+$$
+\mathrm{pen}(t)=-\log\{(1-\theta)\psi_0(t)+\theta\psi_1(t)\},
+$$
+
+up to a constant. Let $p^*(t)=\theta\psi_1(t)/\{\theta\psi_1(t)+(1-\theta)\psi_0(t)\}$, the conditional probability that a coefficient of size $t$ comes from the slab. Differentiation gives the slope
+
+$$
+\mathrm{pen}'(t)=\lambda_1p^*(t)+\lambda_0\{1-p^*(t)\},\qquad t>0 .
+$$
+
+It is an average of the two rates, close to $\lambda_1$ for coefficients that are likely to come from the slab. Thus small coefficients are penalized with a rate near $\lambda_0$ and large ones with a rate near $\lambda_1$.
+
+**Certificate.** A point is stationary if and only if it is a fixed point of soft thresholding of $\beta+X^\top r$ with the threshold $\mathrm{pen}'(\lvert\beta_j\rvert)/n$ for coordinate $j$.
+
+**Algorithm.** The path follows an increasing sequence of spike rates $\lambda_0$ with $\lambda_1$ fixed, each started from the previous solution, as in the dynamic posterior exploration of Ročková and George (2018). SSNAL is used at each value. Since $dp^*/dt=(\lambda_0-\lambda_1)p^*(1-p^*)$, the second derivative of the penalty is $-(\lambda_0-\lambda_1)^2p^*(1-p^*)\ge-(\lambda_0-\lambda_1)^2/4$. The parameter $\omega$ is limited so that $\tfrac{\omega}{n}(\lambda_0-\lambda_1)^2/4\le1/2$, which makes the proximal problem $\tfrac12(t-v)^2+\tfrac\omega n\mathrm{pen}(\lvert t\rvert)$ strongly convex.
+
+**Mixing weight.** With `theta = NULL`, $\theta$ is estimated. Between solutions for the coefficients it is updated by maximizing
+
+$$
+\sum_j\log\{(1-\theta)\psi_0(\beta_j)+\theta\psi_1(\beta_j)\}+\log\theta+\log(1-\theta),
+$$
+
+the log posterior density under a Beta(2, 2) prior. This function is strictly concave in $\theta$, so its maximizer is unique. A point is certified only if the coefficients are stationary at the final $\theta$ and the update of $\theta$ has converged. The local gap treats $\theta$ as fixed.
+
+### TWIN penalties {#twin}
+
+The TWIN penalties of Dai and Huling (2018) have the form $\lambda\rho(\lvert\beta_j\rvert)$ with a shape $\rho$ that rises from zero to its maximum of one at $\tau$ and then *decreases*. A coefficient of moderate size is therefore penalized more than a large one. For `"twin.a"`
+
+$$
+\rho(t)=\begin{cases}1-\{(t-\tau)/\tau\}^2, & t\le4\tau/3,\\ 32\tau/(27t), & t>4\tau/3,\end{cases}
+$$
+
+which decreases to zero, and for `"twin.b"`
+
+$$
+\rho(t)=\begin{cases}1-\{(t-\tau)/\tau\}^2, & t<3\tau/2,\\ \{(t-2\tau)/\tau\}^2+\tfrac12, & 3\tau/2\le t\le2\tau,\\ \tfrac12, & t>2\tau .\end{cases}
+$$
+
+Both are continuously differentiable for $t>0$. They are the shapes of Examples 2.1 and 2.2 of Dai and Huling (2018), the second with $h=1/2$, without the normalizing constant, so that the slope of the penalty at zero is $2\lambda/\tau$.
+
+**Update of one coefficient.** With curvature $q$ and $v$ as for the MCP, the update is the global minimizer of $\tfrac q2t^2-\lvert v\rvert t+\lambda f_j\rho(t)$ over $t\ge0$. It is found by comparing zero with the stationary points of each piece, which solve a linear equation, or a cubic equation on the second piece of `"twin.a"`. On the first piece the objective has the second derivative $q-2\lambda f_j/\tau^2$. When this is negative, which is typical for small $\tau$, the minimizer jumps from zero to a positive value, as in the figure above. A small step from zero can therefore increase the objective although a larger one decreases it, and a search that repeatedly halves the step length can fail. For this reason exact coordinate updates determine which coefficients are zero, and Newton steps are taken only for the coefficients that are nonzero.
+
+**Certificate.** A coordinate passes if its value is the global minimizer of the one-dimensional problem. For the Gaussian model this problem is exact, so that a certified point is a global minimizer along each coordinate, which is a stronger property than stationarity. For the other likelihoods the one-dimensional problem uses a quadratic approximation of the loss. A coordinate that fails is examined on the original objective at a grid of 201 values and the minimizer of the approximation, with the intercept refitted. The point is certified if it is stationary and none of these values lowers the objective. Improvements between the grid values cannot be excluded.
+
+This comparison can detect improvements that stationarity alone does not. In a logistic regression with $\tau=0.15$, for example, the stationarity condition held at a standardized coefficient of 0.094, on the rising part of the penalty. Changing this coefficient to 0.24 and refitting the intercept reduced the objective by 0.00016.
+
+### Existence of a minimizer {#existence}
+
+For a convex penalty that increases without bound in each coefficient a minimizer exists. For the MCP and TWIN this need not be the case, because the penalty of a large coefficient is bounded. In a logistic, Poisson or Cox model the loss can decrease along a direction toward its infimum without attaining it, for instance when the selected predictors separate the two classes. The objective of a nonconvex penalty then has no minimizer, because the penalty does not increase enough to offset the decrease of the loss. This occurs mainly for small $\lambda$ and for $p\ge n$. A default path ends before such values of $\lambda$. For TWIN, a point that explains more than a fraction 0.999 of the deviance is treated as saturated and ends the path. For the MCP the path ends when the Newton steps keep their length while the objective hardly changes, or at the first point that is not stationary and shows signs of saturation, and a message is given.
+
+
+## 10. The solution path {#solution-path}
+
+The estimates are computed for a decreasing sequence of values of $\lambda$, because each solution is then a good starting value for the next. The sequence should begin at the smallest $\lambda$ for which all penalized quantities are zero, since any larger value yields the same fit. For the lasso this value is readily available, whereas for penalties on differences and overlapping groups it is itself the solution of an optimization problem.
+
+### The largest value of $\lambda$ {#constrained-fit}
+
+For the lasso, all coefficients are zero if and only if $\lvert X_j^\top r\rvert\le\lambda f_j$ for all $j$, where $r$ is the residual of the model with the intercept and the unpenalized predictors only. The path therefore starts at $\lambda_{\max}=\max_j\lvert X_j^\top r\rvert/f_j$. For penalties on $D\beta$ the corresponding model is the best fit with $D\beta=0$, such as a constant mean or a straight line, and the largest value of $\lambda$ solves an optimization problem of its own.
+
+**Proposition 4.** Let $\beta_\infty$ minimize the loss subject to $D\beta=0$, let $r$ be its residual vector and $h=X^\top r$. If all $w_g>0$, the smallest $\lambda$ for which $\beta_\infty$ minimizes $L(\beta)+\lambda\sum_gw_g\lVert D_g\beta\rVert_2$ is
+
+$$
+\lambda_{\max}=\min_{D^\top z=h}\ \max_g\frac{\lVert z_g\rVert_2}{w_g}.
+$$
+
+**Proof.** Because $\beta_\infty$ is optimal among the vectors with $D\beta=0$, $h$ is orthogonal to all of them, and hence $h$ is in the range of $D^\top$. By the conditions of Section 3, $\beta_\infty$ is a solution at $\lambda$ if and only if some $z$ satisfies $D^\top z=h$ and $\lVert z_g\rVert_2\le\lambda w_g$ for all $g$. The smallest such $\lambda$ is the stated minimum, which is attained because the set $\{z:D^\top z=h\}$ is closed and the function to be minimized has bounded level sets.
+
+The proposition states that the path begins at the smallest $\lambda$ for which the penalty can balance the score $h$ of the constrained fit. If a block has a large score that cannot be shared with other blocks, $\lambda_{\max}$ is large.
+
+**Independent rows.** If the rows of $D$ are linearly independent, $z=(DD^\top)^{-1}Dh$ is the only solution of $D^\top z=h$. For the linear trend in [Section 2](#a-constant-mean-and-a-linear-trend), the threshold can be computed from the residuals of a least squares line. The path starts 0.5% above this value to allow for rounding.
+
+```{r trend-threshold}
+D <- diff(diag(length(visit)), differences = 2)
+h <- residuals(lm(response ~ visit))
+z <- solve(tcrossprod(D), drop(D %*% h))
+c(lambda_max = max(abs(z)), with_margin = 1.005 * max(abs(z)), first_on_path = linear$lambda[1])
+```
+
+```{r trend-threshold-check, include = FALSE}
+stopifnot(abs(1.005 * max(abs(z)) - linear$lambda[1]) < 1e-8,
+          max(abs(crossprod(D, z) - h)) < 1e-10)
+```
+
+**Dependent rows.** If the rows are dependent, as for a graph with cycles, there are many solutions, and the one with the smallest Euclidean norm does not generally give the threshold. For the single equation $2z_1+z_2=1$, for example, the solution of minimum norm is $(2/5,1/5)$, whereas $(1/3,1/3)$ has the smallest maximum. Two cases with dependent rows are common and have useful interpretations.
+
+*Groups that share coefficients.* Consider the groups $\{1,2\}$ and $\{2,3\}$ with unit weights and the direct penalty, and suppose $h=(3,8,3)^\top$. The scores of coefficients 1 and 3 belong to one group each, and the score of coefficient 2 can be divided between the two groups. If the first receives $x$ and the second $8-x$, then
+
+$$
+\lambda_{\max}=\min_x\max\Bigl\{\sqrt{9+x^2},\sqrt{9+(8-x)^2}\Bigr\}=5,
+$$
+
+because at least one of $\lvert x\rvert$ and $\lvert8-x\rvert$ is four or more, and $x=4$ attains this bound.
+
+[]{#graph-cuts}*Differences on a graph.* Consider four regions in a ring with observed means $(2,2,-2,-2)$, and let the penalty be the sum of the absolute differences between neighbors. The overall mean is zero, so $h=(2,2,-2,-2)^\top$. A single region has a score of 2 and two neighbors, which requires $2\lambda\ge2$. Regions 1 and 2 together have a score of 4, and only two edges connect them with the other regions, which requires $2\lambda\ge4$. The threshold is therefore at least 2, and flows of two units from region 1 to region 4 and from region 2 to region 3 show that it equals 2. In general, let the row for the edge between $i$ and $j$ be $c_e(e_i-e_j)^\top$, where $e_i$ is a unit vector, and let its weight be $w_e$.
+
+**Proposition 5.** For a penalty on single differences,
+
+$$
+\lambda_{\max}=\max_{V:\,\delta(V)\ne\varnothing}\ \frac{\bigl\lvert\sum_{i\in V}h_i\bigr\rvert}{\sum_{e\in\delta(V)}\lvert c_e\rvert w_e},
+$$
+
+where $V$ is a set of vertices and $\delta(V)$ the set of edges with exactly one end in $V$.
+
+In other words, the path begins when the set of regions whose combined score is largest relative to its boundary is about to separate from the rest.
+
+**Proof.** The value $c_ez_e$ is a flow along edge $e$, and $D^\top z=h$ states that the net flow out of vertex $i$ is $h_i$. The bound $\lvert z_e\rvert\le\lambda w_e$ gives the edge the capacity $\lambda\lvert c_e\rvert w_e$. In the sum of the net flows over $V$ the edges inside $V$ cancel, so the sum of $h$ over $V$ cannot exceed the capacity of $\delta(V)$, and the right side is a lower bound for $\lambda_{\max}$. For the reverse, add a source connected to each vertex with $h_i>0$ by an arc of capacity $h_i$, and a sink connected to each vertex with $h_i<0$ by an arc of capacity $-h_i$. Let $M$ be the sum of the positive $h_i$. If the source side of a cut contains the vertices $V$, its capacity is
+
+$$
+M-\sum_{i\in V}h_i+\lambda\sum_{e\in\delta(V)}\lvert c_e\rvert w_e .
+$$
+
+When $\delta(V)$ is empty, $V$ is a union of connected components, on each of which $h$ sums to zero by the optimality of $\beta_\infty$, and the capacity is $M$. Otherwise the capacity is at least $M$ if $\lambda$ is at least the right side of the proposition. By the theorem of maximum flow and minimum cut there is then a flow of size $M$, which satisfies all demands within the capacities.
+
+The two examples can be verified with the package.
+
+```{r compare-structure-heads}
+groups <- overlap_group_matrix(list(1:2, 2:3), p = 3)
+overlap <- sparsenal(NULL, c(3, 8, 3), penalty = "groupfused",
+  D = groups$D, d.groups = groups$d.groups, group.weights = c(1, 1),
+  nlambda = 4)
+ring <- graph_diff_matrix(cbind(1:4, c(2, 3, 4, 1)), 4)
+regions <- sparsenal(NULL, c(2, 2, -2, -2), penalty = "groupfused",
+  D = ring, d.groups = 1:4, nlambda = 4)
+c(shared_coefficient = overlap$lambda[1], ring = regions$lambda[1]) / 1.005
+```
+
+```{r compare-structure-check, include = FALSE}
+stopifnot(max(abs(c(overlap$lambda[1], regions$lambda[1]) / 1.005 - c(5, 2))) < 1e-7,
+          all(overlap$beta[, 1] == 0), diff(range(regions$beta[, 1])) == 0,
+          overlap$certified[1], regions$certified[1])
+```
+
+The calculations for larger problems are given in [Computational details](https://jaredhuling.github.io/sparsenal/articles/computational-details.html#first-lambda).
+
+**Nonconvex penalties.** Proposition 4 concerns convex penalties, for which the condition on the score is sufficient. The MCP has the same slope at zero as the convex penalty, and its path starts at the same value of $\lambda$. For a generalized linear model whose curvature is below $1/\gamma$, and for TWIN, a nonzero coefficient can be optimal although the score is below the slope of the penalty at zero. For TWIN the first value of $\lambda$ is therefore the smallest value found for which the model without penalized predictors cannot be improved by changing one coefficient.
+
+### Grid and starting values {#grid-and-continuation}
+
+The values of $\lambda$ should be close enough that each solution is a good starting value for the next, and the smallest should be small enough to include the models of interest. Most default grids have 100 values that are equally spaced on the logarithmic scale and end at $0.01\lambda_{\max}$ for $n<p$ and at $10^{-4}\lambda_{\max}$ otherwise. The spike-and-slab lasso uses a sequence of spike rates in place of $\lambda$. For most penalties the previous solution is the starting value for the next. For the lasso with a Gaussian response, the solution is a linear function of $\lambda$ as long as the signs do not change, and the starting value at the next $\lambda$ is obtained from this function.
+
+### Stopping rules {#screening-and-stopping}
+
+A path that continues to very small values of $\lambda$ can spend most of its time on models that explain almost the same fraction of the deviance. On a default grid the path ends early when the fraction of deviance explained exceeds `devmax` or its relative increase falls below `fdev`. A solution that is not certified is not used to conclude that the increase is small. The arguments `dfmax` and `pmax` limit the number of nonzero coefficients at one $\lambda$ and over the entire path. For the nonconvex penalties several consecutive solutions can be identical before the model changes, and the rules differ accordingly (`?sparsenal.control`). When `lambda` is supplied, the path does not end early unless one of these arguments is supplied as well.
+
+The choice of $\lambda$ by cross-validation, approximate leave-one-out or data thinning is a statistical question that the certificates do not address. It is described in [Hyperparameter tuning](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html).
+
+## 11. Default algorithms {#default-algorithms}
+
+The table gives the default algorithm for each penalty with a dense design. "Newton steps" refers to the algorithm of [Section 4](#active-set-newton). In the last column, the Newton steps apply to the logit link and the Poisson and Gamma log links, unless noted otherwise, and the other links use [weighted least squares steps](#glm-lasso-active). When an algorithm does not reach the required accuracy at some values of $\lambda$, the package continues with another one, usually SSNAL for a Gaussian response. The field `solver_route` in the output of `sparsenal_diagnostics()` records the algorithm at each point of a fitted path.
+
+| Penalty | Gaussian response | Other families |
+|:--|:--|:--|
+| Lasso, elastic net | Newton steps on a working set | Newton steps; constrained steps for links with a restricted domain |
+| Group lasso | Newton steps on the nonzero groups; block coordinate descent when $p\le0.7n$ and $np^2\le5\times10^8$ | Newton steps on the nonzero groups |
+| Sparse group lasso | Newton steps on the nonzero groups | Newton steps on the nonzero groups |
+| Overlapping groups, direct | Newton steps with the [check for shared coefficients](#nested-regression) | The same, on the original likelihood |
+| Generalized lasso, differences on a graph | Newton steps on the sets of equal coefficients; without a design, an exact method of linear cost for a sequence and SSNAL for other graphs | Newton steps, each a Gaussian problem of the same type |
+| Generalized lasso, other $D$ | SSNAL; if the rows of $D$ are independent and contain many nonzero elements, conversion to a lasso (Tibshirani and Taylor, 2011) | The same within each Newton step |
+| Group fused lasso | Newton steps on the sets of equal coefficients; SSNAL without a design and for $p>3{,}000$ | Newton steps on the original likelihood (logit, Poisson log) |
+| MCP | Coordinate descent with [joint updates](#mcp-joint) | Newton steps |
+| Group MCP | As for the group lasso | As for the group lasso |
+| Generalized MCP, group fused MCP | [Local linear approximation](#local-linear-approximation-and-group-refinement) with Newton steps between the stages | The same (logit and Poisson log for group fused MCP) |
+| Spike-and-slab lasso | SSNAL | Weighted steps with SSNAL |
+| TWIN | Coordinate descent with joint updates | Newton steps, with exact coordinate updates for the zero coefficients |
+| Group TWIN | Block coordinate descent | not available |
+| Generalized TWIN, group fused TWIN | A sequence of group fused lasso problems for differences, Newton steps on the nonzero groups for overlapping groups | not available |
+| Huber loss | [Newton steps on a working set](#huber-path) | |
+
+For Cox regression each penalty is fitted with [Newton steps](#cox-newton) on the partial likelihood. With a sparse design the Gaussian lasso alternates between Newton steps and coordinate descent, according to their expected cost, and the sparse group lasso and group lasso use SSNAL.
+
+## References
+
+Bareilles, G., Iutzeler, F. and Malick, J. (2023). Newton acceleration on manifolds identified by proximal gradient methods. *Mathematical Programming*, 200(1), 37 to 70. <https://doi.org/10.1007/s10107-022-01873-w>.
+
+Boyd, S., Parikh, N., Chu, E., Peleato, B. and Eckstein, J. (2011). Distributed optimization and statistical learning via the alternating direction method of multipliers. *Foundations and Trends in Machine Learning*, 3(1), 1 to 122.
+
+Breheny, P. and Huang, J. (2011). Coordinate descent algorithms for nonconvex penalized regression, with applications to biological feature selection. *The Annals of Applied Statistics*, 5(1), 232 to 253.
+
+Breslow, N. (1974). Covariance analysis of censored survival data. *Biometrics*, 30(1), 89 to 99. <https://doi.org/10.2307/2529620>.
+
+Chiquet, J., Grandvalet, Y. and Charbonnier, C. (2012). Sparsity with sign-coherent groups of variables via the cooperative-Lasso. *The Annals of Applied Statistics*, 6(2), 795 to 830. <https://doi.org/10.1214/11-AOAS520>.
+
+Dai, X. and Huling, J. D. (2018). Selection and estimation optimality in high dimensions with the TWIN penalty. arXiv:1806.01936.
+
+de Leeuw, J. and Lange, K. (2009). Sharp quadratic majorization in one dimension. *Computational Statistics & Data Analysis*, 53(7), 2471 to 2484. <https://doi.org/10.1016/j.csda.2009.01.002>.
+
+Efron, B. (1977). The efficiency of Cox's likelihood function for censored data. *Journal of the American Statistical Association*, 72(359), 557 to 565. <https://doi.org/10.1080/01621459.1977.10480613>.
+
+Hintermüller, M., Ito, K. and Kunisch, K. (2002). The primal-dual active set strategy as a semismooth Newton method. *SIAM Journal on Optimization*, 13(3), 865 to 888. <https://doi.org/10.1137/S1052623401383558>.
+
+Hoefling, H. (2010). A path algorithm for the fused lasso signal approximator. *Journal of Computational and Graphical Statistics*, 19(4), 984 to 1006. <https://doi.org/10.1198/jcgs.2010.09208>.
+
+Jenatton, R., Mairal, J., Obozinski, G. and Bach, F. (2011). [Proximal methods for hierarchical sparse coding](https://jmlr.org/papers/v12/jenatton11a.html). *Journal of Machine Learning Research*, 12, 2297 to 2334.
+
+Landrieu, L. and Obozinski, G. (2016). [Cut pursuit: fast algorithms to learn piecewise constant functions](https://proceedings.mlr.press/v51/landrieu16.html). In *Proceedings of the 19th International Conference on Artificial Intelligence and Statistics*, PMLR 51, 1384 to 1393.
+
+Lee, H., Battle, A., Raina, R. and Ng, A. Y. (2007). Efficient sparse coding algorithms. In *Advances in Neural Information Processing Systems 19*, 801 to 808. MIT Press.
+
+Lee, J. D., Sun, Y. and Saunders, M. A. (2014). Proximal Newton-type methods for minimizing composite functions. *SIAM Journal on Optimization*, 24(3), 1420 to 1443. <https://doi.org/10.1137/130921428>.
+
+Li, X., Sun, D. and Toh, K.-C. (2018). A highly efficient semismooth Newton augmented Lagrangian method for solving lasso problems. *SIAM Journal on Optimization*, 28(1), 433 to 458.
+
+Obozinski, G., Jacob, L. and Vert, J.-P. (2011). Group lasso with overlaps: the latent group lasso approach. arXiv:1110.0413.
+
+Osborne, M. R., Presnell, B. and Turlach, B. A. (2000a). A new approach to variable selection in least squares problems. *IMA Journal of Numerical Analysis*, 20(3), 389 to 403. <https://doi.org/10.1093/imanum/20.3.389>.
+
+Osborne, M. R., Presnell, B. and Turlach, B. A. (2000b). On the LASSO and its dual. *Journal of Computational and Graphical Statistics*, 9(2), 319 to 337. <https://doi.org/10.1080/10618600.2000.10474883>.
+
+Park, M. Y. and Hastie, T. (2007). $L_1$-regularization path algorithm for generalized linear models. *Journal of the Royal Statistical Society: Series B*, 69(4), 659 to 677. <https://doi.org/10.1111/j.1467-9868.2007.00607.x>.
+
+Ročková, V. and George, E. I. (2018). The spike-and-slab LASSO. *Journal of the American Statistical Association*, 113(521), 431 to 444.
+
+Roth, V. and Fischer, B. (2008). The group-lasso for generalized linear models: uniqueness of solutions and efficient algorithms. In *Proceedings of the 25th International Conference on Machine Learning*, 848 to 855. <https://doi.org/10.1145/1390156.1390263>.
+
+Tibshirani, R. J. and Taylor, J. (2011). The solution path of the generalized lasso. *The Annals of Statistics*, 39(3), 1335 to 1371.
+
+Wytock, M., Sra, S. and Kolter, J. Z. (2014). Fast Newton methods for the group fused lasso. In *Proceedings of the 30th Conference on Uncertainty in Artificial Intelligence*, 888 to 897.
+
+Zhang, C.-H. (2010). Nearly unbiased variable selection under minimax concave penalty. *The Annals of Statistics*, 38(2), 894 to 942.
+
+Zhang, Y., Zhang, N., Sun, D. and Toh, K.-C. (2020). An efficient Hessian based algorithm for solving large-scale sparse group lasso problems. *Mathematical Programming*, 179, 223 to 263.
+
+Zou, H. and Hastie, T. (2005). Regularization and variable selection via the elastic net. *Journal of the Royal Statistical Society: Series B*, 67(2), 301 to 320. <https://doi.org/10.1111/j.1467-9868.2005.00503.x>.
+
+Zou, H. and Li, R. (2008). One-step sparse estimates in nonconcave penalized likelihood models. *The Annals of Statistics*, 36(4), 1509 to 1533.

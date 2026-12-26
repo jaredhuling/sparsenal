@@ -1,0 +1,475 @@
+---
+title: "Computational details: fast solution paths"
+description: "The three calculations that dominate the time of a solution path, and how the package reduces the cost of each, with extensions to generalized linear models, cross-validation, sparse data and fusion penalties."
+output:
+  rmarkdown::html_document:
+    toc: true
+    toc_depth: 2
+---
+<!-- Use MathJax's TeX web fonts: locally installed STIX fonts can lack the script letters of \mathcal{A}, which then show as empty boxes. -->
+<script type="text/x-mathjax-config">
+MathJax.Hub.Config({ "HTML-CSS": { availableFonts: [], preferredFont: null, webFont: "TeX" } });
+</script>
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
+                      fig.height = 4.5, dpi = 120)
+library(sparsenal)
+```
+
+Penalized regression models are usually fitted over a sequence of tuning parameters, and with many predictors the repeated fitting can take considerable time. Consider a lasso with 1,000 observations and 30,000 predictors, fitted at 100 values of $\lambda$. Often no more than a few hundred predictors are selected at any of these values, and the estimates at neighboring values are similar. A direct computation nevertheless uses all 30,000 predictors at each value of $\lambda$ and starts each time from the data. Most of its arithmetic therefore concerns predictors that are not selected, or repeats earlier results.
+
+In this article we explain how sparsenal uses these two features, the small number of selected predictors and the similarity of neighboring estimates, to compute a solution path with much less arithmetic. For most predictors an inequality shows that the predictor is not selected, so that its inner product with the residuals need not be computed. The equations for the selected predictors are updated along the path, because forming them again for each $\lambda$ would repeat most of the work. Each solution is still checked against the optimality conditions of the original problem, so the reduction in computing time does not reduce the accuracy. For a nonconvex penalty, more than one solution can satisfy these conditions, and the order of the calculations can affect which one is found.
+
+We begin in Section 1 with the calculations required for a lasso path and their cost. Section 2 derives the inequality that excludes predictors, and Section 3 describes the equations for the selected predictors. The remaining sections explain which part of this argument changes for logistic and Poisson regression (Section 4), cross-validation (Section 5), sparse data (Section 6) and fusion penalties (Section 7). Derivations that concern special cases are given in the appendix.
+
+| Section | Content |
+|:--|:--|
+| [1. The cost of a solution path](#path-cost) | The three main calculations and their size |
+| [2. Exclusion of predictors that are not selected](#score-bounds) | An upper bound on the scores |
+| [3. Equations for the selected predictors](#cross-products) | Storage and updating along the path |
+| [4. Generalized linear models](#preconditioning) | Equations whose weights change |
+| [5. Cross-validation](#cross-validation) | Calculations shared by the folds |
+| [6. Sparse data](#sparse-lasso) | Centering, and the choice of algorithm |
+| [7. Fusion penalties](#graphs) | Regression on sets of equal coefficients |
+| [Appendix](#appendix) | Derivations for special cases |
+
+## 1. The cost of a solution path {#path-cost}
+
+To see where the time is spent, consider the lasso for a Gaussian response,
+
+$$
+\min_\beta\ \tfrac12\lVert y-X\beta\rVert_2^2+\lambda\sum_{j=1}^p\lvert\beta_j\rvert ,
+$$
+
+with predictors standardized so that each column of $X$ has length one. Let $r=y-X\beta$ be the residual vector. We call $X_j^\top r$ the *score* of predictor $j$, since it is the negative derivative of the squared error loss with respect to $\beta_j$. The solution is characterized by the scores. If a predictor is selected, its score equals $\lambda$ in absolute value and has the sign of the coefficient. If it is not selected, its score is at most $\lambda$ in absolute value.
+
+These conditions suggest an algorithm, which for the lasso is due to Osborne, Presnell and Turlach (2000). Let $S$ be the set of the $s$ selected predictors. If we knew $S$ and the signs of the coefficients, the conditions for the selected predictors would be $s$ linear equations,
+
+$$
+X_S^\top X_S\,\beta_S=X_S^\top y-\lambda\operatorname{sign}(\beta_S),
+$$
+
+and their solution would be the estimate. In practice we start with the set selected at the previous value of $\lambda$, solve the equations, and compute the scores of the other predictors. If a score exceeds $\lambda$ in absolute value, the predictor is added to $S$ and the equations are solved again. If a coefficient changes its sign, the predictor is removed. When neither occurs, all conditions hold and the solution has been found.
+
+The algorithm thus consists of three calculations. The following table gives the number of multiplications for each, and its value for $n=1{,}000$ observations, $p=30{,}000$ predictors and $s=200$ selected predictors.
+
+| Calculation | Purpose | Multiplications | Example |
+|:--|:--|:--|--:|
+| Scores of all predictors | To find predictors that have to be added, and to verify the solution | $np$ | 30 million |
+| Cross-products $X_S^\top X_S$ | To form the equations | $ns^2/2$ | 20 million |
+| Solution of the equations | To obtain the coefficients | $s^3/6$ | 1.3 million |
+
+Although only 200 predictors are selected, the scores of the other 29,800 account for most of the multiplications. Over 100 values of $\lambda$, the scores alone require 3 billion. We therefore consider the scores first, and then the equations.
+
+## 2. Exclusion of predictors that are not selected {#score-bounds}
+
+For a predictor that is not selected, the optimality conditions require only that its score be at most $\lambda$ in absolute value. The score itself is not needed, and an upper bound that is smaller than $\lambda$ is enough. Such a bound can be obtained from a neighboring solution. Suppose the scores of all predictors were computed for an earlier solution with residual vector $r_1$. The scores at the current residual vector $r$ differ from these by $X_j^\top(r-r_1)$, and because $X_j$ has length one, the Cauchy-Schwarz inequality yields
+
+$$
+\lvert X_j^\top r\rvert\ \le\ \lvert X_j^\top r_1\rvert+\lVert r-r_1\rVert_2 .
+$$
+
+The first term on the right is known. The second is the distance between the two residual vectors, a single number for all predictors. If the residuals have changed little and the earlier score was well below $\lambda$, the predictor is therefore excluded by one comparison, whereas its score would require $n$ multiplications.
+
+**Combination of earlier solutions.** The bound is most useful when the last term is small, and for the lasso it can be made much smaller by using more than one earlier solution. As long as the selected predictors and their signs do not change, the equations of Section 1 show that $\beta$ is a linear function of $\lambda$, and so are the residuals. The residual vector at a value of $\lambda$ between two earlier ones is then a weighted average of the other two. This motivates the approximation of $r$ by a combination $\sum_kc_kr_k$ of earlier residual vectors. With $e=r-\sum_kc_kr_k$ the same argument as above gives
+
+$$
+\lvert X_j^\top r\rvert\ \le\ \Bigl\lvert\sum_{k}c_kX_j^\top r_k\Bigr\rvert+\lVert e\rVert_2 .
+$$
+
+The bound holds for any constants $c_k$, and we choose those for which $\lVert e\rVert_2$ is smallest, subject to $\sum_kc_k=1$. In particular, $e=0$ if the selected predictors and signs are the same at all of these values, and otherwise $\lVert e\rVert_2$ measures the departure from linearity.
+
+To make use of this result, the package solves the problem at four to eight consecutive values of $\lambda$ before it computes the scores of all predictors at the last of them. The values in between then have a solution with known scores on both sides, and the bound applies. The score is computed only for predictors whose bound is $\lambda$ or larger. If a score exceeds $\lambda$, the predictor is added and the solution is computed again. In this respect the approach differs from the sequential strong rule of Tibshirani et al. (2012), which is a very effective way to choose the predictors to consider but can occasionally exclude one that should be selected, so that the excluded predictors have to be checked afterward.
+
+**Illustration.** The following figure shows how many scores have to be computed for a path with 200 observations and 2,000 predictors. The scores of all predictors are computed at every eighth value of $\lambda$. For the values in between, the figure shows the number of predictors whose bound is $\lambda$ or larger, where the bound uses the two solutions with known scores on either side.
+
+```{r score-path, include=FALSE}
+set.seed(20270115)
+n <- 200; p <- 2000
+X <- scale(matrix(rnorm(n * p), n)) / sqrt(n - 1)
+y <- drop(X[, 1:10] %*% rep(c(3, -2), 5)) + 5 * rnorm(n) / sqrt(n); y <- y - mean(y)
+top <- max(abs(crossprod(X, y)))
+lambda <- top * exp(seq(0, log(0.1), length.out = 49))
+fit <- sparsenal(sqrt(n) * X, sqrt(n) * y, lambda = lambda, standardize = FALSE)
+R <- y - X %*% as.matrix(fit$beta); U <- crossprod(X, R)
+ends <- seq(1, 49, 8); open <- rep(NA_real_, 49)
+for (k in setdiff(1:49, ends)) {
+  a <- max(ends[ends < k]); z <- min(ends[ends > k]); d <- R[, a] - R[, z]
+  c1 <- sum(d * (R[, k] - R[, z])) / sum(d^2)
+  bound <- abs(c1 * U[, a] + (1 - c1) * U[, z]) + sqrt(sum((R[, k] - R[, z] - c1 * d)^2))
+  stopifnot(all(abs(U[, k]) <= bound + 1e-9))
+  open[k] <- sum(bound >= lambda[k])
+}
+selected <- colSums(as.matrix(fit$beta) != 0)
+stopifnot(length(fit$lambda) == 49, all(fit$certified))
+between <- setdiff(1:49, ends)
+```
+
+```{r score-path-figure, echo=FALSE, fig.width=7.6, fig.height=3.8, fig.alt="Number of scores that still have to be computed and number of selected predictors along a lasso path with 2,000 predictors, on a logarithmic axis. Both are far below 2,000 at most values of the tuning parameter."}
+local({
+  old <- par(mar = c(4, 4.6, 1, 8.5), las = 1, mgp = c(3, .8, 0), xpd = NA); on.exit(par(old))
+  x <- lambda / top
+  plot(NA, xlim = c(1, .1), ylim = c(1, 3000), log = "xy", bty = "l", yaxt = "n", xaxt = "n",
+       xlab = expression(lambda / lambda[max] ~ "(decreasing)"), ylab = "Number of predictors")
+  axis(1, c(1, .5, .2, .1)); axis(2, c(1, 10, 100, 1000), c("1", "10", "100", "1,000"))
+  segments(1, 2000, .1, 2000, col = "#252B35", lty = 3, lwd = 2)
+  lines(x[between], pmax(open[between], 1), col = "#B8651B", lwd = 3, lty = 2)
+  points(x[between][c(TRUE, FALSE, FALSE)], pmax(open[between], 1)[c(TRUE, FALSE, FALSE)], pch = 17, col = "#B8651B")
+  lines(x[-1], pmax(selected[-1], 1), col = "#0B5394", lwd = 3)
+  text(.1, 2000, "All predictors", pos = 4, col = "#252B35")
+  text(.1, open[48] * 1.7, "Score computed", pos = 4, col = "#B8651B", font = 2)
+  text(.1, selected[49] / 1.35, "Selected", pos = 4, col = "#0B5394", font = 2)
+})
+```
+
+At the values of $\lambda$ between the full calculations, the median number of scores to be computed is `r median(open[between])` of 2,000, and the largest is `r max(open[between])`. These numbers include the selected predictors, so for most values of $\lambda$ few additional scores are needed. The bound is less effective for small $\lambda$, because more predictors are added between two full calculations and the residuals depart further from a linear function of $\lambda$.
+
+The derivation uses only that a score is the inner product of a column with a vector. It therefore extends directly to generalized linear models, where $r$ is the negative derivative of the loss with respect to the linear predictor, and to group penalties, where bounds for the members of a group yield a bound for the group. The MCP and TWIN penalties require an additional argument, since with these penalties a nonzero coefficient can have a lower objective although the score is below $\lambda$. The extensions are derived in [Appendix A](#curvature-bounds).
+
+## 3. Equations for the selected predictors {#cross-products}
+
+Once most scores are avoided, the cross-products $X_S^\top X_S$ are the largest remaining cost. Neighboring values of $\lambda$ have most of the selected predictors in common, and an inner product of two predictors does not depend on $\lambda$. The package therefore stores the inner products and computes only those that involve a new predictor. Suppose, for example, that 77 predictors were considered at the previous value of $\lambda$ and three are added. The matrix for the 80 predictors has 3,240 distinct entries, of which 3,003 are already available, so that 237 inner products have to be computed.
+
+The solution of the equations can be updated as well. The equations are solved with a Cholesky factorization $X_S^\top X_S=\mathsf L\mathsf L^\top$, where $\mathsf L$ is a lower triangular matrix. The factorization takes about $s^3/6$ multiplications, and given $\mathsf L$ the equations are solved with about $s^2$. When a predictor is added, $\mathsf L$ receives one additional row, and when a predictor is removed, the rows below it are modified. The cost of either change is proportional to $s^2$. Osborne, Presnell and Turlach (2000) similarly update a QR factorization of $X_S$. If the selected predictors do not change at all from one value of $\lambda$ to the next, neither does the matrix, because $\lambda$ appears only on the right side of the equations. The new coefficients then follow from the existing factorization.
+
+For a Gaussian response, a large part of the path can thus be computed without returning to the data. This advantage is lost when the matrix itself changes at each step, as in a generalized linear model.
+
+## 4. Generalized linear models {#preconditioning}
+
+For logistic and Poisson regression the log likelihood is not quadratic, and the estimate is computed by Newton's method. At each step the loss is replaced by a quadratic approximation, in which observation $i$ has a weight $W_{ii}$ that depends on its current fitted value. In a logistic regression with fitted probability $\hat\mu_i$, for example, the weight is proportional to $\hat\mu_i(1-\hat\mu_i)$. The equations for the selected predictors have the matrix $X_S^\top WX_S$, where $X_S$ now includes a column for the intercept. Since the weights change at each step, all cross-products change as well, and forming and factoring the matrix again would take $ns^2/2+s^3/6$ multiplications per step.
+
+However, the weights usually change little from one step to the next. A factorization computed with earlier weights $W_0$ is no longer exact, but it is still a good approximation. We use it as a preconditioner in the conjugate gradient method, which solves the equations with the current weights iteratively. An iteration requires about $2ns$ multiplications for products with the data and $s^2$ for the solution with the earlier factorization. For $n=10{,}000$ and $s=200$ this is about 4 million, compared with 200 million for the cross-products alone.
+
+The number of iterations depends on how much the weights have changed. For any vector $a$,
+
+$$
+a^\top X_S^\top WX_S\,a=\sum_{i=1}^nW_{ii}\,(X_Sa)_i^2 .
+$$
+
+If each current weight is between 0.8 and 1.2 times the earlier one, this quadratic form is therefore also between 0.8 and 1.2 times its earlier value, and the eigenvalues of the preconditioned matrix are in the same interval. The standard bound for conjugate gradients then implies that the error decreases by a factor of about ten in each iteration. It is important to recognize that this argument does not involve the correlation among the predictors, which otherwise tends to slow iterative methods considerably. When the weights have changed so much that many iterations are needed, the matrix is factored again.
+
+These steps are used for the logit link and for the log links of the Poisson and Gamma families. For the other links the package uses coordinate descent on the quadratic approximation, combined with joint updates of the nonzero coefficients ([Appendix H](#retained)).
+
+## 5. Cross-validation {#cross-validation}
+
+Cross-validation with $K$ folds requires $K$ additional paths, one for each training set. The training sets are very similar. With ten folds, any two of them have eight ninths of their observations in common. Two calculations can be shared between the folds as a result.
+
+The first is the storage of the data. The predictors are standardized separately in each training set, which would seem to require a separate copy of the matrix for each fold. However, let $x_{ij}$ be the original data, and let $c_j$ and $s_j$ be the mean and the standard deviation of predictor $j$ in the training set. Up to a constant, the score of the standardized predictor is
+
+$$
+\sum_i\frac{x_{ij}-c_j}{s_j}\,r_i=\frac1{s_j}\Bigl(\sum_ix_{ij}r_i-c_j\sum_ir_i\Bigr),
+$$
+
+where the sums are over the training observations. The score can therefore be computed from the original data and corrected afterward by a single subtraction. If we set $r_i=0$ for the held-out observations, the same formula applies to each fold with the same matrix. The subtraction loses accuracy when $\lvert c_j\rvert$ is much larger than $s_j$, and in this case a standardized copy is formed.
+
+The second is the calculation of cross-products. When many predictors are selected, nearly the entire matrix $X^\top X$ is needed for each fold. Since a training set consists of all observations except those held out, this matrix can be obtained by subtraction. Let $m$ be the weighted mean of the predictors over all observations and $C=\sum_iw_i(x_i-m)(x_i-m)^\top$. For a fold with held-out observations $H$, let $\Omega=\sum_{i\notin H}w_i$, and let $m_H$ be the mean over the training observations. Then
+
+$$
+\sum_{i\notin H}w_i(x_i-m_H)(x_i-m_H)^\top
+=C-\sum_{i\in H}w_i(x_i-m)(x_i-m)^\top-\Omega(m_H-m)(m_H-m)^\top .
+$$
+
+This follows by expanding the left side about $m$ and using $\sum_{i\notin H}w_i(x_i-m)=\Omega(m_H-m)$. Dividing entry $(j,k)$ by $\Omega s_js_k$, with the standard deviations of the training observations, gives $X^\top X$ for the fold. The matrix $C$ and all sums over held-out observations together take about $2np^2$ operations, compared with $(K-1)np^2$ when each of the $K$ folds is computed from its own observations.
+
+For ten folds the shared calculation thus requires less than a quarter of the operations. It is worthwhile only if most of the matrix is needed, and it is therefore used when $p\le3{,}000$, $n\ge p/2$ and the fit to all observations selects at least half of the predictors. Otherwise the inner products are computed as needed, as in Section 3. The subtraction also loses accuracy when almost all of the variation of a predictor is due to the held-out observations. The cross-products are then computed from the training observations.
+
+## 6. Sparse data {#sparse-lasso}
+
+Indicators of rare categories and counts of words are examples of predictors that are zero for most observations. If only the nonzero entries are stored, a sum over the observations requires only these entries, and the scores can be computed with far fewer than $np$ multiplications. Two of the preceding steps have to be reconsidered in order to retain this advantage.
+
+The first is standardization. Subtracting the mean from a column would replace its zeros by nonzero values. The formula of [Section 5](#cross-validation) avoids this problem, since it involves the original entries and accounts for the mean by a single subtraction. The linear predictor is computed in the same way. With $\tilde\beta_j=\beta_j/s_j$,
+
+$$
+\sum_j\frac{x_{ij}-c_j}{s_j}\beta_j=\sum_jx_{ij}\tilde\beta_j-\sum_jc_j\tilde\beta_j ,
+$$
+
+where the last sum is the same for all observations.
+
+The second is the choice of the algorithm. The equations of Section 3 benefit little from sparse data, because the matrix $X_S^\top X_S$ can be dense even if $X$ is sparse. Coordinate descent, in which one coefficient is updated at a time, uses only the stored entries, and each sweep over the selected predictors is very fast. On the other hand, many sweeps can be necessary when the predictors are correlated. Which approach is faster thus depends on the data. For the Gaussian lasso the package starts with the equations and compares the estimated time of the two approaches along the path. It changes to coordinate descent when many predictors are selected and the equations are expected to take longer, and it returns to the equations when more sweeps are needed than expected ([Appendix B](#cost-rule)).
+
+A single pair of strongly correlated predictors can be enough to make coordinate descent slow, because each update of one coefficient partly offsets the previous update of the other. If the two predictors have correlation $\rho$, a sweep multiplies the remaining error by $\rho^2$, as long as the signs do not change and the other coefficients are held fixed. The following figure shows that for $\rho=0.99$ an error of 37% remains after 50 sweeps. Minimizing the objective over the two coefficients jointly removes this error in one step. The package therefore identifies such pairs and updates them together ([Appendix B](#cost-rule)).
+
+```{r pair-figure, echo=FALSE, fig.width=7.6, fig.height=3.8, fig.alt="Remaining error in the second coefficient after repeated sweeps over two coefficients. With inner product 0.99, 37 percent remains after 50 sweeps, with 0.95 less than one percent, and with 0.80 the error is negligible after ten sweeps. The joint update has no remaining error after one step."}
+local({
+  old <- par(mar = c(4, 4.4, 1, 6.2), las = 1, mgp = c(2.7, .8, 0), xpd = NA)
+  on.exit(par(old))
+  k <- 0:50; rho <- c(.99, .95, .80); ink <- c("#0B5394", "#B8651B", "#6B7480"); shape <- c(16, 17, 15)
+  plot(k, k, type = "n", xlim = c(0, 50), ylim = c(-10, 100), bty = "l", yaxt = "n",
+       xlab = "Sweeps over the two coefficients", ylab = "Remaining error (%)")
+  axis(2, seq(0, 100, 20)); segments(0, seq(0, 100, 20), 50, col = "#E2E8EC")
+  for (i in 1:3) {
+    v <- 100 * rho[i]^(2 * k); at <- seq(1, 51, 10) + 2 * (i - 1); at <- at[at <= 51]
+    lines(k, v, col = ink[i], lwd = 3, lty = i); points(k[at], v[at], pch = shape[i], col = ink[i], cex = 1.2)
+  }
+  text(50, 100 * .99^100, "0.99", pos = 4, col = ink[1], font = 2)
+  text(21, 100 * .95^42 + 6, "0.95", pos = 4, col = ink[2], font = 2)
+  text(4.5, 100 * .8^9 - 4, "0.80", pos = 2, col = ink[3], font = 2, cex = .95)
+  points(1, 0, pch = 18, cex = 2, col = "#252B35"); text(1.2, -7, "Joint update", pos = 4, col = "#252B35")
+})
+```
+
+## 7. Fusion penalties {#graphs}
+
+Fusion penalties, such as the fused lasso, apply to differences between coefficients. In the solution many differences are zero, and the coefficients form sets with a common value. The number of distinct values is often small even when no coefficient is zero, so the approach of the previous sections can be applied to the sets in place of the selected predictors.
+
+Consider, for example, a regression on exposures measured in 52 weeks, and suppose the effect is constant within each of three periods. Given the periods, only three values have to be estimated. The predictor that corresponds to a period is the sum of its columns, since these have the same coefficient. The equations therefore have order three, whatever the correlation among the weekly exposures. In a generalized linear model the sums do not depend on the weights of [Section 4](#preconditioning), and they are computed again only when the periods change.
+
+As for the lasso, the solution has to be verified. We need to show that the coefficients within a set should indeed be equal, and this is less direct than the comparison of a score with $\lambda$, because each coefficient can be involved in several differences. It is helpful to regard the coefficients as vertices of a graph and the penalized differences as its edges. The optimality conditions hold if a number can be assigned to each edge within a set such that the numbers at each vertex balance the score of its coefficient and no number exceeds $\lambda$ times the weight of the edge in absolute value. In other words, the scores describe supply and demand at the vertices, the numbers are a flow along the edges, and the penalty determines the capacity of each edge.
+
+On a sequence, or on any other graph without cycles, there is only one such flow. It is found by starting from the vertices with a single edge and removing them one after another, and it is then compared with the capacities. On a map there are cycles, and many flows are possible. The question of whether one of them satisfies the capacities is the maximum flow problem, for which efficient algorithms exist. If there is no such flow, the algorithm identifies a subset of vertices for which the demand exceeds the capacity of the edges leading to it. Moving the common value of this subset away from the rest lowers the objective, so the subset is separated and the equations are solved again. For the group fused lasso a vector is assigned to each edge and the capacity applies to its length, which requires a different calculation ([Appendix C](#group-fusion-cycles)).
+
+## Appendix: derivations for special cases {#appendix}
+
+The main text explains the calculations for the lasso. This appendix extends them to the other penalties and gives the details that were omitted. Each part can be read separately. The appendix uses the notation of [Mathematical details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#notation). In particular, $f_j$ is the penalty factor of predictor $j$, $D$ the matrix of penalized differences, $z$ the vector of dual variables, $w_g$ the weight of group $g$, $N$ the matrix whose columns are the indicators of the sets of equal coefficients, and $W$ the diagonal matrix of working weights.
+
+### A. Bounds on scores {#glm-bounds}
+
+The inequality of [Section 2](#score-bounds) was derived for single predictors, exact arithmetic and a convex penalty. We now consider what has to be added when one of these conditions does not hold.
+
+**Groups.** For a group penalty, a group is excluded as a whole, so that a bound on the norm of its scores is needed. For a zero group of the sparse group lasso, let $\bar h_j$ be the bound on $\lvert X_j^\top r\rvert$ for each predictor in the group. Since $\lVert S_t(v)\rVert_2$ does not decrease when the magnitudes of the elements of $v$ increase, $\lVert S_{\alpha\lambda}(\bar h_g)\rVert_2\le(1-\alpha)\lambda w_g$ implies the condition for $\beta_g=0$. The same inequality at the dual vector shows which groups do not restrict its scaling. The duality gap is then computed from the columns of the remaining groups, with the same result.
+
+**Rounding error.** For the lasso, MCP and TWIN with a dense design and 256 or more predictors, the known scores are computed in single precision, which takes about half the time. The bound of [Section 2](#score-bounds) then includes the rounding error,
+
+$$
+\Bigl\lvert\sum_kc_kX_j^\top r_k\Bigr\rvert+\lVert X_j\rVert_2\Bigl(\lVert e\rVert_2+\sum_k\lvert c_k\rvert\epsilon_k\Bigr)<\lambda f_j .
+$$
+
+Rounding the entries of $X_j$ and $r_k$ and adding $m$ products changes an inner product by at most about $(m+2)2^{-24}\lVert X_j\rVert_2\lVert r_k\rVert_2$. The sums are formed in single precision over blocks of at most $m=2{,}048$ observations, the blocks are added in double precision, and $\epsilon_k$ is slightly larger than this bound. The scores that the inequality leaves open, the step lengths and the certificate are computed in double precision. For a predictor excluded by the bound, the smallest possible magnitude of its score enters the denominator of the optimality residual, so that the reported value is not smaller than the one computed from all scores.
+
+**Effect on the reported accuracy.** The certificate has the same value as when all scores are computed. A predictor with $\beta_j=0$ and $\lvert X_j^\top r\rvert<\lambda f_j$ contributes nothing to the optimality residual, because soft thresholding returns zero, and it does not affect the scaling factor $\theta$ of the dual vector, which depends only on scores that exceed their bound.
+
+<span id="curvature-bounds"></span>**Curvatures for nonconvex penalties.** With a nonconvex penalty a coefficient can have a lower minimum away from zero although its score is small. Let $a=\lvert X_j^\top r\rvert$ and let $h$ be the curvature of the loss in coordinate $j$. Zero minimizes the one-dimensional quadratic model if
+
+$$
+\tfrac h2t^2-at+p_j(t)\ge0\qquad\text{for all }t\ge0 .
+$$
+
+For each $t$ the left side decreases in $a$ and increases in $h$. If the inequality holds for an upper bound on the score and a lower bound on the curvature, it holds for their actual values. For the Gaussian model $h=\lVert X_j\rVert_2^2$ is known. For the other models $h_j=\sum_iW_{ii}X_{ij}^2$ depends on the estimates. It is an inner product of the weights with the squared column, and the same argument gives a bound. If $W=\sum_kc_kW_k+E$ for earlier weights $W_k$, then
+
+$$
+h_j\ge\sum_kc_k\sum_i(W_k)_{ii}X_{ij}^2-\lVert X_j\circ X_j\rVert_2\Bigl(\sum_iE_{ii}^2\Bigr)^{1/2}.
+$$
+
+The intercept is refitted in this comparison, which reduces the curvature to $h_j-(\sum_iW_{ii}X_{ij})^2/\sum_iW_{ii}$, and the sum $\sum_iW_{ii}X_{ij}$ is bounded in the same way. The bounds do not change the conditions that a returned point satisfies. The order of the updates can differ from that of an algorithm that visits all predictors, however, and a nonconvex path can then arrive at another stationary point, with a higher or a lower objective. For the MCP and TWIN the matrix of the Newton equations can also have negative eigenvalues. Conjugate gradients detect this when they encounter a direction $a$ whose quadratic form is not positive, and the concave part of the penalty is then omitted from the equations.
+
+### B. Sparse designs and coordinate descent {#cost-rule}
+
+For sparse data, either the equations or coordinate descent can be faster, as explained in [Section 6](#sparse-lasso). We first give the rule by which the package chooses between them, and then three calculations that reduce the number or the cost of the sweeps.
+
+**Choice of the method.** The rule compares estimates of the computing time. For $w$ nonzero coefficients whose columns have $q$ stored entries, the approximate costs in nanoseconds are
+
+$$
+\text{Newton steps: }2w^2+0.004\,w^3\Bigl(1+\frac{w}{4000}\Bigr),\qquad
+\text{one sweep: }110\,w+0.75\,q ,
+$$
+
+and their ratio is the number of sweeps at which the two methods take the same time. The path starts with Newton steps. Coordinate descent takes over when at least 200 coefficients are nonzero and this ratio exceeds the expected number of sweeps, 15 at first, by a margin of 30%. When a solution then requires more sweeps than the ratio allows, the path returns to Newton steps, and coordinate descent is tried again only after the ratio has more than doubled. With more than 9,000 nonzero coefficients only coordinate descent is used. The constants affect the time and not the solution, which has to satisfy the same conditions with either method.
+
+For the logistic and Poisson lasso with a sparse design, the equations of [Section 4](#preconditioning) are solved with a diagonal preconditioner as long as this is expected to be faster than a factorization, and the nonzero columns are also stored by row, so that both products in an iteration pass over the data in the order in which they are stored.
+
+<span id="sparse-pairs"></span>**Joint minimization for a pair.** The joint update of two correlated predictors in Section 6 has a closed form, which is obtained by considering whether each coefficient is zero. Let $a=\lVert X_j\rVert_2^2$, $b=\lVert X_k\rVert_2^2$ and $c=X_j^\top X_k$ with $ab>c^2$, and let $u$ and $v$ be the scores of the two predictors with both coefficients set to zero. As a function of the two coefficients $(t_1,t_2)$ the objective is, up to a constant,
+
+$$
+\tfrac12(at_1^2+2ct_1t_2+bt_2^2)-ut_1-vt_2+\ell_j\lvert t_1\rvert+\ell_k\lvert t_2\rvert .
+$$
+
+1. If $t_2=0$, the minimizer is $\hat t_1=S_{\ell_j}(u)/a$. The point $(\hat t_1,0)$ is optimal if $\lvert v-c\hat t_1\rvert\le\ell_k$.
+2. If $t_1=0$, the minimizer is $\hat t_2=S_{\ell_k}(v)/b$. The point $(0,\hat t_2)$ is optimal if $\lvert u-c\hat t_2\rvert\le\ell_j$.
+3. Otherwise both coefficients are nonzero with the signs of $u-c\hat t_2$ and $v-c\hat t_1$, and they solve two linear equations.
+
+To justify the signs in the third case, minimize over $t_2$ for each $t_1$. The result is a convex function of $t_1$ whose one-sided derivatives at zero are $c\hat t_2-u-\ell_j$ and $c\hat t_2-u+\ell_j$. When the second condition fails they have the same sign, which determines the side of zero on which the minimizer lies. The argument for $t_2$ is the same.
+
+**Selection of the pairs.** Pairs are formed for $p>2n$ among the predictors visited by the sweeps. Candidates share an observation in which both have large entries, and a pair is used if $0.7<\lvert c\rvert/\sqrt{ab}<\sqrt{1-10^{-8}}$. In a logistic or Poisson regression the inner product depends on the working weights, so the pairs are discarded when the weights change, and the search begins only when the sweeps converge slowly. A missed pair leaves two ordinary updates. The pairs have no effect on the model and do not impose any similarity of the two coefficients.
+
+<span id="early-admissions"></span>**Early admission of predictors.** At a new value $\lambda_k$, coordinate descent would first converge on the current nonzero coefficients and then add predictors that violate their conditions. Many of these can be identified in advance. A predictor whose score at the previous solution was at least $2\lambda_k-\lambda_{k-1}$, the threshold of the sequential strong rule (Tibshirani et al., 2012), is visited after two sweeps, and it enters if it violates its condition at the current residual. With $\lambda_{k-1}=0.10$ and $\lambda_k=0.09$, for example, the scores of 0.08 or more are considered. All predictors are still checked before a solution is accepted. For wide designs a corresponding rule is used for groups in block coordinate descent with the convex group lasso.
+
+**Residual updates.** With observation weights the working design has entries $d_i(x_{ij}-c_j)/s_j$, where $d_i$ depends on the weight. When coefficient $j$ changes by $\delta$, the residual changes by $-(\delta/s_j)(d_ix_{ij})_i+(\delta c_j/s_j)d$. The first term involves the stored entries of one column, and the second is recorded as a change in a multiplier of $d$.
+
+### C. Fusion penalties on graphs {#group-fusion-cycles}
+
+Section 7 describes the verification of the sets for single differences. The first three paragraphs of this part consider groups of differences, weights and penalties on single coefficients. There, $D_{\mathcal Z}$ contains the rows of $D$ for the differences that are zero, and $h$ is the part of the score that these differences have to balance. The later paragraphs concern the equations of the [semismooth Newton method](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#selection-newton), which is used for trend filtering and some other penalties. Its matrix $H=X^\top WX+\omega^{-1}I$ has a separate equation for each penalized difference.
+
+**Groups of differences.** When several series change together, the capacity of an edge applies to the length of a vector, and the maximum flow algorithms no longer apply. The problem can instead be stated as finding a point that belongs to two convex sets. Let $\mathcal A$ be the set of vectors with $D_{\mathcal Z}^\top z=h$ and $\mathcal B$ the set with $\lVert z_g\rVert_2\le\lambda w_g$ for all zero groups. A point in both sets is found with the Douglas-Rachford iteration
+
+$$
+b=P_{\mathcal B}(u),\qquad a=P_{\mathcal A}(2b-u),\qquad u\leftarrow u+a-b .
+$$
+
+The projection on $\mathcal B$ rescales each group that exceeds its bound. The projection on $\mathcal A$ is $P_{\mathcal A}(v)=v+D_{\mathcal Z}t$ with $D_{\mathcal Z}^\top D_{\mathcal Z}t=h-D_{\mathcal Z}^\top v$, where one element of $t$ is fixed in each component so that the system is nonsingular. Its matrix is the same in all iterations and is factored once. If the sets do not intersect, the iterates provide a direction $t$. When $h^\top t>\lambda\sum_gw_g\lVert D_gt\rVert_2$, no feasible $z$ exists, and the groups with large $\lVert D_gt\rVert_2$ are released.
+
+**A tree with weights.** The following example shows how the flow on a graph without cycles is computed when the rows of $D$ have different weights. Suppose the penalty on three counties has the rows $(1,-1,0)$ and $(0,2,-2)$ and $h=(3,-1,-2)^\top$. The equation for the first county gives $z_1=3$, and the equation for the third gives $-2z_2=-2$, so $z_2=1$. The equation for the second county, $-z_1+2z_2=-1$, then holds because the elements of $h$ sum to zero. The number of operations is proportional to the number of edges.
+
+**Penalized coefficients.** A row that penalizes a single coefficient is treated as an edge to an additional vertex whose value is fixed at zero. A component connected to this vertex has all coefficients equal to zero and does not contribute a column to $N$.
+
+<span id="dense-components"></span>**Centering the sums.** In a generalized linear model the sums $U=XN$ are retained as long as the sets do not change. With the weighted mean $\bar x_W$ of the predictors,$$
+W^{1/2}(X-\mathbf 1\bar x_W^\top)N=W^{1/2}\{U-\mathbf 1(N^\top\bar x_W)^\top\}.
+$$
+
+Given $U$, the cross-products take $O(nq^2)$ operations, compared with $O(np^2)$ for the entire design.
+
+<span id="sparse-graph-reuse"></span>**Sparse factorizations with a fixed pattern.** In the dual method the set $\mathcal F$ of free rows changes from step to step, and the order of the Newton system changes with it. For a sparse design most of the time can be spent on finding an elimination order for each new system. This is avoided by keeping a place for each row. Let $M$ be the diagonal matrix with ones for the free rows and zeros otherwise, let $g=D\beta(z)$ and $\epsilon>0$, and consider
+
+$$
+\begin{pmatrix}H&D^\top M\\MD&-\epsilon I\end{pmatrix}\begin{pmatrix}v\\d\end{pmatrix}=\begin{pmatrix}0\\-Mg\end{pmatrix}.
+$$
+
+For a row that is not free the equation is $-\epsilon d_\ell=0$. Eliminating $v$ from the others gives $(D_{\mathcal F}H^{-1}D_{\mathcal F}^\top+\epsilon I)d_{\mathcal F}=g_{\mathcal F}$, which is the Newton system with a small regularization. The positions of the nonzero elements are the same at each step, so that the elimination order is determined once. The larger system is used for trend filtering in generalized linear models with a sparse design, and for other problems only when most rows are free.
+
+<span id="sparse-edge-curvature"></span>**Selected elements of an inverse.** The regularization $\epsilon$ is chosen in proportion to the largest diagonal element of $D_{\mathcal F}H^{-1}D_{\mathcal F}^\top$. For a row $w(e_i-e_j)^\top$ this element is
+
+$$
+w^2\{(H^{-1})_{ii}+(H^{-1})_{jj}-2(H^{-1})_{ij}\},
+$$
+
+and only a few elements of $H^{-1}$ are needed. They are computed from the sparse Cholesky factor $PHP^\top=\mathsf L\mathsf L^\top$ with the Takahashi recursion (Zammit-Mangion and Rougier, 2018). For $\Sigma=(PHP^\top)^{-1}$ the identity $\Sigma\mathsf L=\mathsf L^{-\top}$ gives, for $i\ge j$,
+
+$$
+\Sigma_{ij}=\frac{1\{i=j\}}{\mathsf L_{jj}^2}-\frac1{\mathsf L_{jj}}\sum_{k>j}\Sigma_{ik}\mathsf L_{kj}.
+$$
+
+The recursion proceeds backward through the columns and gives the elements of the inverse at the stored positions of $\mathsf L$. For a pair outside these positions the system $Hv=D_\ell^\top$ is solved.
+
+<span id="centered-graph-glm"></span>**The intercept in a sparse design.** Suppose we estimate a separate slope for each county with a common intercept. Each observation involves the slope of one county, so that $X^\top WX$ is diagonal. The slopes are nevertheless related, because all of them depend on the intercept. Refitting the intercept replaces the matrix $B=X^\top WX+\omega^{-1}I$ by
+
+$$
+H=B-uu^\top,\qquad u=\frac{X^\top W\mathbf 1}{(\mathbf 1^\top W\mathbf 1)^{1/2}} ,
+$$
+
+which has no zeros in general. If three counties have the weighted totals 2, $-1$ and 3 and the weights sum to 6, then $H_{13}=-2\cdot3/6=-1$, although no observation belongs to both counties. The system is solved with the sparse matrix and a correction. With $v=B^{-1}u$,
+
+$$
+H^{-1}b=B^{-1}b+v\,\frac{v^\top b}{1-u^\top v}.
+$$
+
+The denominator is positive because $B^{-1/2}HB^{-1/2}=I-(B^{-1/2}u)(B^{-1/2}u)^\top$ is positive definite.
+
+The same identity is used for the group fused lasso and the group fused MCP when the predictors are centered indicators, such as the regions of a map. There the matrix has no term $\omega^{-1}I$, and it can be singular. If the reference region has no observations, for example, adding a constant to all coefficients does not change the fitted values, and $1-u^\top v=0$. If $v^\top b=0$, the vector $B^{-1}b$ is still a solution. Otherwise the quadratic approximation is linear along $v$, and the algorithm moves in this direction until a difference becomes zero.
+
+<span id="centered-contrasts"></span>**Second differences.** For trend filtering the zero blocks do not define components, but the correction for the intercept applies to the larger system above. Let $K_0$ be its matrix with $B$ in place of $H$, and let $a$ be the vector $u$ followed by zeros. Then the matrix with $H$ is $K_0-aa^\top$, and with $q=K_0^{-1}b$ and $w=K_0^{-1}a$ its solution is
+
+$$
+q+w\,\frac{a^\top q}{1-a^\top w}.
+$$
+
+Although $K_0$ is indefinite, the denominator is positive, because eliminating the second block gives $a^\top w=u^\top(B+D_{\mathcal F}^\top D_{\mathcal F}/\epsilon)^{-1}u\le u^\top B^{-1}u<1$. For the diagonal elements we need $c^\top H^{-1}c=c^\top B^{-1}c+(c^\top v)^2/(1-u^\top v)$ for a row such as $c=(1,-2,1)^\top$, which involves the element of $B^{-1}$ for days 1 and 3. If this position is not stored, a zero is stored there before the factorization, and the recursion then provides the element. If a denominator is small or the residual of the system is large, the calculation is repeated with the centered matrix.
+
+<span id="graph-projections"></span>**Weighted means on components.** For denoising with observation weights $w_i$, the fit with $D\beta=0$ is the weighted mean $\sum_{i\in C}w_iy_i/\sum_{i\in C}w_i$ on each component $C$. The calculation of the dual bound also requires the projection of a vector $v$ on the column space of $W^{1/2}N$, where $W=\operatorname{diag}(w_i)$. Since $N^\top WN$ is diagonal, its element for $i\in C$ is
+
+$$
+\sqrt{w_i}\,\frac{\sum_{j\in C}\sqrt{w_j}\,v_j}{\sum_{j\in C}w_j}.
+$$
+
+The projection on the vectors with $D\beta=0$ itself uses unit weights.
+
+### D. Overlapping groups {#selection-newton}
+
+When groups share predictors, the number of dual variables can be much larger than the number of coefficients. The following calculation reduces the size of the equations.
+
+The number of equations can be reduced because each row of $D$ selects a single coefficient. For a penalty on overlapping groups the Newton system of the [semismooth Newton method](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#selection-newton) has one equation for each row of $D$. We show that it is equivalent to a system in the coefficients. Let $D_g$ select the coefficients of group $g$, let $\beta(z)$ be the coefficients at the current dual vector, and write $v=H^{-1}D^\top d$ for the change in the coefficients caused by the direction $d$. For a block with an outward gradient let $P_g=I-v_gv_g^\top$ be the projection on its tangent space, with $v_g=z_g/\lVert z_g\rVert_2$. For the other blocks $P_g=I$ and $c_g=0$. The equations are
+
+$$
+P_gD_gv+c_gd_g=P_gD_g\beta(z),\qquad P_gd_g=d_g .
+$$
+
+A block with $c_g=0$ fixes $v_j=\beta(z)_j$ for its coefficients. Let $A$ be the set of coefficients fixed in this way and $U$ its complement. The other blocks give $d_g=P_gD_g(\beta(z)-v)/c_g$. With $M=\sum_{c_g>0}D_g^\top P_gD_g/c_g$, the rows of $Hv=D^\top d$ in $U$ become
+
+$$
+(H_{UU}+M_{UU})v_U=M_{UU}\beta(z)_U-H_{UA}\beta(z)_A .
+$$
+
+The matrix is positive definite, and its order is at most the number of coefficients. This calculation is used when the default Newton steps for overlapping groups do not reach the required accuracy.
+
+<span id="working-columns"></span>**Step sizes and column norms.** The updates of single coefficients and groups require constants that depend only on the design, and these can be computed in advance. A coordinate update requires the squared norm of a column, and a group update that uses a quadratic bound requires a bound on the largest eigenvalue of $X_g^\top X_g$. The trace $\sum_{j\in g}\lVert X_j\rVert_2^2$ is such a bound, because all eigenvalues are nonnegative. The column norms are computed once for a fixed design, also when a predictor belongs to several groups. In a generalized linear model the trace is used only for the first update of a group with given weights. After that the group is minimized exactly.
+
+### E. The largest value of $\lambda$ {#first-lambda}
+
+A path starts at the smallest $\lambda$ for which all penalized quantities are zero. For the lasso this is the largest score. For penalties on differences and overlapping groups it requires a calculation of its own.
+
+By Proposition 4 of the [companion article](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#constrained-fit), the first value of $\lambda$ for a penalty on $D\beta$ is the minimum of $\max_g\lVert z_g\rVert_2/w_g$ over all $z$ with $D^\top z=h$. For independent rows this requires one linear system, and for single differences on a graph a sequence of maximum flow problems. Two further cases have a special structure.
+
+<span id="nested-groups"></span>**Nested groups.** Suppose the groups are pairwise disjoint or nested. For a fixed $\lambda$ let $R_g$ be the smallest norm of the part of $h$ that remains on group $g$ after the dual variables of $g$ and of all groups contained in $g$ have been used. If $a_g$ is the sum of $h_j^2$ over the coefficients of $g$ that belong to no smaller group, and $\mathcal C_g$ are the largest groups contained in $g$, then
+
+$$
+R_g=\Bigl(\sqrt{a_g+\textstyle\sum_{g'\in\mathcal C_g}R_{g'}^2}-\lambda w_g\Bigr)_+ .
+$$
+
+The squared norms add because the groups in $\mathcal C_g$ are disjoint, and a vector of length at most $\lambda w_g$ reduces the norm by at most $\lambda w_g$. The value of $\lambda$ is feasible if $R_g=0$ for the groups that are contained in no other. If two groups have scores of norm 5 and 12 and weight 1, and a third group of weight 2 is their union, the threshold solves $(5-\lambda)_+^2+(12-\lambda)_+^2=4\lambda^2$, with the solution $\lambda_{\max}=(\sqrt{2508}-34)/4\approx4.02$. Each trial value requires one calculation per group.
+
+<span id="crossing-groups"></span>**Crossing groups.** When groups cross, the score of a shared coefficient has to be divided among them. Let $P(v)=\sum_gw_g\lVert D_gv\rVert_2$. For any $v$ with $P(v)>0$ and any $z$ with $D^\top z=h$,
+
+$$
+\frac{h^\top v}{P(v)}\ \le\ \lambda_{\max}\ \le\ \max_g\frac{\lVert z_g\rVert_2}{w_g}.
+$$
+
+The upper bound is immediate, and the lower bound follows from $h^\top v=\sum_gz_g^\top D_gv\le\lambda_{\max}P(v)$ for an optimal $z$. The following iteration makes the two bounds approach each other. Let row $i$ select coefficient $j(i)$ and belong to group $g(i)$. For positive numbers $t_g$ define
+
+$$
+d_j=\sum_{i:\,j(i)=j}\frac{w_{g(i)}}{t_{g(i)}},\qquad v_j=\frac{h_j}{d_j},\qquad z_i=\frac{w_{g(i)}}{t_{g(i)}}v_{j(i)} .
+$$
+
+Then $(D^\top z)_j=d_jv_j=h_j$, so $z$ is feasible. The vector $v$ minimizes a quadratic upper bound on $P(v)-h^\top v$, which follows from $2a\le a^2/t+t$ with equality at $t=a$. The numbers $t_g$ are therefore updated in proportion to $\lVert D_gv\rVert_2$. The largest lower and the smallest upper bound are retained, and the iteration ends when they agree to a relative accuracy of $10^{-8}$. In the example with the groups $\{1,2\}$ and $\{2,3\}$ and $h=(3,8,3)^\top$, the vector $v=(3,4,3)^\top$ gives the lower bound $50/10=5$, which equals $\lambda_{\max}$.
+
+### F. Nonconvex penalties {#nonconvex}
+
+With a nonconvex penalty, a point can satisfy the optimality conditions although a larger change of the coefficients would lower the objective. No practical algorithm excludes this in general. The calculations in this part detect some of these cases and continue from the lower point.
+
+**Line search across the peak of a TWIN penalty.** An update can move a coefficient from zero past the peak of the TWIN penalty. The full step decreases the objective, but a short step in the same direction increases it. A search that halves the step until the objective decreases would then continue until the change is as small as the rounding error. The derivative of the objective in the direction $v$ shows whether this can happen. A zero coefficient contributes $\lambda f_j\rho'(0+)\lvert v_j\rvert$, and a nonzero coefficient contributes $\lambda f_j\rho'(\lvert\beta_j\rvert)\operatorname{sign}(\beta_j)v_j$, which is negative for an increase beyond the peak. When the derivative along the step is not negative, a step is accepted only if the computed decrease of the objective exceeds an allowance for rounding. If no such step is found, a second direction is tried that changes only the nonzero coefficients, along which the derivative is negative.
+
+**Improvements found by the certificate.** The certificate for TWIN compares the objective at a returned point with its value after a change of one coefficient. For the logit link and the Poisson and Gamma log links, a change that lowers the objective is applied and the Newton steps resume, up to 20 times. For Cox regression with fewer predictors than events, after a point has been certified, up to three zero coefficients whose scores are closest to their thresholds are also examined on the original objective. A lower point replaces the certified one only if it passes the certificate as well.
+
+**Group fused MCP.** Without a design, or when the default steps fail, the group fused MCP is solved by a sequence of group fused lasso problems. Each should lower the original objective $F$. If $F$ increases by more than $10^{-7}(1+\lvert F\rvert)$, the convex problem was not solved accurately enough, and it is solved again with a smaller tolerance. The local gap is refined with the Newton steps of [Appendix G](#refinement), where each nonzero group with slope $s_g=(\lambda w_g-n_X\lVert D_g\beta\rVert_2/\gamma)_+$ and direction $v_g$ contributes $B_g^\top B_g$ with
+
+$$
+B_g=\Bigl(\frac{s_g}{\lVert D_g\beta\rVert_2}\Bigr)^{1/2}(I-v_gv_g^\top)D_gN .
+$$
+
+Because $I-v_gv_g^\top$ is a projection, these rows can be placed below $XN$, and the step is computed by a QR decomposition without forming cross-products.
+
+**Starting values for additive models.** `fit_additive()` represents the effect of each predictor by a basis with columns $A_j$, normalized so that $A_j^\top A_j=I$, and minimizes
+
+$$
+\tfrac12\Bigl\lVert y-\sum_jA_j\theta_j\Bigr\rVert_2^2+\sum_jP_\lambda(\lVert\theta_j\rVert_2)+\mu\sum_j\sqrt{\theta_j^\top\Omega_j\theta_j},
+$$
+
+where $\theta_j^\top\Omega_j\theta_j$ is the integrated squared second derivative of the function. Since $\lVert A_j\theta_j\rVert_2=\lVert\theta_j\rVert_2$, the first penalty applies to the size of the fitted function and can remove a predictor. The second is zero for a linear function and can remove the curvature while a slope remains. With MCP and TWIN-B, each problem is solved from two starting values, the previous solution on the path and zero, and the solution with the lower objective is retained among those that pass the check. When the previous solution is itself zero, the two calculations are identical and one is omitted. In the output of `sparsenal_diagnostics(fit, folds = TRUE)` this is indicated by `reused_from = "warm"`.
+
+### G. Refinement of a solution {#refinement}
+
+A solution can satisfy the optimality equations to the required tolerance while its duality gap is still too large. The set of zero blocks is then usually correct, and a few additional Newton steps for this set improve the accuracy. For the penalty on differences, let $N$ contain the indicators of the components and $B=XN$. With the signs of the nonzero differences fixed, let $g_0$ and $g_a$ be the derivatives of the objective with respect to the intercept and the levels $a$. With $s=\mathbf 1^\top W\mathbf 1$, $b=B^\top W\mathbf 1$ and $G=B^\top WB$, the step $(d_0,d_a)$ to be subtracted solves
+
+$$
+s\,d_0+b^\top d_a=g_0,\qquad b\,d_0+G\,d_a=g_a .
+$$
+
+If $G$ is nonsingular and sparse, let $Gv=b$ and $Gq=g_a$. Then $d_0=(g_0-b^\top q)/(s-b^\top v)$ and $d_a=q-d_0v$, and both systems use the same factorization. Unlike the systems in [Appendix C](#centered-graph-glm), $G$ has no added diagonal term, and it can be singular when a component contains no information about its level. In that case, or when the step does not satisfy the two equations, the joint system is factored with pivoting.
+
+The refined solution replaces the original one only if it passes the certificate of the original problem and its objective is not larger. A common level for a component is an assumption of the refinement, and the dual variables of the certificate show whether the penalty supports it. The field `polished` records the points at which a refinement was accepted.
+
+### H. Further calculations {#retained}
+
+**Conditions for using a result again.** Much of the reduction in computing time is due to quantities that are stored and used again. This is correct only as long as the data that determine them have not changed. The following table gives the condition for each quantity.
+
+| Quantity | Condition for further use |
+|:--|:--|
+| Column means, scales and norms | The same observations and observation weights |
+| Cross-products $X_J^\top X_J$ | The same working weights; new predictors add rows and columns |
+| Cholesky factor of a Newton system | As preconditioner, for moderate changes of the working weights; as exact factor, for the same weights and nonzero coefficients |
+| Known scores $X^\top r_k$ | The entire path, because the bound of [Section 2](#score-bounds) holds for any earlier residual |
+| Sums of columns $XN$ | The same components, for any working weights |
+| Order of a sparse factorization | The same positions of the nonzero elements |
+| Elements $D_\ell H^{-1}D_\ell^\top$ | The same matrix $H$, also when row $\ell$ leaves the free set and returns |
+
+**Constant predictors.** If a predictor is constant among the observations with positive weight, its center is set to this constant and its scale to one. Its standard deviation, computed in floating point arithmetic, could otherwise be a tiny positive number, and dividing by it would produce a column of rounding errors with norm one.
+
+**Weighted least squares steps.** For the links that use weighted least squares steps, a joint update of the nonzero coefficients is tried between cycles of coordinate descent. With fixed weights and signs it solves $X_S^\top WX_S\,\delta=X_S^\top r-\lambda(f_S\circ s_S)$, and a factorization is used again as long as the weights and $S$ are the same. The update is retained only if the signs do not change and the objective of the weighted problem decreases.
+
+**Prediction with several responses.** For a multi-response model with $L$ values of $\lambda$, the predictions for response $k$ at new observations are $x_{\rm new}B_k+\mathbf 1a_k^\top$, where $B_k$ and $a_k$ contain the coefficients and intercepts on the original scale. The new predictors are not centered again, and a sparse matrix is multiplied directly. For 6,000 new observations and 800 predictors, a dense copy would require 38.4 megabytes, whereas the predictions for three responses at six values of $\lambda$ require 0.864 megabytes.
+
+## References
+
+Osborne, M. R., Presnell, B. and Turlach, B. A. (2000). On the LASSO and its dual. *Journal of Computational and Graphical Statistics*, 9(2), 319 to 337. <https://doi.org/10.1080/10618600.2000.10474883>.
+
+Tibshirani, R., Bien, J., Friedman, J., Hastie, T., Simon, N., Taylor, J. and Tibshirani, R. J. (2012). Strong rules for discarding predictors in lasso-type problems. *Journal of the Royal Statistical Society: Series B (Statistical Methodology)*, 74(2), 245 to 266.
+
+Zammit-Mangion, A. and Rougier, J. (2018). [A sparse linear algebra algorithm for fast computation of prediction variances with Gaussian Markov random fields](https://www.sciencedirect.com/science/article/abs/pii/S016794731830032X). *Computational Statistics & Data Analysis*, 123, 116 to 130.

@@ -1,0 +1,25 @@
+// [[Rcpp::depends(RcppEigen)]]
+// Functions and solvers for one tuning parameter that several files use, compiled here only.
+#define SPARSENAL_DEFINE_FREESET
+#define SPARSENAL_DEFINE_GRAPH
+#define SPARSENAL_DEFINE_FAMILIES
+#define SPARSENAL_DEFINE_CHOL
+#define SPARSENAL_DEFINE_FACE
+#define SPARSENAL_DEFINE_NEWTON
+#define SPARSENAL_DEFINE_ENGINES
+#define SPARSENAL_DEFINE_GLM_ENGINES
+#include "freeset_solve.h"
+#include "genlasso_graph_newton.h"
+#include "genlasso_graph_pcg.h"
+#include "genlasso_certificate.h"
+#include "families.h"
+#include "chol_update.h"
+#include "solver_diagnostics.h"
+#include "score_history.h"
+#include "sparse_sym_factor.h"
+#include "face_solver.h"
+#include "ssnal_engine.h"
+#include "glm_cd_inner.h"
+#include "ssnal_engine_sgl.h"
+#include "mcp_direct.h"
+#include "glm_solve.h"

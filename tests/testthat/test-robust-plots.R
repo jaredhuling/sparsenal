@@ -1,0 +1,22 @@
+test_that("robust plots retain actual residuals, thresholds, and tuning scores", {
+  skip_if_not_installed("ggplot2", "3.5.0")
+  set.seed(901)
+  x <- matrix(rnorm(90), 30, 3)
+  y <- x[, 1] + rnorm(30, sd = .3)
+  y[1] <- y[1] + 5
+  fit <- fit_robust(x, y, lambda = .3, delta = .7)
+  expect_identical(fit$status, "validated_numerically")
+  p <- plot(fit, response_label = "measurement (mg)")
+  expect_s3_class(p, "ggplot")
+  expect_equal(p$data$residual, y - predict(fit, x))
+  expect_equal(p$layers[[2]]$data$yintercept, c(-.7, .7))
+  expect_match(p$labels$y, "measurement \\(mg\\)")
+  score <- plot(fit, type = "score")
+  expect_equal(score$data$score, pmax(-.7, pmin(.7, p$data$residual)))
+  cv <- cv_robust(x, y, level = c(.01, .1), nfolds = 3)
+  q <- plot(cv)
+  expect_equal(q$data$mean_normalized_huber,
+    cv$cv_table$mean_normalized_huber[order(cv$cv_table$alpha)])
+  expect_silent(ggplot2::ggplot_build(q))
+  expect_error(plot(fit, type = "inference"), "arg")
+})

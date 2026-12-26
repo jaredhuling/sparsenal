@@ -1,0 +1,126 @@
+CXX_STD = CXX17
+# EIGEN_DONT_PARALLELIZE: sparsenal uses no OpenMP, but a user-level Makevars that
+# adds -fopenmp would make Eigen wrap every GEMM/GEMV in an OpenMP parallel region.
+# For the small, tall-skinny matrices here that fork/join overhead dwarfs the flops
+# (it once made the C++ engine ~5x slower than pure R). Disable Eigen's threading,
+# as fastglm does, so the build does not depend on the user's global flags.
+PKG_CXXFLAGS = -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"../inst/include/"
+# std::thread (src/utilities.cpp): Writing R Extensions 1.2.1.2 gives
+# -pthread for both preprocessing and linking with current gcc and clang.
+PKG_CPPFLAGS = -pthread
+# R's BLAS (src/cv_heldout.cpp forms held-out products with the BLAS routine
+# R's own %*% calls): Writing R Extensions 1.2.1.1.
+PKG_LIBS = -pthread $(BLAS_LIBS) $(FLIBS)
+
+# Keep all public headers as object prerequisites so header edits cannot reuse stale .o files.
+# Keep this explicit list in sync with inst/include/*.h when adding/removing public headers.
+all: $(SHLIB)
+SPARSENAL_HEADERS = \
+    ../inst/include/adaptive_sieving.h \
+    ../inst/include/adaptive_sieving_genlasso.h \
+    ../inst/include/adaptive_sieving_glm.h \
+    ../inst/include/adaptive_sieving_glm_genlasso.h \
+    ../inst/include/adaptive_sieving_sgl.h \
+    ../inst/include/alloc_release.h \
+    ../inst/include/chol_update.h \
+    ../inst/include/centered_sparse_gram.h \
+    ../inst/include/column_products.h \
+    ../inst/include/coef_certificate.h \
+    ../inst/include/coordinate_block_path.h \
+    ../inst/include/coordinate_paths.h \
+    ../inst/include/cox_loss.h \
+    ../inst/include/engine_gap.h \
+    ../inst/include/eta_solve.h \
+    ../inst/include/eta_support_newton.h ../inst/include/group_reduced_solve.h \
+    ../inst/include/cv_jobs.h \
+    ../inst/include/cv_worker.h \
+    ../inst/include/families.h \
+    ../inst/include/freeset_solve.h \
+    ../inst/include/fused1d_exact.h \
+    ../inst/include/gaussian_cd_path.h \
+    ../inst/include/huber_analysis.h \
+    ../inst/include/huber_path.h \
+    ../inst/include/huber_reduced.h \
+    ../inst/include/huber_support_newton.h \
+    ../inst/include/gaussian_group_bcd.h \
+    ../inst/include/cox_structured.h \
+    ../inst/include/signed_groups.h \
+    ../inst/include/tilted_loss.h \
+    ../inst/include/genlasso_domain.h \
+    ../inst/include/genlasso_domain_newton.h \
+    ../inst/include/genlasso_certificate.h \
+    ../inst/include/genlasso_coefficient.h \
+    ../inst/include/genlasso_dual_bvls.h \
+    ../inst/include/genlasso_edge_solver.h \
+    ../inst/include/genlasso_forest.h \
+    ../inst/include/genlasso_face_fit.h \
+    ../inst/include/sgl_exact_block.h \
+    ../inst/include/genlasso_graph_newton.h \
+    ../inst/include/genlasso_graph_pcg.h \
+    ../inst/include/genlasso_graph_preconditioner.h \
+    ../inst/include/genlasso_polish.h \
+    ../inst/include/genlasso_predictor.h \
+    ../inst/include/genlasso_reduce.h \
+    ../inst/include/genlasso_schur_operator.h \
+    ../inst/include/genlasso_soft_threshold.h \
+    ../inst/include/genmcp_glm_face.h \
+    ../inst/include/genmcp_face_descent.h \
+    ../inst/include/genmcp_lla.h \
+    ../inst/include/glm_cd_inner.h \
+    ../inst/include/mcp_face.h \
+    ../inst/include/glm_domain.h \
+    ../inst/include/glm_gap_refit.h \
+    ../inst/include/glm_genlasso_solve.h \
+    ../inst/include/glm_group_newton.h ../inst/include/glm_group_mcp.h \
+    ../inst/include/glm_lasso_certificate.h \
+    ../inst/include/glm_mcp_lla.h \
+    ../inst/include/glm_observed_info.h \
+    ../inst/include/glm_path_resume.h \
+    ../inst/include/gaussian_profile_loss.h ../inst/include/sparse_sym_factor.h \
+    ../inst/include/glm_prof.h \
+    ../inst/include/glm_profile_loss.h \
+    ../inst/include/glm_sgl_cd_inner.h \
+    ../inst/include/glm_sgl_solve.h \
+    ../inst/include/glm_solve.h \
+    ../inst/include/graph_flow.h \
+    ../inst/include/groupfused_face.h \
+    ../inst/include/glm_active_newton.h \
+    ../inst/include/groupfused_mcp.h \
+    ../inst/include/groupfused_twin.h \
+    ../inst/include/kernel_profile.h \
+    ../inst/include/lasso_block_path.h \
+    ../inst/include/ridge_gap.h \
+    ../inst/include/ridge_path.h \
+    ../inst/include/lasso_certificate.h \
+    ../inst/include/mcp_direct.h \
+    ../inst/include/overlap_face.h \
+    ../inst/include/ncg_local_gap.h \
+    ../inst/include/null_basis.h \
+    ../inst/include/score_history.h \
+    ../inst/include/path_stop.h \
+    ../inst/include/penalty_lasso.h \
+    ../inst/include/penalty_mcp.h \
+    ../inst/include/penalty_sgl.h \
+    ../inst/include/penalty_ssl.h \
+    ../inst/include/penalty_stationarity.h \
+    ../inst/include/penalty_twin.h \
+    ../inst/include/proximal_merit.h \
+    ../inst/include/face_solver.h \
+    ../inst/include/solver.h \
+    ../inst/include/work_buffer.h \
+    ../inst/include/solver_diagnostics.h \
+    ../inst/include/sparse_pairs.h \
+    ../inst/include/sparse_factor.h \
+    ../inst/include/sparse_design.h \
+    ../inst/include/sparsenal_types.h \
+    ../inst/include/ssl_theta.h \
+    ../inst/include/ssnal_engine.h \
+    ../inst/include/ssnal_engine_genlasso.h \
+    ../inst/include/ssnal_engine_groupfused.h \
+    ../inst/include/ssnal_engine_sgl.h \
+    ../inst/include/support_times.h \
+    ../inst/include/cv_jobs_sieve.h
+
+$(OBJECTS): $(SPARSENAL_HEADERS)
+
+ssnal_groupfused.o: groupfused_nested.h groupfused_partition.h

@@ -1,0 +1,114 @@
+---
+title: "Gallery"
+description: "Applications of the penalties to maps, images, sequences and regressions, each with the data and the code."
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+Each study answers one question with one of the penalties, and gives the data, the model and the code. The studies are examples of the structures that are described in the articles on [fusion penalties](fusion.html) and [overlapping groups](overlapping-groups.html). Those articles contain further examples, among them the strength of concrete with main effects and interactions, sets of genes, and the coefficients of an image.
+
+## Coefficients shared among groups
+
+:::: {.card .mb-4}
+::: {.card-body}
+**[Uninsured rates by state](stratified.html)**
+
+`r if (file.exists("figures/stratified-thumb.png")) '<img src="figures/stratified-thumb.png" alt="Figure from the study: Uninsured rates by state" class="img-fluid">'`
+
+In a regression for 3,121 U.S. counties, most states share the coefficient of each predictor. Texas and Kentucky differ from them in each of 20 random samples.
+
+Penalty: slopes that differ by state, with a penalty on the differences between states.
+:::
+::::
+
+## Maps and images
+
+:::: {.card .mb-4}
+::: {.card-body}
+**[County Medicaid borders](county.html)**
+
+`r if (file.exists("figures/county-thumb.png")) '<img src="figures/county-thumb.png" alt="Figure from the study: County Medicaid borders" class="img-fluid">'`
+
+The change in the uninsured rate from 2013 to 2016 is estimated on a map of 3,108 counties. The boundaries of the estimated regions agree with the borders between states that did and did not expand Medicaid.
+
+Penalty: fused lasso and generalized MCP for neighboring counties.
+:::
+::::
+
+:::: {.card .mb-4}
+::: {.card-body}
+**[Bullet Cluster X-ray image](bullet-cluster.html)**
+
+`r if (file.exists("figures/bullet-cluster-thumb.png")) '<img src="figures/bullet-cluster-thumb.png" alt="Figure from the study: Bullet Cluster X-ray image" class="img-fluid">'`
+
+The sharp edge of a gas cloud is located from one short observation with at most two photons in most pixels.
+
+Penalty: fused lasso for Poisson counts of neighboring pixels.
+:::
+::::
+
+## Sequences over time or along the genome
+
+:::: {.card .mb-4}
+::: {.card-body}
+**[Births by calendar day](births.html)**
+
+`r if (file.exists("figures/births-thumb.png")) '<img src="figures/births-thumb.png" alt="Figure from the study: Births by calendar day" class="img-fluid">'`
+
+A curve over the year and the effects of 53 single days describe the daily numbers of births in the United States. The largest decreases are on December 25, January 1, December 24 and July 4.
+
+Penalty: trend filtering and effects of single days in one formula.
+:::
+::::
+
+:::: {.card .mb-4}
+::: {.card-body}
+**[Coriell copy number](coriell.html)**
+
+`r if (file.exists("figures/coriell-thumb.png")) '<img src="figures/coriell-thumb.png" alt="Figure from the study: Coriell copy number" class="img-fluid">'`
+
+Changes in DNA copy number are detected for 15 cell strains with a known karyotype, with fewer large false changes than DNAcopy.
+
+Penalty: fused lasso and generalized MCP within chromosomes.
+:::
+::::
+
+:::: {.card .mb-4}
+::: {.card-body}
+**[Coal-mining disasters](coal.html)**
+
+`r if (file.exists("figures/coal-thumb.png")) '<img src="figures/coal-thumb.png" alt="Figure from the study: Coal-mining disasters" class="img-fluid">'`
+
+The decline in the rate of disasters in the late nineteenth century extends over more than ten years.
+
+Penalty: fused lasso and trend filtering for Poisson counts.
+:::
+::::
+
+## Selection of predictors
+
+:::: {.card .mb-4}
+::: {.card-body}
+**[Lung function in NHANES](spirometry.html)**
+
+`r if (file.exists("figures/spirometry-thumb.png")) '<img src="figures/spirometry-thumb.png" alt="Figure from the study: Lung function in NHANES" class="img-fluid">'`
+
+Of 55 measurements, 16 are selected as predictors of lung function, and 10 of their effects are confirmed in an independent sample.
+
+Penalty: group MCP for nonlinear effects.
+:::
+::::
+
+:::: {.card .mb-4}
+::: {.card-body}
+**[House prices and unusual sales](house-prices.html)**
+
+`r if (file.exists("figures/house-prices-thumb.png")) '<img src="figures/house-prices-thumb.png" alt="Figure from the study: House prices and unusual sales" class="img-fluid">'`
+
+House prices are predicted with a loss that limits the influence of unusual sales, such as foreclosures. The errors are close to those of a fit for which the unusual sales are known and removed.
+
+Penalty: group lasso for the characteristics of a house, with Huber loss.
+:::
+::::

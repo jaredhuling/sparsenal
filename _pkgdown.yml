@@ -1,0 +1,113 @@
+url: https://jaredhuling.github.io/sparsenal/
+
+template:
+  bootstrap: 5
+
+reference:
+  - title: Fit a model
+    contents:
+      - sparsenal
+      - formula_terms
+      - penalty_terms
+      - sparsenal_penalties
+      - sparsenal_nonconvex
+      - sparsenal_families
+      - sparsenal.control
+  - title: Choose the tuning parameter
+    contents:
+      - cv.sparsenal
+      - alo_curve
+  - title: Inference after selection
+    contents:
+      - infer
+      - lasso_infer
+      - genlasso_infer
+      - split_infer
+      - split_contrast
+  - title: Accuracy of a fit
+    contents:
+      - sparsenal_fit
+      - sparsenal_diagnostics
+      - sparsenal_capabilities
+      - genlasso_dual_gap
+  - title: Structure of the coefficients
+    contents:
+      - plot_terms
+      - structure_summary
+      - structure_view
+      - fusion_matrix_1d
+      - trendfilter_matrix
+      - trendfilter_matrix_irregular
+      - graph_diff_matrix
+      - overlap_group_matrix
+  - title: Additive models
+    contents:
+      - fit_additive
+      - additive_effects
+      - additive_contrast
+      - compare_additive
+      - additive_methods
+      - additive_comparison_methods
+      - infer.sparsenal_additive_fit
+      - plot.sparsenal_additive_fit
+      - plot.sparsenal_additive_comparison
+  - title: Robust regression
+    contents:
+      - fit_robust
+      - cv_robust
+      - robust_plots
+      - robust_path_methods
+      - infer.sparsenal_robust_path
+  - title: Effects shared across populations
+    contents:
+      - fit_sharing
+      - sharing_model
+      - compare_sharing
+      - sharing_methods
+  - title: Coefficients, predictions, plots and summaries
+    contents:
+      - starts_with("coef.")
+      - starts_with("predict.")
+      - deviance.sparsenal
+      - confint.sparsenal_psi
+      - starts_with("plot.sparsenal")
+      - starts_with("plot.cv.")
+      - starts_with("summary.")
+      - tidy.sparsenal
+      - starts_with("print.")
+
+articles:
+  - title: Start here
+    navbar: ~
+    contents:
+      - sparsenal
+      - articles/gallery
+  - title: Using the package
+    contents:
+      - choosing-lambda
+      - post-selection-inference
+      - articles/cox
+      - articles/fusion
+      - articles/overlapping-groups
+  - title: Methods and evidence
+    contents:
+      - mathematical-details
+      - articles/computational-details
+      - articles/benchmark
+  - title: Gallery
+    contents:
+      - articles/births
+      - articles/coriell
+      - articles/house-prices
+      - articles/county
+      - articles/bullet-cluster
+      - articles/stratified
+      - articles/spirometry
+      - articles/coal
+
+footer:
+  structure:
+    left: [developed_by, assistance]
+    right: built_with
+  components:
+    assistance: "Development was assisted by Claude, primarily Opus 5.5."

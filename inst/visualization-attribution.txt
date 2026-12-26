@@ -1,0 +1,36 @@
+Sparse-additive visualization attribution
+
+The sparse-additive plots in R/additive-plots.R are original sparsenal code.
+They use the public ggplot2 API. No source code, data, graphical assets, or
+statistical routines from gratia or mgcViz are copied or adapted here, and
+neither package is a dependency of this workflow.
+
+The comparison plots in R/additive-comparison.R also use original sparsenal
+code through the public ggplot2 API.
+
+The design references are their term-specific panels, explicit uncertainty
+layers, covariate-support rugs, and composable plotting conventions. The
+selection overview and capacity-decision displays address sparsenal's own
+absent/linear/nonlinear states and cross-validation rules. The independent
+row-split projection bands use sparsenal's documented Gaussian inference
+procedure; they do not use GAM posterior covariance or GAM degrees of freedom.
+
+References
+
+Simpson, Gavin L. (2024). gratia: An R package for exploring generalized
+additive models. Journal of Open Source Software, 9(104), 6962.
+https://doi.org/10.21105/joss.06962
+https://gavinsimpson.github.io/gratia/reference/draw.gam.html
+
+Fasiolo, Matteo; Nedellec, Raphael; Goude, Yannig; and Wood, Simon N. (2020).
+Scalable Visualization Methods for Modern Generalized Additive Models.
+Journal of Computational and Graphical Statistics.
+https://doi.org/10.1080/10618600.2019.1629942
+https://mfasiolo.github.io/mgcViz/articles/mgcviz.html
+
+Wickham, Hadley (2016). ggplot2: Elegant Graphics for Data Analysis.
+Springer-Verlag New York. https://ggplot2.tidyverse.org/
+The installed package's citation('ggplot2') supplies its citation record.
+
+The use of a plotting convention does not transfer
+the reference package's statistical assumptions or inferential guarantees.

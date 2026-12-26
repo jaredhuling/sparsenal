@@ -1,0 +1,40 @@
+---
+title: "STUDY TITLE"
+description: "ONE SENTENCE FOR THE ARTICLE INDEX"
+---
+
+<!-- Study template (pkgdown skips files whose names start with an underscore). Copy to <study>.Rmd, replace the title and description, and delete every comment. -->
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
+                      fig.height = 4.5, dpi = 120)
+source("../_style.R")
+source("../../analysis/_common.R")
+library(sparsenal)
+```
+
+<!-- Opening, two or three sentences: the question the study answers, who it is for, and what it assumes. Then read results with read_results("<study>", "<name>"), in inline R or shown chunks only; hidden chunks hold only stopifnot() checks. -->
+
+## Question and data
+
+<!-- The scientific question, the source, license and size of the data (n, p), and a picture of the data. -->
+
+## The standard approach and its limits
+
+<!-- The standard tool in this field (named and cited) and where it falls short for this question. -->
+
+## Structure encoded by regularization
+
+<!-- What structure the penalty encodes and why it matches the question; link to the penalty guide (https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#structure-encoded-by-each-penalty) rather than repeat it. -->
+
+## Fits
+
+<!-- Fits with every applicable sparsenal penalty, with certification reported (nonconvex fits checked by objective and own KKT residual), and how lambda was chosen. -->
+
+## Scientific reading
+
+<!-- What the fits say about the question, with limitations stated where they apply. -->
+
+## Cost and accuracy
+
+<!-- A task measure (held-out error or agreement with known truth) for every method, plus time: at matched accuracy against tools that minimize the same objective, otherwise wall time at default settings labeled as not matched accuracy; give n, p, accuracy level, hardware and versions. -->

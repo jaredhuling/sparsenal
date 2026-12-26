@@ -1,0 +1,330 @@
+---
+title: "Hyperparameter tuning and checking a fit"
+description: "Cross-validation, approximate leave-one-out, data thinning and SURE for choosing lambda; numerical certificates, diagnostics and structural summaries for checking a fit."
+output:
+  rmarkdown::html_vignette:
+    toc: true
+vignette: >
+  %\VignetteIndexEntry{Hyperparameter tuning and checking a fit}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
+                      fig.height = 4.5, dpi = 120)
+source("_style.R")
+```
+
+<style>
+body { box-sizing: border-box; width: 100%; max-width: 900px; padding: 0 1.25em; font-size: 16px; line-height: 1.55; }
+#TOC { width: auto; max-width: 100%; margin-left: 0; }
+table, pre { display: block; max-width: 100%; overflow-x: auto; }
+img { max-width: 100%; height: auto; margin: 0; }
+p code, td code, li code { white-space: normal; overflow-wrap: anywhere; }
+a:focus-visible, summary:focus-visible { outline: 2px solid #006c77; outline-offset: 2px; }
+</style>
+
+This document compares the ways sparsenal estimates prediction error along a solution path in order to choose the tuning parameter $\lambda$, and it describes how to check that a returned fit solves its optimization problem. It is written for readers who have worked through [Getting started](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html), and it uses the notation and the [glossary](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#glossary) of that document.
+
+## Estimates of prediction error
+
+`cv.sparsenal()` fits the solution path, estimates prediction error at each $\lambda$, and reports `lambda.min`, the value with the smallest estimated error, and `lambda.1se`, the largest value whose estimate is within one standard error of that minimum. Its four methods differ in what is held out, the models to which they apply, and their cost.
+
+| Method (`method =`) | Quantity estimated | Available for | Cost |
+|:--|:--|:--|:--|
+| Cross-validation (`"exact"`, the default with a design matrix) | Error on held-out folds of observations, for fits to the remaining $(K-1)/K$ of the data | Every penalty and family, with a design matrix | $K + 1$ path fits |
+| Approximate leave-one-out, ALO (`"alo"`) | Leave-one-out error, from a correction of the full-data fit for each observation | Lasso, generalized lasso, group and sparse group lasso, group fused lasso, with a design matrix; Gaussian, binomial, Poisson and Gamma families | One path fit, plus one matrix factorization per $\lambda$ |
+| Data thinning (`"thin"`, the default with `x = NULL`) | Error against the unknown signal, from independent parts of each observation | Denoising with Gaussian responses, and with Poisson counts for the generalized lasso | $K + 1$ path fits |
+| SURE (`"sure"`) | Mean squared error against the signal, from the full-data fit | Gaussian denoising with the fused lasso on a graph | One path fit |
+
+Cross-validation applies to every model with a design matrix and involves the fewest approximations. ALO approximates leave-one-out cross-validation at a fraction of its cost, and it tends to agree closely with it when no single observation has a large influence on the fit. In denoising fits (`x = NULL`) each observation has its own coefficient, so no observation can be left out, and these fits are tuned by data thinning or SURE instead.
+
+### Measures of prediction error
+
+The argument `type.measure` sets the measure of prediction error, and `"default"` selects the first measure listed for the family.
+
+| Family | `type.measure` | Measure |
+|:--|:--|:--|
+| Gaussian | `"mse"`, `"mae"`, `"deviance"` | Mean squared or absolute error of the held-out responses; the Gaussian deviance equals the squared error |
+| Binomial | `"deviance"`, `"class"`, `"auc"`, `"mse"`, `"mae"` | Held-out binomial deviance, misclassification rate, area under the ROC curve, or error of the fitted probabilities |
+| Poisson, Gamma, inverse Gaussian, negative binomial, Tweedie | `"deviance"`, `"mse"`, `"mae"` | Held-out deviance of the family, or error of the fitted means |
+| Multi-response Gaussian (`"mgaussian"`) | `"mse"`, `"mae"` | Error summed over the responses |
+| Cox (`"cox"`) | `"deviance"`, `"C"`, `"deviance.lp"` | Partial likelihood deviance, Harrell's concordance index, or deviance of the assembled held-out linear predictors |
+
+A held-out loss can be undefined at some $\lambda$: the fitted linear predictor of a held-out observation with positive weight can lie outside the domain of the link, or its mean outside the range of means of the family, as for a negative mean under the Poisson identity link. When this occurs in any fold at a value of $\lambda$, `cvm` and `cvsd` are `NA` at that value, which is then excluded from `lambda.min` and `lambda.1se`, and `cv.sparsenal()` issues one warning that gives the number and range of the excluded values.
+
+The Cox measures differ from the others because the partial likelihood of an observation depends on the other observations in its risk set, so a held-out fold has no likelihood of its own. The default, `"deviance"`, is based on Verweij and van Houwelingen (1993): the contribution of fold $k$ is the partial likelihood deviance of the full data minus that of the training data, both evaluated at the coefficients fitted without fold $k$, per unit of held-out weight. `"C"` is Harrell's concordance index of the held-out linear predictor, the proportion of comparable pairs of held-out observations in which the observation with the shorter event time has the larger linear predictor, and larger values are better. `"deviance.lp"` collects the held-out linear predictors of all folds and evaluates the deviance of the full data at them (Dai and Breheny, 2024). For the Cox model the folds are balanced on event status within strata, and only exact cross-validation is available. The [Cox regression](https://jaredhuling.github.io/sparsenal/articles/cox.html) article compares the deviance and the C index on a clinical trial.
+
+## Cross-validation and approximate leave-one-out
+
+Simulate a logistic regression with $n = 200$ observations and $p = 50$ predictors, five of which have nonzero coefficients.
+
+```{r alo-data}
+library(sparsenal)
+set.seed(20261103)
+n <- 200; p <- 50
+x <- matrix(rnorm(n * p), n, p)
+beta <- c(1.5, -1.2, 1, 0.8, -0.6, rep(0, p - 5))
+y <- rbinom(n, 1, plogis(drop(x %*% beta)))
+```
+
+Run ten-fold cross-validation and ALO on the same data, and time each. In both, each $\lambda$ is scored by the binomial deviance of the held-out observations.
+
+```{r alo-fit}
+foldid <- sample(rep(1:10, length.out = n))
+t_cv <- system.time(
+  cv10 <- cv.sparsenal(x, y, family = "binomial", foldid = foldid))[["elapsed"]]
+t_alo <- system.time(
+  cv_alo <- cv.sparsenal(x, y, family = "binomial", method = "alo"))[["elapsed"]]
+data.frame(method = c("10-fold CV", "ALO"), seconds = c(t_cv, t_alo),
+           lambda.min = signif(c(cv10$lambda.min, cv_alo$lambda.min), 3),
+           nonzero = c(cv10$nzero[cv10$index["min"]], cv_alo$nzero[cv_alo$index["min"]]))
+c(method = cv_alo$method, largest_leverage = round(max(cv_alo$max_Hii), 3))
+```
+
+To check the approximation, compute exact leave-one-out deviance on the same grid of $\lambda$ values by refitting the path $n$ times, each time without one observation.
+
+```{r alo-loo}
+lam <- cv_alo$lambda
+t_loo <- system.time(loo_dev <- sapply(1:n, function(i) {
+  f <- sparsenal(x[-i, , drop = FALSE], y[-i], family = "binomial", lambda = lam)
+  mu <- drop(predict(f, x[i, , drop = FALSE], type = "response"))
+  -2 * (y[i] * log(mu) + (1 - y[i]) * log(1 - mu))
+}))[["elapsed"]]
+loo <- rowMeans(loo_dev)
+c(seconds = t_loo, lambda.min = signif(lam[which.min(loo)], 3),
+  largest_relative_difference = round(max(abs(cv_alo$cvm - loo) / loo), 3))
+```
+
+```{r alo-checks, include = FALSE}
+# statements in the prose below; stop if a package change breaks them
+stopifnot(cv_alo$method == "alo", lam[which.min(loo)] == cv_alo$lambda.min,
+          cv10$lambda.min == cv_alo$lambda.min, t_alo < t_cv, t_cv < t_loo,
+          max(abs(cv_alo$cvm - loo) / loo) < 0.05,
+          tail(cv10$cvm, 1) > tail(loo, 1))
+```
+
+```{r alo-plot, fig.cap = "Estimated deviance along the lasso path for the simulated logistic regression: ALO (solid), exact leave-one-out (dotted) and ten-fold cross-validation (dashed). The vertical line marks the lambda.min shared by all three."}
+plot(log(lam), loo, type = "n",
+     ylim = range(loo, cv_alo$cvm, cv10$cvm),
+     xlab = expression(log(lambda)), ylab = "Held-out binomial deviance")
+lines(log(lam), cv10$cvm, lwd = 2, lty = 2, col = "grey60")
+lines(log(lam), cv_alo$cvm, lwd = 2, col = sn_palette["sparsenal"])
+lines(log(lam), loo, lwd = 3, lty = 3, col = "grey15")
+abline(v = log(cv_alo$lambda.min), col = "grey70")
+legend("topright", c("ALO", "exact leave-one-out", "10-fold CV"), bg = "white", box.col = "white", inset = 0.01, seg.len = 3,
+       lwd = c(2, 3, 2), lty = c(1, 3, 2), col = c(sn_palette["sparsenal"], "grey15", "grey60"))
+```
+
+Compute the held-out deviance of each observation in the ten-fold fits at the smallest $\lambda$ on the path.
+
+```{r tenfold-small}
+nl <- length(lam)
+dev10 <- unlist(lapply(1:10, function(k) {
+  f <- sparsenal(x[foldid != k, ], y[foldid != k], family = "binomial", lambda = lam)
+  mu <- predict(f, x[foldid == k, , drop = FALSE], type = "response")[, nl]
+  -2 * (y[foldid == k] * log(mu) + (1 - y[foldid == k]) * log(1 - mu))
+}))
+round(c(mean = mean(dev10), median = median(dev10),
+        largest = sort(dev10, decreasing = TRUE)[1:3]), 2)
+```
+
+```{r tenfold-checks, include = FALSE}
+stopifnot(isTRUE(all.equal(lam, cv10$lambda)), abs(mean(dev10) - cv10$cvm[nl]) < 1e-8,
+          max(dev10) > 10 * median(dev10))
+```
+
+The ALO curve is close to the exact leave-one-out curve along the whole path, with a largest relative difference of `r round(100 * max(abs(cv_alo$cvm - loo) / loo), 1)` percent, and the same value, $\lambda =$ `r signif(cv_alo$lambda.min, 3)`, is selected by all three methods, where the fit has `r cv_alo$nzero[cv_alo$index["min"]]` nonzero coefficients. The ten-fold curve is higher at small $\lambda$. At the smallest value its mean deviance of `r round(mean(dev10), 2)` is large because of a few held-out observations with very large deviance (the largest is `r round(max(dev10), 1)`, against a median of `r round(median(dev10), 2)`), whose observed outcomes have fitted probabilities near zero in the weakly penalized fits. Ten-fold cross-validation also estimates the error of fits to 180 observations, while leave-one-out estimates the error of fits to 199, and the two targets can differ most for the weakly penalized fits, whose error tends to depend most strongly on the number of observations relative to $p$. With the default tolerance of $10^{-6}$ on the KKT residual, ten-fold cross-validation took `r round(t_cv, 2)` seconds, ALO `r round(t_alo, 3)` seconds, and exact leave-one-out `r round(t_loo, 1)` seconds on the machine that built this document; times depend on hardware.
+
+### The approximate leave-one-out correction
+
+Let $\hat\mu_i$ be the fitted mean of observation $i$ in the full-data fit and $\hat\mu_i^{(-i)}$ its prediction from a fit without observation $i$. Removing one observation tends to change the fit only slightly when $n$ is not small, so one Newton step from the full-data solution approximates the fit without it. For Gaussian responses this step gives
+$$
+\hat\mu_i^{(-i)} \approx \hat\mu_i - \frac{H_{ii}}{1 - H_{ii}} (y_i - \hat\mu_i),
+$$
+where the leverage $H_{ii}$ is the derivative of $\hat\mu_i$ with respect to $y_i$, computed with the zero pattern of the solution held fixed (the zero coefficients for the lasso, the zero groups for group penalties, and the zero contrasts $D\beta$ for the generalized lasso). For the other families, the same step is taken on the scale of the linear predictor $\eta_i$, using the first and second derivatives of the observation's deviance. The approximation follows Rahnama Rad and Maleki (2020), who show that the difference between ALO and exact leave-one-out tends to zero as $n$ and $p$ grow together, under conditions on the data and on the smoothness of the loss and penalty.
+
+The correction is unreliable when some $H_{ii}$ is close to one, because the fit then depends heavily on observation $i$. This tends to happen when $p$ is comparable to $n$ and many coefficients are nonzero. `cv.sparsenal()` warns and falls back to exact cross-validation, reporting `method = "alo->exact-fallback"` and the reason in `workflow_spec$fallback_reason`, when some leverage exceeds $0.999$, when some point of the full-data path fails its certificate, when the curvature is singular, or when a corrected prediction lies outside the range of the family. For the binomial family with the log link and the Poisson family with the identity or square-root link, it also falls back when a fitted value is at the boundary of the allowed means. In the example above the largest leverage was `r round(max(cv_alo$max_Hii), 3)`, and no fallback occurred.
+
+ALO is available for the convex penalties listed in the table above, for the Gaussian, binomial, Poisson and Gamma families, each with the links listed by `sparsenal_capabilities()`. It is not available for the inverse Gaussian, negative binomial and Tweedie families, for the Cox model or for the multi-response Gaussian model, which are tuned by exact cross-validation. Its curves have been compared with exact leave-one-out refits for the binomial lasso in this document and, in the package tests, for the Gaussian lasso, the Gaussian group lasso with overlapping groups, the Gaussian group fused lasso, and the Gamma lasso with the log, inverse and identity links. The package tests also check the loss derivatives that ALO uses against numerical derivatives for each link other than the Gaussian identity and binomial logit links. Other combinations, such as Poisson regression, have not been compared with exact leave-one-out, and there an ALO selection can be confirmed by exact cross-validation. For the nonconvex penalties (MCP, SSL, TWIN and their group and structured versions), the fit without one observation can lie at a different local minimum, which a local correction cannot represent, so `method = "alo"` stops with an error and exact cross-validation is required.
+
+## Tuning denoising fits
+
+### Gaussian signals: data thinning and SURE
+
+Simulate a piecewise-constant signal of length 300 with three changes in level, observed with Gaussian noise of standard deviation $\sigma = 0.5$, and fit the fused lasso with $D$ the first-difference matrix.
+
+```{r dn-data}
+set.seed(20261104)
+mu <- rep(c(0, 1.5, 0.5, 2), times = c(80, 70, 90, 60))
+y_dn <- mu + rnorm(length(mu), sd = 0.5)
+D <- fusion_matrix_1d(length(mu))
+```
+
+Tune $\lambda$ by data thinning, the default for `x = NULL`, and by SURE.
+
+```{r dn-fit}
+t_thin <- system.time(
+  cv_thin <- cv.sparsenal(NULL, y_dn, penalty = "genlasso", D = D))[["elapsed"]]
+t_sure <- system.time(
+  cv_sure <- cv.sparsenal(NULL, y_dn, penalty = "genlasso", D = D,
+                          method = "sure"))[["elapsed"]]
+path <- cv_thin$sparsenal.fit
+mse <- colMeans((as.matrix(path$beta) - mu)^2)     # error against the true signal
+mse_at <- function(l) mse[which.min(abs(path$lambda - l))]
+data.frame(method = c("thinning", "SURE", "best on path"),
+           lambda = signif(c(cv_thin$lambda.min, cv_sure$lambda.min,
+                             path$lambda[which.min(mse)]), 3),
+           mse = signif(c(mse_at(cv_thin$lambda.min), mse_at(cv_sure$lambda.min),
+                          min(mse)), 3),
+           seconds = c(t_thin, t_sure, NA))
+cv_thin$workflow_spec$sigma
+```
+
+```{r dn-checks, include = FALSE}
+stopifnot(all.equal(cv_sure$sparsenal.fit$lambda, path$lambda),
+          mse_at(cv_thin$lambda.min) < 1.1 * min(mse),
+          mse_at(cv_sure$lambda.min) < 1.1 * min(mse),
+          abs(cv_thin$workflow_spec$sigma - 0.5) < 0.05, t_sure < t_thin)
+```
+
+Data thinning splits the response into $K$ parts (`nfolds`, 5 by default) that add up to $y$. Each part is $y/K$ plus Gaussian noise of variance $\sigma^2/K$, with the added noise centered across parts, so that given the signal the parts are independent, each with mean $1/K$ times the signal. In each fold, the model is fit to the sum of the other $K - 1$ parts, rescaled to have the signal as its mean, and scored by the squared error against the remaining part, which is independent of the fitted data. The selected $\lambda$ is tuned for the larger noise of the rescaled training data, so it is multiplied by $\sqrt{(K-1)/K}$ and rounded to the nearest value on the grid; this correction is exact when the best $\lambda$ is proportional to $\sigma$, and approximate otherwise. Thinning requires $\sigma$, which by default is estimated from the median absolute deviation of the differences $(Dy)_i$ scaled by the lengths of the rows of $D$, here `r sprintf("%.3f", cv_thin$workflow_spec$sigma)` against the true value of 0.5. An underestimate of $\sigma$ makes the training and test parts positively correlated, and the selected fit is then undersmoothed; a known value can be supplied through `sigma`.
+
+SURE (Stein's unbiased risk estimate) computes, from the full-data fit alone, an estimate of the mean squared error against the signal, unbiased when $\sigma$ is known, using the number of fused regions as the degrees of freedom of the fit. It applies to the Gaussian fused lasso with a graph difference matrix and $\kappa = 0$ (`gamma = 0`) and also requires $\sigma$. In this example the mean squared error of the thinning selection is `r round(mse_at(cv_thin$lambda.min) / min(mse), 2)` times the best value on the path and that of the SURE selection `r round(mse_at(cv_sure$lambda.min) / min(mse), 2)` times, and SURE took `r round(t_sure, 3)` seconds against `r round(t_thin, 2)` seconds for thinning. Thinning also applies to the nonconvex denoising penalties and to group fusion, for which SURE is not available.
+
+### Poisson counts with an exposure
+
+For counts, thinning splits each count $y_i$ into $K$ parts by a multinomial draw with equal probabilities. Given the means $\mu_i$, the parts are independent Poisson variables with mean $\mu_i/K$, the Poisson decomposition of Leiner et al. (2025) applied $K - 1$ times, so no noise level needs to be estimated. Simulate counts at 240 positions whose rate per unit exposure changes twice, with exposures between 0.5 and 2, and pass the log exposure as an offset $o_i$.
+
+```{r pois-fit}
+set.seed(20261105)
+rate <- rep(c(2, 6, 3), times = c(90, 70, 80))
+exposure <- runif(length(rate), 0.5, 2)
+counts <- rpois(length(rate), rate * exposure)
+t_pois <- system.time(
+  cv_pois <- cv.sparsenal(NULL, counts, family = "poisson", penalty = "genlasso",
+                          D = fusion_matrix_1d(length(rate)),
+                          offset = log(exposure)))[["elapsed"]]
+c(lambda.min = cv_pois$lambda.min, lambda_map = cv_pois$workflow_spec$lambda_map,
+  seconds = t_pois)
+```
+
+In fold $k$, the model is fit to the counts minus part $k$, with offset $o_i + \log((K-1)/K)$ so that the fitted log rate has its full-data meaning, and part $k$ is scored by Poisson deviance. The training counts are not rescaled, so that they remain integers, and as a result the training problem at $\lambda$ has the same minimizer as a problem at $\lambda K/(K - 1)$ whose response has the full-data mean and dispersion $K/(K-1)$. Correcting for the dispersion as in the Gaussian case multiplies this value by $\sqrt{(K-1)/K}$, so the selected value is multiplied by $\frac{K}{K-1}\sqrt{(K-1)/K} = \sqrt{K/(K-1)}$ and rounded to the nearest grid value, here `r round(cv_pois$workflow_spec$lambda_map, 3)`. The first factor is exact, and the second is exact only when, as in the Gaussian correction, the best $\lambda$ is proportional to the noise standard deviation, so the map from the thinned data to the full data is approximate.
+
+Compare the selection with the best $\lambda$ on the path, measured by the Kullback-Leibler divergence of the fitted means from the true means, which is available here because the data are simulated.
+
+```{r pois-check}
+pfit <- cv_pois$sparsenal.fit
+log_rate <- sweep(as.matrix(pfit$beta), 2, pfit$a0, "+")   # fitted log rate per unit exposure
+m <- rate * exposure; m_hat <- exp(log_rate + log(exposure))
+kl <- colSums(m * log(m / m_hat) - m + m_hat)
+kl_sel <- kl[pfit$lambda == cv_pois$lambda.min]
+c(kl_selected = kl_sel, kl_best = min(kl), ratio = kl_sel / min(kl),
+  lambda_best = pfit$lambda[which.min(kl)])
+```
+
+```{r pois-checks, include = FALSE}
+stopifnot(any(pfit$lambda == cv_pois$lambda.min),
+          kl_sel / min(kl) > 1.2, kl_sel / min(kl) < 1.5,
+          cv_pois$lambda.min < pfit$lambda[which.min(kl)],
+          abs(cv_pois$workflow_spec$lambda_map - sqrt(5 / 4)) < 1e-12)
+```
+
+The divergence at the selected $\lambda$ is `r round(kl_sel / min(kl), 2)` times the smallest divergence on the path, which occurs at the larger value $\lambda =$ `r signif(pfit$lambda[which.min(kl)], 3)`, so in this dataset the $\lambda$ selected by thinning is smaller than the value with the smallest divergence and gives less smoothing. One simulated dataset gives only a rough check of a selection rule, because the selected $\lambda$ varies from one draw of the thinned parts, and of the data, to the next.
+
+Poisson thinning is available for the Poisson family with the log link and the generalized lasso with $\kappa = 0$ (the fused lasso, trend filtering and graph fusion), which is the Poisson denoising fit that `sparsenal()` provides; other families, observation weights and `method = "sure"` stop with an error. Each offset must be finite, so positions with zero exposure must be removed before fitting, and predictions of expected counts from `cv_pois$sparsenal.fit` need `newoffset = log(exposure)`; without it, `predict()` returns rates per unit exposure. `infer()` is not available for Poisson thinning fits; [Inference after selection](https://jaredhuling.github.io/sparsenal/articles/post-selection-inference.html) describes the inference available for Gaussian denoising fits.
+
+## Numerical certificates
+
+Each fitted point of a path has a [certificate](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#glossary), which records whether its KKT residual is below the requested tolerance (`tol`, $10^{-6}$ by default) and, for the lasso and the sparse group lasso, whether its relative duality gap (column `relative_gap`) is also below it; for the nonconvex coefficient penalties (MCP, group MCP, SSL, TWIN and group TWIN) it also records whether the relative gap of a convex local model (column `relative_local_gap`) is below it. `sparsenal_diagnostics()` returns one row per path point, and with `folds = TRUE` it adds the fold fits of a cross-validation result. Summarize the certificates of the ten-fold cross-validation above.
+
+```{r cert-cv}
+d <- sparsenal_diagnostics(cv10, folds = TRUE)
+data.frame(points = nrow(d), certified = sum(d$certified),
+           largest_residual = signif(max(d$residual), 3),
+           largest_relative_gap = signif(max(d$relative_gap), 3))
+table(d$residual_type)
+```
+
+```{r cert-checks, include = FALSE}
+stopifnot(all(d$certified), all(d$residual_type == "optimality"), all(cv10$eligible),
+          max(d$relative_gap) <= 1e-6)
+```
+
+The column `residual_type` records what a passed certificate establishes. For a convex problem it is `"optimality"`. For the lasso and the sparse group lasso (including the group lasso), the duality gap then bounds the objective of a certified fit to within about the fraction `tol` of the minimum, whatever the conditioning of the design, except for the binomial log and Poisson identity and square-root links, whose fits have the KKT-only certificate and report `relative_gap` as `NA` (the [Mathematical details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#optimality-conditions-and-certificates) derive the bound). For the generalized and group fused lasso the residual bounds the error of the objective only through the conditioning of the problem (the generalized lasso adds a partial bound, described there), and on nearly collinear designs, such as spectra with almost identical neighboring channels, a certified point can have an objective noticeably above the minimum; a fit with a smaller `tol` shows whether the objective still changes. For the nonconvex penalties, and for the links whose loss is nonconvex (the Gaussian family with the log or inverse link and the Gamma family with the identity link), it is `"stationarity"`, and the coefficients are a [stationary point](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#glossary), which need not be the global minimum. For the nonconvex coefficient penalties with a convex loss, the local-model gap also establishes that a certified point minimizes, to within about the fraction `tol` of its objective, the convex model that lies above the objective and touches it at the point; this does not bound how much the objective itself can fall, and the point need not be a local minimum (the [Mathematical details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#nonconvex-penalties) state the majorants). The other columns report the objective, the algorithms used (`solver_route`), the reason the solver stopped (`stopping_reason`) and iteration counts of each kind. In cross-validation, a $\lambda$ is eligible for `lambda.min` and `lambda.1se` only when the full-data fit and every fold fit at that $\lambda$ are certified; the column `eligible` records this, and the error estimates at ineligible values are `NA`.
+
+## Path points that fail the certificate
+
+To produce points that fail the certificate, refit the logistic lasso with the number of iteratively reweighted least squares (IRLS) iterations per $\lambda$ limited to one (`max_irls`, 100 by default).
+
+```{r short-fit}
+short <- sparsenal(x, y, family = "binomial", control = list(max_irls = 1))
+d_short <- sparsenal_diagnostics(short)
+data.frame(points = nrow(d_short), not_certified = sum(!d_short$certified),
+           above_10_tol = sum(d_short$residual > 10 * d_short$tolerance))
+head(d_short[!d_short$certified,
+             c("lambda", "residual", "tolerance", "stopping_reason", "glm_outer")], 3)
+```
+
+For this path the warning counts only the points whose residual exceeds ten times the tolerance; `sparsenal_diagnostics()` lists every point that fails, here `r sum(!d_short$certified)` of `r nrow(d_short)`. In cross-validation with the same limit and the same folds, each $\lambda$ at which the full-data fit or any fold fit fails is excluded.
+
+```{r short-cv}
+cv_short <- suppressWarnings(   # each fold fit repeats the warning above
+  cv.sparsenal(x, y, family = "binomial", foldid = foldid,
+               control = list(max_irls = 1)))
+data.frame(eligible = sum(cv_short$eligible), of = length(cv_short$eligible),
+           lambda.min = signif(cv_short$lambda.min, 3),
+           lambda.min_default = signif(cv10$lambda.min, 3))
+```
+
+```{r short-checks, include = FALSE}
+stopifnot(sum(!d_short$certified) > sum(d_short$residual > 10 * d_short$tolerance),
+          !any(is.finite(cv_short$cvm[!cv_short$eligible])),
+          cv_short$lambda.min > cv10$lambda.min,
+          !cv_short$eligible[match(cv10$lambda.min, cv_short$lambda)],
+          all(d_short$stopping_reason[!d_short$certified] == "certificate_not_reached"))
+```
+
+Only `r sum(cv_short$eligible)` of the `r length(cv_short$eligible)` values are eligible, and because the values near the error minimum of the default fit are excluded, `lambda.min` changes from `r signif(cv10$lambda.min, 3)` to `r signif(cv_short$lambda.min, 3)`. A selection made among a few eligible values can therefore differ substantially from the selection with every value certified, and the count of eligible values is worth checking before a selected model is used.
+
+When some points fail, the remedy depends on the value of `stopping_reason`. The value `"certificate_not_reached"` or `"iteration_limit"` means that the solver stopped before reaching the tolerance, and a larger budget (`max_irls`, `max_outer` or `max_inner` in `control`, as described in `?sparsenal.control`) often resolves it; with the default budgets every point of this path is certified, as the previous section showed. When the failures are at the small end of the path, where fits are least regularized and tend to be hardest to solve, a larger `lambda.min.ratio` (in `cv.sparsenal()`) shortens the path at that end. The value `"unbounded_descent"` means that the problem has no minimizer at that $\lambda$, as for group TWIN (`"grouptwin.a"`) when a group contains linearly dependent columns, and a larger budget does not resolve it; the problem itself must be changed, for example by dropping one level of each factor. Raising `tol` makes more points pass, and each certificate then establishes a lower accuracy.
+
+## Regions and boundaries of a structured fit
+
+For a penalty on differences of neighboring coefficients, such as the fused lasso or graph fusion, the fitted structure consists of regions of equal coefficients separated by boundaries. `structure_summary()` reports both for one $\lambda$. Summarize the thinning selection for the Gaussian signal above.
+
+```{r structure}
+s <- structure_summary(cv_thin, s = "lambda.min", tol = 1e-6)
+data.frame(regions = nrow(s$components), boundaries = sum(s$edges$boundary),
+           certified = s$selection$certified)
+head(s$components[, c("first_vertex", "size", "mean", "range")])
+```
+
+```{r structure-checks, include = FALSE}
+stopifnot(nrow(s$components) > 4, sum(s$edges$boundary) == nrow(s$components) - 1,
+          s$selection$certified)
+```
+
+The fit at `lambda.min` has `r nrow(s$components)` regions where the true signal has 4. Fused lasso fits tuned for prediction tend to contain small extra steps, near the true changes and elsewhere, so the number of regions describes the fit and does not estimate the number of changes. Two neighboring coefficients belong to the same region when they differ by at most `tol` (`relative_tol` adds a tolerance proportional to their size); this threshold is a numerical choice and is separate from the solver tolerance. The summary includes no measure of uncertainty for the regions, and for a GLM the coefficients are on the scale of the linear predictor. `structure_view()` displays the same summary as an interactive graph.
+
+## Supported combinations
+
+`sparsenal_capabilities()` lists, for each penalty, family, link and type of design, which fits and workflows are implemented. For example, list the penalties available for logistic regression with a dense design, and whether ALO applies.
+
+```{r capabilities}
+cap <- sparsenal_capabilities(family = binomial(), engine = "cpp", design = "dense")
+cap[cap$fit, c("penalty", "cv", "alo", "residual_type")]
+```
+
+A `TRUE` entry means the workflow is implemented. Each fit must still pass its certificate, and ALO falls back to cross-validation unless the conditions listed in `alo_conditions` hold.
+
+## References
+
+Dai, B. and Breheny, P. (2024). Cross-validation approaches for penalized Cox regression. *Statistical Methods in Medical Research*, 33(4), 702 to 715.
+
+Leiner, J., Duan, B., Wasserman, L. and Ramdas, A. (2025). Data fission: splitting a single data point. *Journal of the American Statistical Association*, 120(549), 135 to 146.
+
+Rahnama Rad, K. and Maleki, A. (2020). A scalable estimate of the out-of-sample prediction error via approximate leave-one-out cross-validation. *Journal of the Royal Statistical Society: Series B (Statistical Methodology)*, 82(4), 965 to 996.
+
+Verweij, P. J. M. and van Houwelingen, H. C. (1993). Cross-validation in survival analysis. *Statistics in Medicine*, 12(24), 2305 to 2314.

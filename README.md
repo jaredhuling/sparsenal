@@ -1,0 +1,853 @@
+
+<!-- README.md is generated from README.Rmd. Edit README.Rmd and knit it. -->
+
+# sparsenal <img src="man/figures/logo.png" align="right" width="125" alt="sparsenal hex logo" />
+
+sparsenal fits penalized regression models for continuous, binary,
+count, positive and [censored](#survival-data) responses. Its penalties
+select individual predictors, select groups of predictors (which may
+overlap), or fuse coefficients that are neighbors in time, in space or
+on any graph, so that they are equal. Each of these is available with
+the lasso and with nonconvex penalties such as MCP, which shrink large
+effects less, and several can be combined in one model, as in
+`y ~ fuse(age) + group(splines::bs(dose)) + sex`. Sparse additive models
+are available for nonparametric fits. Each solution is checked against
+the optimality (KKT) conditions, cross-validation is used to choose λ,
+and `infer()` computes intervals and p-values that account for
+selection.
+
+Each penalty uses a solver suited to its structure, semismooth Newton,
+active-set Newton or coordinate descent ([algorithms](#algorithms)). The
+[benchmark below](#speed-and-accuracy) compares sparsenal with nine
+other packages on seven kinds of problems. When each package is run
+until its objective is within 10⁻⁶ of the minimum in relative terms,
+sparsenal is faster at 43 of the 44 sizes where another package reaches
+this accuracy, with a median speedup of 14 over the fastest of them. The
+median is 4.3 for the lasso, 2.4 for the logistic lasso, 1.5 for the
+group lasso, 30 for MCP and over 40 for the fused lasso. With default
+settings, where several packages stop at a looser accuracy, sparsenal is
+faster at 37 of 47 sizes, with a median speedup of 1.9. Other packages
+are faster for the group lasso at these settings, and glmnet is faster
+on 12 of 18 other simulated designs. The package brings together, in one
+interface with one accuracy check, penalties that are also implemented
+in glmnet, grpreg, ncvreg, genlasso and hqreg, along with many that are
+not available in these packages, such as [overlapping groups and fusion
+for generalized linear and Cox models](#penalty-formulas), their
+nonconvex versions and TWIN.
+
+<img src="man/figures/README-structures.png" alt="Six panels of fits to simulated data: a few predictors, groups of predictors, change points, piecewise linear trends, regions of an image, and a few nonlinear effects." width="100%" />
+
+*Six kinds of structure, fitted to simulated data with λ chosen by
+cross-validation. Top row and bottom left: gray shows the true
+coefficients or the data, and color the estimate. Bottom middle: a value
+at each cell of a grid. Bottom right: smooth effects of eight candidate
+predictors, with the true effects in gray; a flat line marks a predictor
+that is not selected. Three are selected, with 95% simultaneous
+confidence bands; one of them, x8, has no true effect, and its band
+covers zero.*
+
+## Installation
+
+``` r
+remotes::install_github("jaredhuling/sparsenal")   # not yet on CRAN
+```
+
+**Contents:** [Quick start](#quick-start) · [Penalty
+formulas](#penalty-formulas) · [Penalties](#penalties) · [Response
+types](#response-types) · [Speed and accuracy](#speed-and-accuracy) ·
+[Inference after selection](#inference-after-selection) · [Nonlinear
+effects](#nonlinear-effects) · [Outlying responses](#outlying-responses)
+· [Survival data](#survival-data) · [Algorithms](#algorithms) ·
+[Documentation](#documentation)
+
+## Quick start
+
+The data are simulated with 200 observations and 20 predictors, of which
+the first four have nonzero coefficients. The lasso is fit with λ chosen
+by cross-validation, and `infer()` computes intervals and p-values for
+the selected predictors.
+
+``` r
+library(sparsenal)
+set.seed(20261108)
+n <- 200; p <- 20
+x <- matrix(rnorm(n * p), n, p, dimnames = list(NULL, paste0("x", 1:p)))
+y <- drop(x %*% c(1, -1, 0.75, -0.75, rep(0, p - 4)) + rnorm(n))
+
+cvfit <- cv.sparsenal(x, y)                        # path of λ values and cross-validation
+plot(cvfit)
+```
+
+<img src="man/figures/README-quick-start-1.png" alt="Cross-validation error of the lasso against the logarithm of lambda, with the values lambda.min and lambda.1se marked." width="100%" />
+
+``` r
+b <- coef(cvfit, s = "lambda.1se")
+round(b[b[, 1] != 0, ], 3)
+#> (Intercept)          x1          x2          x3          x4         x20 
+#>       0.123       0.609      -0.811       0.637      -0.477       0.001
+infer(cvfit, x, y, s = "lambda.1se")               # intervals valid after selection
+#> Post-selection inference by randomized splitting
+#> Selection: repeated on a randomized copy of y (noise ratio 1); lambda.1se = 0.2371 on that copy
+#> Estimates: unpenalized least-squares refit on the independent inference copy of y
+#> Selected (4): x1, x2, x3, x4
+#> The fit's own set from all of y (x1, x2, x3, x4, x20) is shown for comparison only and is not tested.
+#> Validity: approximate plug-in
+#>         term estimate std.error statistic p.value conf.low conf.high
+#>  (Intercept)   0.0989    0.1146    0.8633   0.388  -0.1257    0.3236
+#>           x1   0.7466    0.1181    6.3216   0.000   0.5151    0.9781
+#>           x2  -0.9664    0.1214   -7.9575   0.000  -1.2044   -0.7283
+#>           x3   0.7647    0.1135    6.7356   0.000   0.5422    0.9872
+#>           x4  -0.5670    0.1118   -5.0708   0.000  -0.7862   -0.3479
+```
+
+The calls follow those of glmnet: `sparsenal()` and `cv.sparsenal()`
+take `x`, `y`, `family` and `lambda` as `glmnet()` and `cv.glmnet()` do,
+and `coef()` and `predict()` accept `s = "lambda.min"` or
+`s = "lambda.1se"`.
+
+The selection in `infer()` is repeated on a randomized copy of the
+response, so its selected predictors can differ from those of the fit
+([inference after selection](#inference-after-selection)).
+
+Other penalties and response types use the same two functions:
+
+``` r
+cv.sparsenal(x, y, penalty = "mcp")                                  # less shrinkage of large coefficients
+cv.sparsenal(x, y, ridge = 0.1)                                      # elastic net, for correlated predictors
+cv.sparsenal(x, y, penalty = "group", groups = rep(1:5, each = 4))   # groups of predictors
+cv.sparsenal(x, y, penalty = "genlasso", D = fusion_matrix_1d(p))    # neighboring coefficients equal
+cv.sparsenal(x, y > 0, family = "binomial")                          # logistic regression
+```
+
+## Penalty formulas
+
+A structured penalty is usually specified by a matrix of differences or
+a vector of group labels that has to match the columns of `x`. In
+sparsenal, the structure can be written in the model formula instead.
+For example, the call
+
+``` r
+cv.sparsenal(y ~ fuse(age) + group(splines::bs(dose)) + sex, data = people)
+```
+
+fits a model in which neighboring age groups with similar effects share
+a coefficient, the smooth effect of dose is included or excluded as a
+whole, and sex is selected as in the lasso. The indicator columns,
+differences and groups are constructed from the data. A model can have
+any number of terms, so different kinds of structure are combined in one
+fit with a single λ chosen by cross-validation.
+
+| Term | Structure | Penalty | Examples |
+|:---|:---|:---|:---|
+| `fuse()` | levels of a factor, or neighbors in a sequence or on a graph, share a coefficient | absolute differences \|β<sub>j</sub> − β<sub>k</sub>\| between neighbors | `fuse(age)` for ordered groups, `fuse(state, neighbors = borders)` for regions |
+| `group()` | several columns are selected together | norm ‖β<sub>g</sub>‖ of each group | `group(splines::bs(dose))` for a smooth curve, `group(pathways)` for a list of groups that may overlap |
+| `hierarchy()` | an interaction is selected only with its main effects | norms of overlapping groups, each with a main effect and its interactions, and absolute values of the interactions | `hierarchy((x1 + x2 + x3)^2)` |
+| `lasso()` | columns are selected one at a time | absolute values \|β<sub>j</sub>\| | `lasso(x1, x2)` |
+
+The penalty of the model is the sum of the penalties of its terms, and
+variables outside of these terms, such as sex above, are penalized one
+at a time. With `penalty = "mcp"`, the same formula gives the nonconvex
+version, which shrinks large effects and large differences less. The
+formulas are available for linear, logistic, Poisson and Cox models. A
+few more examples:
+
+| Formula | Model |
+|:---|:---|
+| `y ~ fuse(time, order = 2)` | piecewise linear trend |
+| `y ~ fuse(dose, by = state, neighbors = borders)` | a slope for each state, with equal slopes in regions of neighboring states |
+| `y ~ fuse(stage, direction = "increasing") + lasso(age, sex)` | effects of ordered levels that never decrease |
+| `y ~ group(pathways, overlap = "direct") + lasso(age, sex)` | overlapping sets of genes, given as a named list |
+| `y ~ group(dose, by = site, direction = "common") + age` | slopes at several sites that tend to have the same sign |
+| `Surv(time, status) ~ fuse(stage) + hierarchy((x1 + x2)^2)` | Cox model, with `family = "cox"` |
+
+The
+[fusion](https://jaredhuling.github.io/sparsenal/articles/fusion.html)
+and [overlapping
+groups](https://jaredhuling.github.io/sparsenal/articles/overlapping-groups.html)
+articles explain these penalties with pictures and show how to choose
+among them.
+
+Penalties in formulas are also available in smurf, mainly for the levels
+of factors, in linear and generalized linear models. The formulas here
+can also have fused slopes, trends, overlapping groups, hierarchical
+interactions and effects of a given direction.
+
+### Four kinds of structure in one model
+
+Below, the response depends on the state and age group of each person,
+on a dose, and on two of four biomarkers and their interaction. One
+formula describes all of it.
+
+<details>
+
+<summary>
+
+Code for the simulated data
+</summary>
+
+``` r
+library(ggplot2)
+# pairs of states that share a border
+borders <- rbind(read.csv("vignettes/articles/data/stratified/state_edges.csv"),
+                 data.frame(a = c("DE", "DE", "DE", "CT", "CT", "CT", "RI"), b = c("MD", "NJ", "PA", "NY", "MA", "RI", "MA")))
+set.seed(20261224)
+n <- 2000
+people <- data.frame(state = sample(unique(unlist(borders)), n, replace = TRUE),
+                     age = cut(runif(n, 18, 80), c(18, 30, 40, 50, 60, 70, 80), ordered_result = TRUE, include.lowest = TRUE,
+                               labels = c("18-29", "30-39", "40-49", "50-59", "60-69", "70-79")),
+                     dose = runif(n, 0, 3), matrix(rnorm(4 * n), n, dimnames = list(NULL, paste0("x", 1:4))))
+west  <- c("WA", "OR", "CA", "NV", "ID", "AZ", "UT")
+south <- c("TX", "OK", "AR", "LA", "MS", "AL", "GA", "FL", "TN", "SC", "NC")
+people$y <- with(people, (state %in% west) - (state %in% south) + 0.8 * (age >= "40-49") + 0.8 * (age >= "70-79") +
+                   sin(2 * dose) + 0.7 * x1 - 0.7 * x2 + 0.6 * x1 * x2 + rnorm(n))
+states <- map_data("state")                       # outlines, with the state abbreviations added
+states$state <- state.abb[match(states$region, tolower(state.name))]
+states <- states[!is.na(states$state), ]
+```
+
+</details>
+
+``` r
+cvfit <- cv.sparsenal(y ~ fuse(state, neighbors = borders) + fuse(age) + group(splines::bs(dose, df = 6)) +
+                        hierarchy((x1 + x2 + x3 + x4)^2), data = people, penalty = "mcp")
+summary(cvfit)
+#> Gaussian model, structured terms with the MCP penalty, at lambda = 0.09948 (lambda.1se)
+#>   y ~ fuse(state, neighbors = borders) + fuse(age) + group(splines::bs(dose, df
+#>       = 6)) + hierarchy((x1 + x2 + x3 + x4)^2)
+#>   Mean-Squared Error: 1.00 (standard error 0.0263)
+#>   Intercept: -0.805
+#> 
+#> fuse(state, neighbors = borders): 48 levels in 5 sets; coefficients are differences from AL
+#>     coefficient  levels
+#>           0.000  AL, AR, FL, GA, LA, MS, NC, SC, TN, TX
+#>           0.131  OK
+#>           0.612  NM
+#>           0.791  CO, CT, DE, IA, IL, IN, KS, KY, MA, MD, ME, MI, MN, MO, MT,
+#>                  ND, NE, NH, NJ, NY, OH, PA, RI, SD, VA, VT, WI, WV, WY
+#>           1.620  AZ, CA, ID, NV, OR, UT, WA
+#> 
+#> fuse(age): 6 levels in 3 sets; coefficients are differences from 18-29
+#>     coefficient  levels
+#>           0.000  18-29, 30-39
+#>           0.812  40-49, 50-59, 60-69
+#>           1.658  70-79
+#> 
+#> group(splines::bs(dose, df = 6)): selected (6 columns, norm 0.444)
+#> 
+#> hierarchy((x1 + x2 + x3 + x4)^2): 2 of 4 main effects and 1 of 6 interactions selected
+#>     effect coefficient
+#>         x1      0.7038
+#>         x2     -0.6400
+#>      x1:x2      0.5969
+```
+
+`summary()` lists the levels that share a coefficient, and `plot()`
+draws the estimate of one term, such as a map for a term with regions as
+levels.
+
+``` r
+plot(cvfit, term = "state", map = states)
+plot(cvfit, term = "age")
+plot(cvfit, term = "dose")
+plot(cvfit, term = "hierarchy((x1 + x2 + x3 + x4)^2)")
+predict(cvfit, newdata, s = "lambda.1se")         # a data frame with the same columns
+```
+
+<img src="man/figures/README-structured-plot-1.png" alt="Four panels, one per term of the formula: a map of states with fused coefficients, a step function over age groups, a smooth curve of dose, and a grid of main effects and interactions." width="100%" />
+
+*Estimated effects in the fitted model. State: dark lines enclose the
+states that share a coefficient. Age group: a line joins the groups that
+share a coefficient. Biomarkers: main effects are on the diagonal and
+interactions below it, and white cells are not selected.*
+
+In the simulation, the states form three regions with equal
+coefficients, the coefficient of age changes at 40 and at 70, and x3 and
+x4 have no effect. The fit recovers the three regions except for
+Oklahoma and New Mexico, which lie where the regions meet and are given
+values of their own. It also finds the two changes in age, and selects
+only x1, x2 and their interaction.
+
+`infer()` gives intervals for the differences between the merged levels
+and tests for whole terms. Noise is added to divide the response into
+two independent copies: the structure is selected again on one copy,
+which can merge the levels slightly differently, and the coefficients
+are estimated from the other, so the intervals account for the
+selection.
+
+``` r
+infer(cvfit, data = people, s = "lambda.1se", seed = 20261224)
+#> Inference after selection for a model with terms
+#> Structure selected again on a randomized copy of the response (noise ratio 1),
+#> lambda.1se = 0.1302; estimates from the other copy.
+#> Intervals have level 95%.
+#> 
+#> fuse(state, neighbors = borders): joint test p < 0.001 (3 df)
+#>    estimate      low     high        p  
+#>           0                             AL, AR, FL, GA, LA, MS, NC, SC, TN, TX
+#>        0.50     0.17     0.83    0.003  NM, OK
+#>        1.14     0.98     1.30   <0.001  CO, CT, DE, IA, IL, IN, KS, KY, MA, MD,
+#>                                         ME, MI, MN, MO, MT, ND, NE, NH, NJ, NY,
+#>                                         OH, PA, RI, SD, VA, VT, WI, WV, WY
+#>        2.05     1.84     2.25   <0.001  AZ, CA, ID, NV, OR, UT, WA
+#> 
+#> fuse(age): joint test p < 0.001 (2 df)
+#>    estimate      low     high        p  
+#>           0                             18-29, 30-39
+#>        0.81     0.67     0.94   <0.001  40-49, 50-59, 60-69
+#>        1.61     1.42     1.79   <0.001  70-79
+#> 
+#> group(splines::bs(dose, df = 6)): joint test p < 0.001 (6 df)
+#> 
+#> hierarchy((x1 + x2 + x3 + x4)^2)
+#>    estimate      low     high        p  
+#>       0.707    0.647    0.767   <0.001  x1
+#>      -0.635   -0.697   -0.574   <0.001  x2
+#>       0.578    0.519    0.637   <0.001  x1:x2
+```
+
+The first set of each term is the reference, here the southern states
+and the ages 18 to 39. The true differences from the south are 2 for the
+western states and 1 for the other states, those from the ages 18 to 39
+are 0.8 up to age 69 and 1.6 above, and the intervals contain these
+values.
+
+### Options of the terms
+
+The relative size of the penalties is set by default weights, and can be
+changed for a term, as in `fuse(age, multiplier = 2)`, or estimated from
+the data with `multipliers = "estimated"`. Variables that should be
+adjusted for without selection are not penalized with
+`other = "unpenalized"`. All options are listed on the [help page for
+formulas](https://jaredhuling.github.io/sparsenal/reference/formula_terms.html).
+
+## Penalties
+
+A penalty is added to the loss to encode structure in the estimate; the
+tuning parameter λ controls its strength and is chosen by
+cross-validation. The table is divided by the kind of structure. In each
+part, the lasso version comes first, followed by its MCP and TWIN
+versions, which shrink large coefficients or jumps less.
+
+<table>
+<thead><tr><th align="left">Penalty</th><th align="left"><code>penalty =</code></th><th>Gaussian</th><th><a href="#response-types">Other GLMs</a></th><th><a href="#survival-data">Cox</a></th><th><a href="#outlying-responses">Huber</a></th></tr></thead>
+<tbody>
+<tr><th colspan="6" align="left"><img src="man/figures/README-icon-single.png" width="120" align="middle" alt="">&nbsp;&nbsp; Single coefficients: a few are nonzero</th></tr>
+<tr><td>Lasso</td><td><code>"lasso"</code></td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td></tr>
+<tr><td>MCP</td><td><code>"mcp"</code></td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td></tr>
+<tr><td>TWIN</td><td><code>"twin.b"</code></td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td></tr>
+<tr><td>Spike-and-slab lasso<br><sub>shrinkage adapts to the share of nonzero coefficients</sub></td><td><code>"ssl"</code></td><td align="center">✓</td><td align="center">✓</td><td align="center"></td><td align="center"></td></tr>
+<tr><th colspan="6" align="left"><img src="man/figures/README-icon-groups.png" width="120" align="middle" alt="">&nbsp;&nbsp; Groups of coefficients: zero or nonzero together</th></tr>
+<tr><td>Group lasso</td><td><code>"group"</code></td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td></tr>
+<tr><td>Group MCP</td><td><code>"groupmcp"</code></td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td></tr>
+<tr><td>Group TWIN</td><td><code>"grouptwin.b"</code></td><td align="center">✓</td><td align="center"></td><td align="center"></td><td align="center">✓</td></tr>
+<tr><td>Sparse group lasso<br><sub>also zeros within the nonzero groups</sub></td><td><code>"sgl"</code></td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td><td align="center"></td></tr>
+<tr><td>Overlapping group lasso, latent<br><sub>nonzero coefficients form a union of groups; <code>groups</code> is a list</sub></td><td><code>"group"</code></td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td><td align="center"></td></tr>
+<tr><td>Overlapping group lasso, direct<br><sub>zero coefficients form a union of groups; add <code>overlap = "direct"</code></sub></td><td><code>"group"</code></td><td align="center">✓</td><td align="center">logistic, Poisson</td><td align="center">✓</td><td align="center">✓</td></tr>
+<tr><td>Overlapping group MCP, latent</td><td><code>"groupmcp"</code></td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td><td align="center"></td></tr>
+<tr><td>Overlapping group MCP, direct<br><sub>add <code>overlap = "direct"</code></sub></td><td><code>"groupmcp"</code></td><td align="center">✓</td><td align="center">logistic, Poisson</td><td align="center">✓</td><td align="center">✓</td></tr>
+<tr><td>Overlapping group TWIN<br><sub>latent, then direct; Huber for the direct form</sub></td><td><code>"grouptwin.b"</code><br><code>"groupfusedtwin.b"</code></td><td align="center">✓</td><td align="center"></td><td align="center"></td><td align="center">✓</td></tr>
+<tr><th colspan="6" align="left"><img src="man/figures/README-icon-differences.png" width="120" align="middle" alt="">&nbsp;&nbsp; Differences between coefficients: steps, linear trends, regions on a graph</th></tr>
+<tr><td>Fused lasso, trend filtering, graph fused lasso</td><td><code>"genlasso"</code></td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td></tr>
+<tr><td>Generalized MCP</td><td><code>"genmcp"</code></td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td><td align="center">✓</td></tr>
+<tr><td>Generalized TWIN<br><sub>linear models: for a signal, image or graph, without predictors</sub></td><td><code>"gentwin.b"</code></td><td align="center">✓</td><td align="center"></td><td align="center"></td><td align="center">✓</td></tr>
+<tr><th colspan="6" align="left"><img src="man/figures/README-icon-groupdiff.png" width="120" align="middle" alt="">&nbsp;&nbsp; Grouped differences: several coefficients jump at the same places</th></tr>
+<tr><td>Group fused lasso</td><td><code>"groupfused"</code></td><td align="center">✓</td><td align="center">logistic, Poisson</td><td align="center">✓</td><td align="center">✓</td></tr>
+<tr><td>Group fused MCP</td><td><code>"groupfusedmcp"</code></td><td align="center">✓</td><td align="center">logistic, Poisson</td><td align="center">✓</td><td align="center">✓</td></tr>
+<tr><td>Group fused TWIN<br><sub>linear models: for signals, without predictors</sub></td><td><code>"groupfusedtwin.b"</code></td><td align="center">✓</td><td align="center"></td><td align="center"></td><td align="center">✓</td></tr>
+</tbody>
+</table>
+
+[`sparsenal_capabilities()`](https://jaredhuling.github.io/sparsenal/reference/sparsenal_capabilities.html)
+lists every available combination of response, link and penalty.
+
+### Penalty structures in other packages
+
+Many R packages fit one or two of these structures, and several of them
+do so for a wide range of responses. The table lists, for each
+structure, the responses available in sparsenal and in other packages on
+CRAN.
+
+<table>
+<thead><tr><th align="left">Structure</th><th align="left">sparsenal</th><th align="left">Other packages on CRAN</th></tr></thead>
+<tbody>
+<tr><th colspan="3" align="left">Single coefficients</th></tr>
+<tr><td>Lasso</td><td>linear, GLMs, Cox, Huber</td><td>glmnet, ncvreg, adelie (linear, GLMs, Cox); hqreg (Huber)</td></tr>
+<tr><td>MCP</td><td>linear, GLMs, Cox, Huber</td><td>ncvreg (linear, GLMs, Cox); oem (linear, logistic)</td></tr>
+<tr><th colspan="3" align="left">Groups of coefficients</th></tr>
+<tr><td>Group lasso</td><td>linear, GLMs, Cox, Huber</td><td>grpreg, adelie (linear, GLMs, Cox); sparsegl (linear, GLMs); gglasso (linear, logistic)</td></tr>
+<tr><td>Group MCP</td><td>linear, GLMs, Cox, Huber</td><td>grpreg (linear, GLMs, Cox); oem (linear, logistic); grpCox (Cox)</td></tr>
+<tr><td>Sparse group lasso</td><td>linear, GLMs, Cox</td><td>sparsegl (linear, GLMs); SGL (linear, logistic, Cox); oem (linear, logistic); quadrupen (linear)</td></tr>
+<tr><td>Overlapping group lasso, latent</td><td>linear, GLMs, Cox</td><td>MLGL (linear, logistic); grpCox (Cox)</td></tr>
+<tr><td>Overlapping group lasso, direct</td><td>linear, logistic, Poisson, Cox, Huber</td><td>vennLasso (linear, logistic, Cox)</td></tr>
+<tr><td>Overlapping group MCP, latent</td><td>linear, GLMs, Cox</td><td>grpCox (Cox)</td></tr>
+<tr><td>Overlapping group MCP, direct</td><td>linear, logistic, Poisson, Cox, Huber</td><td><b>none found</b></td></tr>
+<tr><th colspan="3" align="left">Differences between coefficients</th></tr>
+<tr><td>Fused lasso on a line</td><td>linear, GLMs, Cox, Huber</td><td>fusednet, penalized (linear, GLMs, Cox); genlasso, quadrupen (linear); smurf (levels of a factor, linear and GLMs)</td></tr>
+<tr><td>Fused lasso on a grid or graph</td><td>linear, GLMs, Cox, Huber</td><td>genlasso, quadrupen (linear); flsa (no predictors); smurf (levels of a factor, linear and GLMs)</td></tr>
+<tr><td>Trend filtering</td><td>linear, GLMs, Cox, Huber</td><td>genlasso (linear)</td></tr>
+<tr><td>MCP on differences: line, trend, grid or graph</td><td>linear, GLMs, Cox, Huber</td><td><b>none found</b></td></tr>
+<tr><th colspan="3" align="left">Grouped differences</th></tr>
+<tr><td>Group fused lasso</td><td>linear, logistic, Poisson, Cox, Huber</td><td>jointseg (several signals, no predictors); PAGFL (panel data)</td></tr>
+<tr><td>Group fused MCP</td><td>linear, logistic, Poisson, Cox, Huber</td><td><b>none found</b></td></tr>
+<tr><th colspan="3" align="left">Combinations</th></tr>
+<tr><td>Lasso, group and fused terms in one model</td><td>linear, logistic, Poisson, Cox</td><td>smurf (levels of factors, linear and GLMs)</td></tr>
+</tbody>
+</table>
+
+*GLMs: logistic and Poisson regression, and further families in some
+packages. The list names the main packages and is not exhaustive;
+general convex solvers such as CVXR can also be used for the convex
+penalties in small problems.*
+
+The main additions in sparsenal are in the lower parts of the table:
+both forms of overlapping groups, penalties on differences over any
+graph for generalized linear and Cox models, nonconvex versions of
+these, and models that combine several of them. All use `sparsenal()`
+and `cv.sparsenal()` and the same accuracy check; `fit_robust()` and
+`cv_robust()` are the Huber versions. For a nonconvex penalty the check
+is for a local solution, since a global one cannot be guaranteed. Some
+models are available only elsewhere, such as multinomial regression in
+glmnet and adelie.
+
+## Response types
+
+| Response | Model | `family =` |
+|:---|:---|:---|
+| Continuous | linear regression | `"gaussian"` |
+| Binary | logistic regression; probit, complementary log-log and log links | `"binomial"`, `binomial("probit")` |
+| Counts | Poisson regression; log, identity and square root links | `"poisson"`, `poisson("sqrt")` |
+| Counts with extra variation | negative binomial regression | `"negbin"` |
+| Positive and skewed | Gamma and inverse Gaussian regression | `Gamma("log")`, `inverse.gaussian()` |
+| Nonnegative with exact zeros | Tweedie regression | `statmod::tweedie(1.5, 0)` |
+| Censored survival times | [Cox proportional hazards](#survival-data) | `"cox"` |
+| Several continuous responses | multi-response linear regression, with the lasso | `"mgaussian"` |
+| Continuous with outliers | [Huber regression](#outlying-responses) | [`fit_robust()`](https://jaredhuling.github.io/sparsenal/reference/fit_robust.html), [`cv_robust()`](https://jaredhuling.github.io/sparsenal/reference/cv_robust.html) |
+
+The binomial, Poisson, negative binomial, Gamma, inverse Gaussian and
+Tweedie models are the “other GLMs” in the [table of
+penalties](#penalties).
+
+## Speed and accuracy
+
+Each fit reports whether its coefficients satisfy the optimality
+(Karush-Kuhn-Tucker, KKT) conditions to within `tol` (set to 10⁻⁶ by
+default), and
+[`sparsenal_diagnostics()`](https://jaredhuling.github.io/sparsenal/reference/sparsenal_diagnostics.html)
+shows the check for every λ. Stopping rules differ across packages, so
+the
+[benchmark](https://jaredhuling.github.io/sparsenal/articles/benchmark.html)
+compares speed at matched accuracy: each package runs at successively
+tighter thresholds, and its time is that of the first run whose
+objective and KKT residual are both within 10⁻⁶ of the exact solution at
+every λ. The MCP objective has several local solutions, and two packages
+can stop at different ones, so only the KKT residual is compared for
+MCP.
+
+<img src="man/figures/README-speed.png" alt="Time of the fastest other package divided by the time of sparsenal for seven models, at default settings, at the same objective, and at the same accuracy." width="100%" />
+
+*Each dot is one simulated data set and compares sparsenal with the
+fastest other package at that size, for a path of 50 values of λ on one
+core of an Apple M4 Max. The vertical bar marks the median, and
+sparsenal is faster to the right of the line at 1. The panels differ in
+the accuracy at which the packages are timed. Left: each package at its
+default settings, which differ in accuracy; default paths that ended
+before the last λ are left out. Middle: each package at the first
+setting at which its objective is within 10⁻⁶ of the exact solution; two
+sizes at which MCP fits reach different local solutions are left out.
+Right: as in the middle, with the KKT residual also within 10⁻⁶ (for
+MCP, only the KKT residual is compared). Open circles: no other package
+reached the accuracy at any setting tried, and the time is that of the
+quickest failed run. Gray names are the packages that were fastest at
+one size or more. Dots that would overlap are shifted up or down.*
+
+The packages in this benchmark are adelie, biglasso, genlasso, gglasso,
+glmnet, grpreg, hqreg, ncvreg, and sparsegl; the [table
+below](#structured-penalties) has further packages for the fused lasso
+and overlapping groups. Over all sizes (n from 1,000 to 30,000, p from
+100 to 30,000, and signals up to length 100,000), sparsenal is faster at
+this accuracy at all 38 sizes at which another package reaches it, and
+at least ten times as fast at 33 of them. The differences tend to be
+smallest for the largest data sets. When only the objective has to
+match, which is a weaker requirement, it is faster at 43 of 44 sizes.
+
+The default settings of the coordinate descent packages stop at a looser
+accuracy, which saves them time. sparsenal, at its own default settings,
+is nevertheless faster at every size of the lasso and the logistic
+lasso: glmnet takes 1.3 to 6.1 times as long for the lasso, and the
+faster of glmnet and adelie takes 4 to 86 percent longer for the
+logistic lasso. The order depends on the design, however. On 18 other
+simulated designs in the benchmark article, with linear, logistic and
+Poisson models, glmnet is faster at its default settings on 12. These
+include the smallest designs, the designs with n = 200 and p = 5,000,
+and the designs with sparse predictor matrices. sparsenal is also faster
+than genlasso for the fused lasso, and faster than ncvreg for MCP at
+every size where ncvreg returns the full path. With n = p = 1,000 the
+path of ncvreg ends early, after 1.0 seconds, and sparsenal needs 1.6
+seconds for the full path. For the group lasso sparsenal is slower, and
+takes 1.1 to 5.4 times as long as adelie or grpreg. For the Huber lasso
+hqreg is faster at 3 of 7 sizes, but its default solutions are far from
+optimal, with KKT residuals above 0.05. Solutions at a looser accuracy
+often predict about as well, but the selected predictors can differ,
+which matters for inference after selection. The
+[benchmark](https://jaredhuling.github.io/sparsenal/articles/benchmark.html)
+shows every package and size.
+
+The table gives the times in seconds at n = 3,000, with the largest KKT
+residual over the path in parentheses for the default settings.
+
+| Model | p | sparsenal, default | Fastest other, default | sparsenal, same accuracy | Fastest other, same accuracy |
+|:---|---:|---:|---:|---:|---:|
+| Lasso | 1,000 | 0.07 (5e-15) | glmnet 0.09 (1e-3) | 0.07 | glmnet 100 |
+| Logistic lasso | 1,000 | 0.17 (2e-7) | glmnet 0.28 (1e-4) | 0.15 | glmnet 25 |
+| Group lasso | 1,000 | 0.61 (2e-8) | adelie 0.11 (1e-3) | 0.43 | gglasso 34 |
+| MCP | 1,000 | 0.07 (8e-15) | ncvreg 0.93 (2e-3) | 0.07 | ncvreg 77 |
+| Fused lasso regression | 500 | 0.06 (6e-8) | genlasso 34 (4e-7) | 0.06 | genlasso 33 |
+| Fused lasso signal | length 3,000 | 0.01 (5e-12) | genlasso 1.0 (5e-11) | 0.01 | genlasso 1.1 |
+| Huber lasso | 1,000 | 0.38 (6e-12) | hqreg 0.96 (2e-1) | 0.36 | not reached |
+
+### Structured penalties
+
+The penalties on differences and on overlapping groups are fit by
+solvers written for them, so they can be used at sizes at which general
+solvers are slow. The table gives times in seconds for a path of 30
+values of λ, with every package at its default settings.
+
+| Model | Size | sparsenal | Other packages |
+|:---|:---|---:|:---|
+| Fused lasso on a line | n = 3,000, p = 500 | 0.058 | fusednet 0.10, genlasso 6.6, quadrupen 43 |
+| Fused lasso on a line | n = 200, p = 1,000 | 0.016 | fusednet 0.34, genlasso 1.8, quadrupen 2.7 |
+| Logistic fused lasso on a line | n = 1,000, p = 300 | 0.15 | fusednet 0.34 |
+| Fused lasso on a grid | n = 1,200, p = 400 | 0.046 | genlasso 24, quadrupen 27 |
+| Fused lasso for an image | 50 by 50 | 0.76 | flsa 12, genlasso 95 |
+| Fused lasso for a signal | length 100,000 | 0.17 | fusednet 0.048, flsa 0.13, genlasso 3.9 |
+| Linear trend filtering | length 1,000 | 0.28 | genlasso 0.30 |
+| Overlapping group lasso, direct | n = 5,000, p = 200 | 0.047 | vennLasso 0.022 |
+| Overlapping group lasso, direct | n = 200, p = 2,000 | 1.8 | vennLasso 3.9 |
+| Logistic overlapping group lasso, direct | n = 5,000, p = 200 | 0.38 | vennLasso 13 |
+| Overlapping group lasso, latent | n = 5,000, p = 200 | 0.048 | adelie 0.040, gglasso 0.22, sparsegl 0.25 |
+| Overlapping group lasso, latent | n = 200, p = 2,000 | 0.040 | adelie 0.012, sparsegl 0.065, gglasso 0.068 |
+| Logistic overlapping group lasso, latent | n = 5,000, p = 200 | 0.21 | adelie 0.23, sparsegl 0.37, gglasso 0.40 |
+| Group MCP | n = 300, p = 2,000 | 0.075 | grpreg 0.15 |
+| Sparse group lasso | n = 300, p = 2,000 | 0.031 | sparsegl 0.055 |
+
+sparsenal is not the fastest in every row: fusednet and flsa are faster
+for a long signal, adelie for the latent overlapping group lasso in
+linear models, and vennLasso for the direct form when n is much larger
+than p. The times for the direct form with p = 2,000 vary between data
+sets, from 0.60 to 6.4 seconds for sparsenal and from 3.5 to 4.3 for
+vennLasso over 20 data sets. Packages named in the [comparison of
+penalty structures](#penalty-structures-in-other-packages) are left out
+of the table when they do not fit these models as stated (smurf fuses
+only the levels of factors) or call a package that is already in it
+(MLGL uses gglasso).
+
+## Inference after selection
+
+Ordinary tests are invalid when the predictors were selected from the
+same data, because a selected predictor looks associated with the
+response partly by chance. In the simulation below, the response is pure
+noise in each of 1,000 data sets (100 observations, 20 predictors);
+predictors are selected by the lasso and the first selected one is
+tested at the 5% level. A valid test rejects in about 5% of data sets.
+
+<img src="man/figures/README-inference.png" alt="Rejection rates of nominal 5% tests of a selected noise predictor: 53% for least squares and 3% for randomized splitting after cross-validation; 22% for least squares and 6% for conditional inference at a fixed value of lambda." width="100%" />
+
+The procedure used by
+[`infer()`](https://jaredhuling.github.io/sparsenal/reference/infer.html)
+depends on the fit. For a cross-validated fit, noise is added to divide
+the response into two independent copies; the selection, including
+cross-validation, is repeated on one copy, and the estimates come from
+the other
+([`split_infer()`](https://jaredhuling.github.io/sparsenal/reference/split_infer.html)).
+This is available for Gaussian, binomial, Poisson and Gamma responses,
+for models with structured terms (except with Gamma responses), and for
+all penalties in the table except the generalized TWIN and, outside of
+overlapping groups, the group fused TWIN (the group fused lasso for
+Gaussian responses only). For a lasso or generalized lasso fit at a
+fixed λ with a Gaussian response, all the data are used and inference is
+conditioned on the event that this model was selected
+([`lasso_infer()`](https://jaredhuling.github.io/sparsenal/reference/lasso_infer.html),
+[`genlasso_infer()`](https://jaredhuling.github.io/sparsenal/reference/genlasso_infer.html)).
+See [inference after
+selection](https://jaredhuling.github.io/sparsenal/articles/post-selection-inference.html).
+
+## Nonlinear effects
+
+[`fit_additive()`](https://jaredhuling.github.io/sparsenal/reference/fit_additive.html)
+fits a smooth curve for each selected predictor. The predictors and the
+flexibility of the curves are chosen by cross-validation on half of the
+rows, and the selected curves are refit on the other half, so the
+confidence bands and tests on that half are valid after selection. The
+Boston housing data give the median home value and neighborhood
+characteristics of 506 census tracts.
+
+``` r
+data(Boston, package = "MASS")
+homes <- transform(Boston, crim = log(crim))   # crime rate is strongly skewed
+fit <- fit_additive(medv ~ lstat + rm + dis + crim + nox + ptratio + tax + indus + zn + age + rad,
+                    data = homes, penalty = "mcp", seed = 20261108)
+```
+
+8 of the 11 predictors are selected. On the held-out half, the curves of
+the share of lower-status residents, rooms per dwelling, distance to
+employment centers, log crime rate, and property tax rate depart
+significantly from straight lines (Holm-adjusted p \< 0.05, from
+`infer(fit)`).
+
+``` r
+plot(fit, terms = c("lstat", "rm", "dis", "crim"), target = "inference", interval = "simultaneous",
+     labels = lab, response_label = "Median home value ($1000s)") +
+  ggplot2::labs(title = NULL, subtitle = NULL, caption = NULL)
+```
+
+<img src="man/figures/README-boston-plot-1.png" alt="Estimated effects of four predictors on median home value with simultaneous confidence bands." width="100%" />
+
+## Outlying responses
+
+Under squared-error loss, a few extreme responses can distort the whole
+fit.
+[`cv_robust()`](https://jaredhuling.github.io/sparsenal/reference/cv_robust.html)
+uses Huber loss instead, which is quadratic for small residuals and
+linear for large ones, so the influence of any one observation is
+bounded. The Huber threshold is set from a robust estimate of the noise
+scale. To show the effect, we add \$40,000 to the median home value of
+5% of the Boston tracts and refit with each loss.
+
+``` r
+vars <- c("lstat", "rm", "dis", "crim", "nox", "ptratio", "tax", "indus", "zn", "age", "rad")
+x <- scale(as.matrix(Boston[, vars])); y <- Boston$medv
+set.seed(20261108)
+bad <- sample(nrow(x), 25)                      # 25 of 506 tracts
+y_bad <- y; y_bad[bad] <- y_bad[bad] + 40
+fit_sq  <- cv.sparsenal(x, y_bad)               # squared-error loss
+fit_hub <- cv_robust(x, y_bad, seed = 20261108)  # Huber loss
+```
+
+<img src="man/figures/README-robust-shift-1.png" alt="Distance between coefficients fitted to corrupted and original data as the corruption grows, for squared-error and Huber loss." width="100%" />
+
+As the corruption grows, the squared-error coefficients differ more from
+their fit to the clean data (a distance of 4.9 at \$80,000), while the
+Huber coefficients differ by 0.63 or less.
+
+## Survival data
+
+For a time to an event that is censored for some observations,
+`family = "cox"` fits the Cox proportional hazards model, with nearly
+all of the penalties above. The example uses a clinical trial of primary
+biliary cholangitis (`pbc` in the survival package). The histologic
+stage of the disease is an ordered factor, and `fuse(stage)` estimates
+which neighboring stages have the same hazard.
+
+``` r
+library(survival)
+trial <- na.omit(pbc[1:312, ])
+trial$stage <- factor(trial$stage, ordered = TRUE)
+set.seed(20261224)
+cvcox <- cv.sparsenal(Surv(time, status == 2) ~ fuse(stage) + age + sex + log(bili) + albumin + log(protime) + log(copper) +
+                        log(ast) + platelet + edema + trt, data = trial, family = "cox")
+summary(cvcox)
+#> Cox model, structured terms with the lasso penalty, at lambda = 0.1181 (lambda.1se)
+#>   Surv(time, status == 2) ~ fuse(stage) + age + sex + log(bili) + albumin +
+#>       log(protime) + log(copper) + log(ast) + platelet + edema + trt
+#>   Partial likelihood deviance (Verweij and van Houwelingen): 4.26 (standard error 0.0474)
+#> 
+#> fuse(stage): 4 levels in 2 sets; coefficients are differences from 1
+#>     coefficient  levels
+#>          0.0000  1, 2, 3
+#>          0.1156  4
+#> 
+#> Columns in no term: 6 of 10 columns selected
+#>           column coefficient
+#>     log(protime)      0.7420
+#>        log(bili)      0.5880
+#>            edema      0.5731
+#>          albumin     -0.3290
+#>      log(copper)      0.1417
+#>              age      0.0080
+```
+
+Observation weights, offsets and strata (a separate baseline hazard in
+each stratum) are supported, and λ is chosen by the cross-validated
+partial likelihood or by the concordance index (`type.measure = "C"`).
+The [Cox
+regression](https://jaredhuling.github.io/sparsenal/articles/cox.html)
+article demonstrates each penalty on these data.
+
+## Algorithms
+
+The name combines *sparse* with *SSNAL*, the semismooth Newton augmented
+Lagrangian method of Li, Sun and Toh (2018), later extended to other
+penalties. SSNAL is a second order method, so it uses curvature
+information as well as the gradient. It thus converges in a small number
+of iterations, reaches high accuracy solutions at little extra cost, and
+tends to still converge rapidly with highly correlated predictors unlike
+coordinate descent and proximal gradient. Newton steps are generally
+expensive, yet for a sparse solution each step involves only the active
+coefficients, making its use for sparse regression methods efficient.
+sparsenal also rapidly checks each solution on the path against the
+optimality conditions, to within `tol`.
+
+Over time, the package has come to use several algorithms, because the
+structure of a penalty determines which one is fastest. Most paths are
+now computed with active-set Newton methods, which solve the equations
+for the coefficients, groups or fused regions that are currently
+nonzero, and then check which others need to be added. Because
+consecutive values of λ have similar solutions, few changes are needed
+at each one, and much of the earlier computation can be reused. The
+basic algorithm for the lasso is that of Osborne, Presnell and Turlach
+(2000). Coordinate descent is used for the MCP and TWIN penalties on
+individual coefficients and in some other cases, and SSNAL for trend
+filtering, the spike-and-slab lasso and solutions that the other
+algorithms do not compute to the required accuracy.
+
+Every solution is subject to the same check of the optimality
+conditions, and the algorithm used at each λ is reported by
+`sparsenal_diagnostics(fit)`. The article on [mathematical
+details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html)
+defines the estimates and derives the algorithms, and the article on
+[computational
+details](https://jaredhuling.github.io/sparsenal/articles/computational-details.html)
+explains how the paths are computed quickly.
+
+<details>
+
+<summary>
+
+Sources of the methods
+</summary>
+
+Li, Sun and Toh (2018a) developed SSNAL for the lasso: an augmented
+Lagrangian method on the dual problem, with subproblems solved by a
+semismooth Newton method. Because the generalized Jacobian of soft
+thresholding is zero off the active set (second-order sparsity), each
+Newton step uses only the active columns of the design. Li, Sun and Toh
+(2018b) applied the method to the fused lasso problems that arise inside
+a level-set method, and Zhang, Zhang, Sun and Toh (2020) to the sparse
+group lasso. Adaptive sieving, in which smaller problems are solved on
+working sets and coordinates that violate the full optimality conditions
+are added, follows Yuan, Lin, Sun and Toh (2025). The extensions of
+SSNAL to a general difference matrix, non-Gaussian responses and
+nonconvex penalties are ours; to our knowledge their convergence has not
+been analyzed.
+
+The active-set algorithm for the lasso is close to the one of Osborne,
+Presnell and Turlach (2000), and Roth and Fischer (2008) extended that
+algorithm to the group lasso for generalized linear models.
+
+The TWIN penalty is from Dai and Huling (2018). For overlapping groups,
+the direct form penalizes the sum of the norms of the groups of
+coefficients, so that the zero coefficients form a union of groups
+(Jenatton, Audibert and Bach, 2011). The latent form of Jacob, Obozinski
+and Vert (2009) writes the coefficients as a sum of vectors, each
+supported on one group, so that the nonzero coefficients form a union of
+groups; it is fit by duplicating the predictors that belong to several
+groups, as in Obozinski, Jacob and Vert (2011).
+
+Li, X., Sun, D. and Toh, K.-C. (2018a). A highly efficient semismooth
+Newton augmented Lagrangian method for solving lasso problems. *SIAM
+Journal on Optimization*, 28(1), 433 to 458.
+<https://doi.org/10.1137/16M1097572>
+
+Li, X., Sun, D. and Toh, K.-C. (2018b). On efficiently solving the
+subproblems of a level-set method for fused lasso problems. *SIAM
+Journal on Optimization*, 28(2), 1842 to 1866.
+<https://doi.org/10.1137/17M1136390>
+
+Zhang, Y., Zhang, N., Sun, D. and Toh, K.-C. (2020). An efficient
+Hessian based algorithm for solving large-scale sparse group lasso
+problems. *Mathematical Programming*, 179, 223 to 263.
+<https://doi.org/10.1007/s10107-018-1329-6>
+
+Osborne, M. R., Presnell, B. and Turlach, B. A. (2000). On the LASSO and
+its dual. *Journal of Computational and Graphical Statistics*, 9(2), 319
+to 337. <https://doi.org/10.1080/10618600.2000.10474883>
+
+Roth, V. and Fischer, B. (2008). The group-lasso for generalized linear
+models: uniqueness of solutions and efficient algorithms. In
+*Proceedings of the 25th International Conference on Machine Learning*,
+848 to 855. <https://doi.org/10.1145/1390156.1390263>
+
+Yuan, Y., Lin, M., Sun, D. and Toh, K.-C. (2025). Adaptive sieving: a
+dimension reduction technique for sparse optimization problems.
+*Mathematical Programming Computation*, 17(3), 585 to 616.
+<https://doi.org/10.1007/s12532-025-00282-2>
+
+Dai, X. and Huling, J. D. (2018). Selection and estimation optimality in
+high dimensions with the TWIN penalty. *arXiv preprint*
+arXiv:1806.01936. <https://doi.org/10.48550/arXiv.1806.01936>
+
+Jenatton, R., Audibert, J.-Y. and Bach, F. (2011). Structured variable
+selection with sparsity-inducing norms. *Journal of Machine Learning
+Research*, 12(84), 2777 to 2824.
+<https://jmlr.org/papers/v12/jenatton11b.html>
+
+Jacob, L., Obozinski, G. and Vert, J.-P. (2009). Group lasso with
+overlap and graph lasso. In *Proceedings of the 26th Annual
+International Conference on Machine Learning*, 433 to 440.
+<https://doi.org/10.1145/1553374.1553431>
+
+Obozinski, G., Jacob, L. and Vert, J.-P. (2011). Group lasso with
+overlaps: the latent group lasso approach. *arXiv preprint*
+arXiv:1110.0413. <https://doi.org/10.48550/arXiv.1110.0413>
+
+</details>
+
+## Documentation
+
+The
+[gallery](https://jaredhuling.github.io/sparsenal/articles/gallery.html)
+applies the penalties to data from several fields, including [births on
+each day of the
+year](https://jaredhuling.github.io/sparsenal/articles/births.html),
+[insurance coverage across
+counties](https://jaredhuling.github.io/sparsenal/articles/county.html)
+and [across
+states](https://jaredhuling.github.io/sparsenal/articles/stratified.html),
+[an X-ray image of a galaxy
+cluster](https://jaredhuling.github.io/sparsenal/articles/bullet-cluster.html)
+and [lung
+function](https://jaredhuling.github.io/sparsenal/articles/spirometry.html).
+
+[Getting
+started](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html)
+·
+[Gallery](https://jaredhuling.github.io/sparsenal/articles/gallery.html)
+· [Fusion
+penalties](https://jaredhuling.github.io/sparsenal/articles/fusion.html)
+· [Overlapping
+groups](https://jaredhuling.github.io/sparsenal/articles/overlapping-groups.html)
+· [Hyperparameter
+tuning](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html)
+· [Inference after
+selection](https://jaredhuling.github.io/sparsenal/articles/post-selection-inference.html)
+· [Cox
+regression](https://jaredhuling.github.io/sparsenal/articles/cox.html) ·
+[Benchmark](https://jaredhuling.github.io/sparsenal/articles/benchmark.html)
+· [Mathematical
+details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html)
+· [Computational
+details](https://jaredhuling.github.io/sparsenal/articles/computational-details.html)
+· [Function
+reference](https://jaredhuling.github.io/sparsenal/reference/)
+
+### Main functions
+
+| Task | Functions |
+|:---|:---|
+| Fit a path of λ values | [`sparsenal()`](https://jaredhuling.github.io/sparsenal/reference/sparsenal.html) |
+| Choose λ by cross-validation | [`cv.sparsenal()`](https://jaredhuling.github.io/sparsenal/reference/cv.sparsenal.html) |
+| Write penalties in a formula | [`fuse()`, `group()`, `hierarchy()`, `lasso()`](https://jaredhuling.github.io/sparsenal/reference/formula_terms.html) |
+| Use the fit | [`coef()`](https://jaredhuling.github.io/sparsenal/reference/coef.cv.sparsenal.html), [`predict()`](https://jaredhuling.github.io/sparsenal/reference/predict.cv.sparsenal.html), [`plot()`](https://jaredhuling.github.io/sparsenal/reference/plot.cv.sparsenal.html) |
+| Build a difference penalty | [`fusion_matrix_1d()`](https://jaredhuling.github.io/sparsenal/reference/fusion_matrix_1d.html), [`trendfilter_matrix()`](https://jaredhuling.github.io/sparsenal/reference/trendfilter_matrix.html), [`graph_diff_matrix()`](https://jaredhuling.github.io/sparsenal/reference/graph_diff_matrix.html) |
+| Nonlinear effects | [`fit_additive()`](https://jaredhuling.github.io/sparsenal/reference/fit_additive.html) |
+| Effects shared across subpopulations | `fuse(x, by = group)` in a formula; [`sharing_model()`](https://jaredhuling.github.io/sparsenal/reference/sharing_model.html), [`fit_sharing()`](https://jaredhuling.github.io/sparsenal/reference/fit_sharing.html) |
+| Outlying responses | [`cv_robust()`](https://jaredhuling.github.io/sparsenal/reference/cv_robust.html), [`fit_robust()`](https://jaredhuling.github.io/sparsenal/reference/fit_robust.html) |
+| Censored survival times | [`sparsenal()`](https://jaredhuling.github.io/sparsenal/reference/sparsenal.html) and [`cv.sparsenal()`](https://jaredhuling.github.io/sparsenal/reference/cv.sparsenal.html) with `family = "cox"` |
+| Intervals and p-values after selection | [`infer()`](https://jaredhuling.github.io/sparsenal/reference/infer.html) |
+| Check a fit | [`sparsenal_diagnostics()`](https://jaredhuling.github.io/sparsenal/reference/sparsenal_diagnostics.html) |
+| See which penalties are available for each response type | [`sparsenal_capabilities()`](https://jaredhuling.github.io/sparsenal/reference/sparsenal_capabilities.html) |
+
+## Development
+
+Developed by Jared Huling. Development was assisted by Claude, primarily
+Opus 5.5.

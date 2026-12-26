@@ -1,0 +1,735 @@
+---
+title: "Fusion penalties"
+description: "Penalties on differences between coefficients: factor levels, trends, maps, images, trees and several coefficients at once, with the lasso and MCP, and a comparison with other packages."
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4, dpi = 120, message = FALSE, fig.show = "hold")
+source("../_style.R")
+source("../../analysis/_common.R")
+library(sparsenal)
+options(width = 90)
+county <- read_results("fusion", "county")
+heart <- read_results("fusion", "heart")
+regions <- read_results("fusion", "regions")
+words <- read_results("fusion", "words")
+speed <- read_results("benchmark", "structured", check_version = FALSE)
+# A chunk with the option `fold` shows its code in a dropdown with this title
+show_source <- knitr::knit_hooks$get("source")
+knitr::knit_hooks$set(source = function(x, options) {
+  out <- show_source(x, options)
+  if (is.null(options$fold)) return(out)
+  paste0("\n\n<details class=\"code\">\n<summary>", options$fold, "</summary>\n\n", out, "\n\n</details>\n\n")
+})
+```
+
+```{css, echo=FALSE, file="js/demo.css"}
+```
+
+Many regression models have coefficients with a known arrangement. The levels of an ordered factor have neighbors, as do years, states on a map and pixels of an image. We often expect neighbors to have similar effects, and in some problems we expect them to have the same effect. A fusion penalty is placed on the differences between neighboring coefficients. When the penalty sets a difference to zero, the two coefficients are equal, so the fitted model divides the levels, years or states into sets with a common coefficient. The result can be easier to interpret than a model with a separate coefficient for each level, and it can be more accurate, because each common coefficient is estimated from all observations in its set.
+
+This article describes the fusion penalties in sparsenal, when each is appropriate, and how to fit them. We assume familiarity with the lasso and with cross-validation.
+
+| Section | Content | Example |
+|:-----------------|:-------------------------------------|:---------------------|
+| [A penalty on differences](#formulation) | General form of the penalty and its geometry | small vectors, an image |
+| [Ordered levels](#nile) | Changes in a mean; comparison of the lasso and MCP | annual flow of the Nile |
+| [Trends](#trends) | Piecewise linear and quadratic effects | motorcycle accident |
+| [Levels on a map](#map) | Fusion of bordering states; prediction with few observations | uninsured rates in counties |
+| [Images of coefficients](#images) | Estimation of regions with equal coefficients | heart-shaped image |
+| [Several coefficients at once](#joint) | Joint fusion of coefficient vectors; clustering | regressions on a grid, iris data |
+| [Neighbors on a tree](#tree) | Aggregation of rare features | words in hotel reviews |
+| [Weights](#weights) | Default weights and unequal level sizes | factor with a rare level |
+| [Other models](#models) | Logistic, Poisson and Cox models | car insurance claims |
+| [Choice of a penalty](#choice) | Structures, estimates and limitations of each penalty | |
+| [Other packages](#packages) | Available models and computing times | |
+| [Explicit forms](#forms) | Definition of each penalty | |
+
+The calls that fit the models are shown in the text. The code for the figures, tables and simulated data is in the dropdowns, and the button opens or closes all of them.
+
+```{=html}
+<p><button type="button" id="all-code" class="all-code" aria-expanded="false">Show all code</button></p>
+```
+
+```{r figure-settings, fold="Packages and settings for the figures", eval=has_pkg("ggplot2"), warning=FALSE}
+library(sparsenal)
+library(ggplot2)
+library(patchwork)
+# county, regions, words and speed below are saved results of the larger studies,
+# computed by analysis/fusion/run.R and analysis/benchmark/structured.R in the repository.
+
+colors <- c(lasso = "#C657CD", mcp = "#B3261E")
+navy <- "#0B5394"
+plain <- theme_bw(13) +
+  theme(panel.grid.minor = element_blank(), panel.grid.major = element_line(color = "grey93", linewidth = 0.3),
+        panel.border = element_rect(color = "grey75"), strip.background = element_blank(),
+        panel.spacing = unit(14, "pt"), legend.position = "top")
+image <- theme_void(13) +
+  theme(strip.text = element_text(margin = margin(3, 2, 5, 2)), plot.title = element_text(size = 14))
+```
+
+```{r check-colors, include=FALSE}
+stopifnot(colors["lasso"] == sn_family_colors["fusion"], colors["mcp"] == sn_family_colors["mcp"])
+```
+
+## A penalty on differences {#formulation}
+
+Let $\beta$ be a vector of coefficients and let $L(\beta)$ be a loss, for example the residual sum of squares or the negative log-likelihood of a logistic, Poisson or Cox model. We consider estimates that minimize
+
+$$\frac{1}{n} L(\beta) + \sum_{g} p\big(\lVert D_g\beta\rVert_2;\ \lambda w_g\big).$$
+
+Each $D_g$ is a matrix whose rows take differences, $w_g \ge 0$ is a weight, and $\lambda \ge 0$ determines the overall amount of regularization. The penalty function $p$ is $\lambda w_g \lVert D_g\beta\rVert_2$ for the lasso. Because the norm has a corner at zero, some of the vectors $D_g\beta$ are estimated to be exactly zero when $\lambda$ is large enough. In most of the examples $D_g$ is a single row, and $\lVert D_g\beta\rVert_2$ is the absolute value of one difference.
+
+The rows of $D$ determine the kind of structure. The following function evaluates the lasso version of the penalty with $\lambda = w_g = 1$. We apply it to $\beta = (0, 0, 3, 4)$ for several choices of $D$.
+
+```{r penalty-value}
+penalty_value <- function(beta, D, group = seq_len(nrow(D)))
+  sum(sqrt(tapply(as.numeric(D %*% beta)^2, group, sum)))
+
+beta <- c(0, 0, 3, 4)
+line <- fusion_matrix_1d(4)
+ring <- graph_diff_matrix(rbind(c(1, 2), c(2, 3), c(3, 4), c(4, 1)), 4)
+all_pairs <- graph_diff_matrix(t(combn(4, 2)), 4)
+trend <- trendfilter_matrix(4, 2)
+sapply(list(line = line, ring = ring, all_pairs = all_pairs, trend = trend),
+       function(D) penalty_value(beta, D))
+```
+
+```{r check-values, include=FALSE}
+stopifnot(penalty_value(beta, line) == 4, penalty_value(beta, ring) == 8, penalty_value(beta, all_pairs) == 15, penalty_value(beta, trend) == 5)
+```
+
+| Neighbors | Penalty | Value at $(0,0,3,4)$ |
+|:---|:---|:---|
+| On a line | $\lvert\beta_2-\beta_1\rvert+\lvert\beta_3-\beta_2\rvert+\lvert\beta_4-\beta_3\rvert$ | $0+3+1=4$ |
+| On a ring | the line penalty plus $\lvert\beta_1-\beta_4\rvert$ | $0+3+1+4=8$ |
+| All pairs | $\sum_{j<k}\lvert\beta_j-\beta_k\rvert$ | $0+3+4+3+4+1=15$ |
+| On a line, second differences | $\lvert\beta_1-2\beta_2+\beta_3\rvert+\lvert\beta_2-2\beta_3+\beta_4\rvert$ | $3+2=5$ |
+
+The penalty depends on the arrangement of the coefficients as well as on their values. In the figure below, two images have the same 400 coefficients, each equal to zero or one, in different positions. A lasso penalty on the coefficients is identical for the two. The fused lasso penalty is the number of neighbors with different values, which is six times as large for the shuffled image. The fused lasso therefore favors the heart.
+
+```{r arrangement, fold="Code for the figure", fig.height = 6.4, fig.width = 6.4, fig.cap = "Left: a heart and a random rearrangement of its values. Right: red segments separate neighboring coefficients that differ."}
+grid <- expand.grid(row = 1:20, column = 1:20)
+u <- (grid$column - 10.5) / 7.2
+v <- (11.5 - grid$row) / 7.2
+truth <- as.numeric((u^2 + v^2 - 1)^3 - u^2 * v^3 <= 0)        # the 400 coefficients
+set.seed(20261350)
+shuffled <- sample(truth)
+
+# segments between neighboring coefficients that differ
+edges <- function(b) {
+  B <- matrix(b, 20)
+  h <- which(B[-1, ] != B[-20, ], arr.ind = TRUE)
+  v <- which(B[, -1] != B[, -20], arr.ind = TRUE)
+  rbind(data.frame(x = h[, 2] - 0.5, xend = h[, 2] + 0.5, y = -h[, 1] - 0.5, yend = -h[, 1] - 0.5),
+        data.frame(x = v[, 2] + 0.5, xend = v[, 2] + 0.5, y = -v[, 1] - 0.5, yend = -v[, 1] + 0.5))
+}
+draw <- function(b, title) {
+  values <- ggplot(cbind(grid, b), aes(column, -row, fill = b)) +
+    geom_tile(color = "grey88", linewidth = 0.2) +
+    scale_fill_gradient(low = "white", high = navy, guide = "none") +
+    coord_equal() + labs(title = title) + image
+  differences <- ggplot(grid) +
+    geom_tile(aes(column, -row), fill = "white", color = "grey90", linewidth = 0.2) +
+    geom_segment(data = edges(b), aes(x = x, xend = xend, y = y, yend = yend),
+                 color = colors[["mcp"]], linewidth = 1, lineend = "round") +
+    coord_equal() + labs(title = sprintf("%d nonzero differences", nrow(edges(b)))) + image
+  values + differences
+}
+draw(truth, "A heart") / draw(shuffled, "The same values, shuffled")
+```
+
+```{r check-heart, include=FALSE}
+stopifnot(identical(truth, heart$truth), round(nrow(edges(shuffled)) / nrow(edges(truth))) == 6)
+```
+
+### Geometry of equal coefficients {#geometry}
+
+A picture with three coefficients on a line shows why the estimates of neighbors are exactly equal. The figure contains the coefficient vectors with $\lvert\beta_2-\beta_1\rvert+\lvert\beta_3-\beta_2\rvert \le 1$. This region extends without limit in the direction $(1,1,1)$, because adding a constant to all coefficients leaves the differences unchanged. Its four edges contain the points at which two neighbors are equal. When the predictors are orthonormal, the penalized estimate is the point of the region closest to the least squares estimate, and the closest point is often on an edge.
+
+```{=html}
+<div id="demo-geo-fused"></div>
+```
+
+*Dragging the figure rotates it, and the sliders move the least squares estimate. The shaded sphere is centered at the least squares estimate and touches the region at the penalized estimate, and the dashed line joins the two. The button projects 2,000 least squares estimates with random directions and reports which neighbors are equal.*
+
+## Ordered levels: the flow of the Nile {#nile}
+
+The data set `Nile` contains the annual flow of the Nile at Aswan from 1871 to 1970, in $10^8$ cubic meters. We give each year its own mean and penalize the differences between successive years. In a formula, `fuse(year)` creates one coefficient for each distinct value of `year`, in increasing order.
+
+```{r nile}
+nile <- data.frame(year = as.numeric(time(Nile)), flow = as.numeric(Nile))
+set.seed(20261898)
+fold <- sample(rep_len(1:10, nrow(nile)))
+fit_lasso <- cv.sparsenal(flow ~ fuse(year), data = nile, foldid = fold)
+fit_mcp <- cv.sparsenal(flow ~ fuse(year), data = nile, penalty = "mcp", foldid = fold)
+summary(fit_mcp, s = "lambda.1se")
+```
+
+At the value `lambda.1se`, the 100 years form two sets, separated between 1898 and 1899. The help page `?Nile` describes an apparent change near 1898, and the construction of the first dam at Aswan began at about that time.
+
+### Lasso and MCP {#lasso-mcp}
+
+```{r nile-paths, include=FALSE}
+change <- function(cv, name) {
+  fit <- cv$sparsenal.fit
+  mean <- as.matrix(predict(fit, nile, s = fit$lambda))        # one column for each lambda
+  data.frame(penalty = name, lambda = fit$lambda,
+             change = mean[nile$year == 1899, ] - mean[nile$year == 1898, ],
+             changes = colSums(abs(diff(mean)) > 1e-6))
+}
+paths <- rbind(change(fit_lasso, "Lasso"), change(fit_mcp, "MCP"))
+difference <- diff(tapply(nile$flow, nile$year > 1898, mean))
+one <- paths[paths$changes == 1 & abs(paths$change) > 1e-6, ]
+flat <- one[one$penalty == "MCP" & abs(one$change - difference) < 1e-3, ]
+stopifnot(nrow(flat) > 0, max(one$change[one$penalty == "Lasso"]) > difference + 20)
+closest <- min(one$change[one$penalty == "Lasso"])
+```
+
+The lasso penalty increases at a constant rate, so every nonzero difference is shrunk toward zero by an amount that grows with $\lambda$. The minimax concave penalty (MCP) of [Zhang (2010)](https://doi.org/10.1214/09-AOS729) is
+
+$$p(t;\lambda) = \begin{cases}\lambda t - t^2/(2\gamma), & t \le \gamma\lambda,\\ \gamma\lambda^2/2, & t > \gamma\lambda.\end{cases}$$
+
+It increases at the lasso rate near zero and is constant beyond $\gamma\lambda$, so a sufficiently large difference is not shrunk. The mean flow after 1898 is lower than the mean before by `r round(-difference, 1)`. Among the values of $\lambda$ with a single change, the MCP estimate equals this difference over a range of $\lambda$, whereas the largest change estimated by the lasso is `r round(-closest, 1)`. At smaller values of $\lambda$, the lasso estimate moves closer to the difference in means, but the fit then contains other changes.
+
+```{r nile-figure, fold="Code for the figure", fig.height = 3.6, fig.cap = "Estimated change in flow after 1898 along the path. Filled points: this is the only change in the fit. Open points: the fit contains other changes. The dashed line is the difference in means."}
+change <- function(cv, name) {
+  fit <- cv$sparsenal.fit
+  mean <- as.matrix(predict(fit, nile, s = fit$lambda))        # one column for each lambda
+  data.frame(penalty = name, lambda = fit$lambda,
+             change = mean[nile$year == 1899, ] - mean[nile$year == 1898, ],
+             changes = colSums(abs(diff(mean)) > 1e-6))
+}
+paths <- rbind(change(fit_lasso, "Lasso"), change(fit_mcp, "MCP"))
+difference <- diff(tapply(nile$flow, nile$year > 1898, mean))
+ggplot(paths, aes(lambda, change, color = penalty)) +
+  geom_hline(yintercept = difference, linetype = 2, color = "grey50") +
+  geom_line(linewidth = 0.5) +
+  geom_point(aes(shape = changes == 1), size = 2, fill = "white") +
+  facet_wrap(~penalty) + scale_x_log10() +
+  scale_shape_manual(values = c(21, 19), guide = "none") +
+  scale_color_manual(values = c(Lasso = colors[["lasso"]], MCP = colors[["mcp"]]), guide = "none") +
+  labs(x = expression(lambda), y = "estimated change") + plain
+```
+
+The MCP problem can have several local minima, and the estimate can depend on the starting value. The solutions in sparsenal start from the solution at the previous value of $\lambda$, and `certified` in the fitted object reports whether each solution passes the check described in [Mathematical details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html). For the MCP the check establishes that the solution is a stationary point, up to the tolerance. The lasso problem is convex, and its solutions are certified as global minima.
+
+## Trends {#trends}
+
+The order of the differences determines the form of the estimate. When most first differences are zero, the estimate is constant between changes. When most second differences are zero, it is piecewise linear, as in the $\ell_1$ trend filter of [Kim et al. (2009)](https://doi.org/10.1137/070690274), and when most third differences are zero, it is piecewise quadratic. [Tibshirani and Taylor (2011)](https://doi.org/10.1214/11-AOS878) study all of these as cases of the generalized lasso.
+
+The data set `mcycle` contains the acceleration of the head in a simulated motorcycle accident at `r length(unique(MASS::mcycle$times))` distinct times. The times are unequally spaced, and `fuse(times, order = 2)` uses their spacing.
+
+```{r mcycle, eval=has_pkg("MASS")}
+data(mcycle, package = "MASS")
+set.seed(20261899)
+fold <- sample(rep_len(1:10, nrow(mcycle)))
+trends <- lapply(1:3, function(k)
+  cv.sparsenal(accel ~ fuse(times, order = k), data = mcycle, foldid = fold))
+sapply(trends, function(cv) min(cv$cvm))
+```
+
+```{r mcycle-figure, fold="Code for the figure", eval=has_pkg("MASS"), fig.height = 3.1, fig.cap = "Fits to the motorcycle data with first, second and third differences, each at the value of lambda with the smallest cross-validation error."}
+at <- data.frame(times = sort(unique(mcycle$times)))
+curves <- do.call(rbind, lapply(1:3, function(k)
+  data.frame(at, order = paste("order =", k),
+             fit = as.numeric(predict(trends[[k]], at, s = "lambda.min")))))
+ggplot(curves, aes(times)) +
+  geom_point(data = mcycle, aes(y = accel), color = "grey65", size = 0.9) +
+  geom_line(aes(y = fit), color = colors[["lasso"]], linewidth = 0.9) +
+  facet_wrap(~order) + labs(x = "time (ms)", y = "acceleration (g)") + plain
+```
+
+```{r check-mcycle, include=FALSE}
+err <- sapply(trends, function(cv) min(cv$cvm))
+stopifnot(all(sapply(trends, function(cv) all(is.finite(cv$cvm)))), err[1] > err[2], err[1] > err[3])
+```
+
+The cross-validation error is `r round(err[1])` for first differences, compared with `r round(err[2])` and `r round(err[3])` for second and third differences. Acceleration changes continuously here, so an estimate with jumps is less accurate. The difference between the second and third orders is small relative to the standard error of `r round(trends[[2]]$cvsd[which.min(trends[[2]]$cvm)])`. Many of these times have a single observation, so some of them have no observations when a fold is left out. Their coefficients are then determined by the penalty, which continues the fitted trend across them.
+
+## Levels on a map: uninsured rates by state {#map}
+
+Neighbors can be given by any set of pairs. We consider the percentage of adults without health insurance in `r format(county$counties, big.mark = ",")` counties of `r county$states` states in 2023, from the Small Area Health Insurance Estimates of the U.S. Census Bureau. We ask which bordering states have the same uninsured rate, given six characteristics of their counties. The data are described in the article on [uninsured rates by state](https://jaredhuling.github.io/sparsenal/articles/stratified.html). The estimates are themselves based on a model that uses state-level information, so differences between states partly describe that model.
+
+```{r county}
+d <- read.csv("data/stratified/county_uninsured.csv")
+borders <- read.csv("data/stratified/state_edges.csv")   # pairs of bordering states
+d <- subset(d, state != "AK")                            # Alaska has no neighbor
+borders <- subset(borders, a %in% d$state & b %in% d$state)
+set.seed(20261900)
+fold <- sample(rep_len(1:10, nrow(d)))
+model <- y ~ fuse(state, neighbors = borders) + low_income + log_income + unemp +
+  bachelor + no_hs + rural
+state_lasso <- cv.sparsenal(model, data = d, other = "unpenalized", foldid = fold)
+state_mcp <- cv.sparsenal(model, data = d, other = "unpenalized", foldid = fold,
+                          penalty = "mcp")
+```
+
+The argument `other = "unpenalized"` leaves the six county characteristics without a penalty, so that they are adjusted for in full. The function `plot()` with the argument `map` draws a term on a map. The argument accepts an `sf` object or a data frame of polygons such as those in the package maps.
+
+```{r county-map, fig.width = 7.4, fig.height = 4.3, fig.cap = "Differences between states in the percentage of uninsured adults, adjusted for county characteristics, relative to the average over counties. Dark lines surround states with a common coefficient. Fused MCP at `lambda.1se`."}
+states <- map_data("state")
+states$state <- state.abb[match(states$region, tolower(state.name))]
+states <- subset(states, state %in% d$state)
+plot(state_mcp, term = "state", map = states, s = "lambda.1se")
+```
+
+```{r county-sets, include=FALSE}
+set_of <- function(cv) summary(cv, s = "lambda.1se")
+state_coef <- function(cv) { b <- as.matrix(coef(cv, s = "lambda.1se")); i <- grep("state", rownames(b)); round(c(0, b[i, 1]), 6) }
+n_sets <- sapply(list(state_lasso, state_mcp), function(cv) length(unique(state_coef(cv))))
+v <- state_coef(state_mcp); names(v) <- levels(factor(d$state))
+same <- function(...) length(unique(v[c(...)])) == 1 && sum(v == v[[c(...)[1]]]) == length(c(...))
+stopifnot(n_sets[2] < n_sets[1], same("IA", "IL", "MI", "MN", "WI"), same("MA", "NH", "NY", "VT"), same("AZ", "NM"))
+```
+
+The fused MCP divides the `r county$states` states into `r n_sets[2]` sets, compared with `r n_sets[1]` for the fused lasso. Iowa, Illinois, Michigan, Minnesota and Wisconsin have one coefficient, as do Massachusetts, New Hampshire, New York and Vermont. Because only differences between bordering states are penalized, each set is a connected part of the map.
+
+### Prediction with few observations {#prediction}
+
+To examine whether fusion improves prediction, we drew training samples of 100 to 1,600 counties, with at least one county from each state, and predicted the rates of `r format(county$test, big.mark = ",")` other counties. We compared five models: no state effects, separate state effects by least squares, a mixed model with normal random state effects from lme4, and the fused lasso and fused MCP with $\lambda$ chosen by cross-validation. The figure shows `r max(county$splits$rep)` random samples.
+
+```{r county-sample, fold="Code for one random sample", eval=FALSE}
+library(lme4)
+set.seed(742193388)
+n <- 100
+# one county of each state, then a random order of the others
+by_state <- split(seq_len(nrow(d)), d$state)
+first <- vapply(by_state, function(i) i[sample.int(length(i), 1)], 0L)
+order <- c(first, sample(setdiff(seq_len(nrow(d)), first)))
+train <- d[order[1:n], ]
+test <- d[order[-(1:1600)], ]                 # the same counties for every n
+train$state <- factor(train$state, levels = names(by_state))
+fold <- sample(rep_len(1:10, n))
+
+base <- y ~ low_income + log_income + unemp + bachelor + no_hs + rural
+separate <- lm(update(base, . ~ . + state), train)
+mixed <- lmer(update(base, . ~ . + (1 | state)), train)
+fused <- lapply(c(lasso = "lasso", mcp = "mcp"), function(penalty)
+  cv.sparsenal(update(base, . ~ fuse(state, neighbors = borders) + .), data = train,
+               penalty = penalty, other = "unpenalized", foldid = fold))
+error <- function(prediction) mean((test$y - prediction)^2)
+c(none = error(predict(lm(base, train), test)), separate = error(predict(separate, test)),
+  mixed = error(predict(mixed, test)),
+  sapply(fused, function(cv) error(predict(cv, test, s = "lambda.min"))))
+```
+
+```{r county-prediction, fold="Code for the figure", fig.height = 3.9, fig.cap = "Difference in mean squared prediction error from the model with separate state effects, by the number of counties used. Negative values are more accurate. Points are means over random samples and vertical lines extend two standard errors in each direction."}
+# one row for each random sample, number of counties and method
+splits <- county$splits
+separate <- splits[splits$method == "separate", ]
+labels <- c(mixed = "Mixed model", fused_lasso = "Fused lasso", fused_mcp = "Fused MCP")
+gain <- do.call(rbind, lapply(names(labels), function(m) {
+  other <- splits[splits$method == m, ]        # the same samples in the same order
+  e <- split(other$error - separate$error, other$n)
+  data.frame(method = m, n = as.numeric(names(e)), mean = sapply(e, mean),
+             se = sapply(e, function(v) sd(v) / sqrt(length(v))))
+}))
+gain$label <- factor(labels[gain$method], labels)
+side <- c(mixed = 0.95, fused_lasso = 1, fused_mcp = 1.05)     # separates the points
+ggplot(gain, aes(n * side[method], mean, color = label, shape = label)) +
+  geom_hline(yintercept = 0, linetype = 2, color = "grey50") +
+  geom_linerange(aes(ymin = mean - 2 * se, ymax = mean + 2 * se), linewidth = 0.8) +
+  geom_line(aes(linetype = label), linewidth = 0.6) + geom_point(size = 2.8) +
+  scale_x_log10(breaks = unique(gain$n)) +
+  scale_shape_manual(values = c(15, 16, 17), name = NULL) +
+  scale_linetype_manual(values = c("13", "solid", "42"), name = NULL) +
+  scale_color_manual(values = c("grey35", colors[["lasso"]], colors[["mcp"]]), name = NULL) +
+  labs(x = "counties used in the fit", y = "difference in\nmean squared error") + plain +
+  theme(legend.key.width = unit(2.5, "lines"))
+```
+
+```{r check-county, include=FALSE}
+stopifnot(identical(separate$rep, splits$rep[splits$method == "mixed"]), identical(separate$n, splits$n[splits$method == "mixed"]))
+err <- function(m, n) mean(splits$error[splits$method == m & splits$n == n])
+dif <- function(m, n) gain$mean[gain$method == m & gain$n == n]; se <- function(m, n) gain$se[gain$method == m & gain$n == n]
+stopifnot(dif("fused_lasso", 100) < -2 * se("fused_lasso", 100), dif("fused_lasso", 200) < -2 * se("fused_lasso", 200),
+          abs(err("fused_lasso", 100) - err("mixed", 100)) < 0.1, abs(dif("fused_mcp", 100)) < 2 * se("fused_mcp", 100),
+          max(abs(gain$mean[gain$n >= 400])) < 0.03, min(err("none", 1600)) > 4 * err("separate", 1600))
+```
+
+The state effects themselves are large: the mean squared error without them is `r sprintf("%.1f", err("none", 1600))` with 1,600 counties, compared with `r sprintf("%.1f", err("separate", 1600))` for separate state effects. With 100 counties, about two for each state, the error is `r sprintf("%.2f", err("separate", 100))` for separate state effects, `r sprintf("%.2f", err("fused_lasso", 100))` for the fused lasso and `r sprintf("%.2f", err("mixed", 100))` for the mixed model. The fused lasso and the mixed model are thus more accurate when there are few observations for each state, and they are about equally accurate. The fused MCP does not improve on separate effects in this case. With 400 or more counties, the four models with state effects have nearly the same error. For these data the advantage of fusion at larger sample sizes is therefore the description of the states by sets, and the loss in accuracy from this simplification is negligible.
+
+## Images of coefficients {#images}
+
+The same penalty applies to coefficients on a grid. We simulated `r heart$n` observations of 400 independent standard normal predictors whose coefficients form the heart shown above, with noise standard deviation 2. The neighbors are the 760 pairs of adjacent pixels.
+
+```{r heart-code, eval=FALSE}
+id <- matrix(1:400, 20)
+pairs <- rbind(cbind(c(id[-20, ]), c(id[-1, ])),     # vertical neighbors
+               cbind(c(id[, -20]), c(id[, -1])))     # horizontal neighbors
+fit <- cv.sparsenal(x, y, terms = fuse(1:400, neighbors = pairs), penalty = "mcp")
+```
+
+```{r heart-data, fold="Code for the simulated data and all three fits", eval=FALSE}
+set.seed(2018324263)
+x <- matrix(rnorm(200 * 400), 200)
+y <- drop(x %*% truth) + rnorm(200, sd = 2)       # truth: the heart of the first figure
+fold <- sample(rep_len(1:5, 200))
+fits <- list(lasso = cv.sparsenal(x, y, foldid = fold),
+             fused_lasso = cv.sparsenal(x, y, terms = fuse(1:400, neighbors = pairs), foldid = fold),
+             fused_mcp = cv.sparsenal(x, y, terms = fuse(1:400, neighbors = pairs),
+                                      penalty = "mcp", foldid = fold))
+
+# estimates at the value of lambda with the smallest cross-validation error
+estimates <- sapply(fits, function(cv) as.numeric(coef(cv, s = "lambda.min"))[-1])
+different <- truth[pairs[, 1]] != truth[pairs[, 2]]
+apply(estimates, 2, function(b) {
+  nonzero <- abs(b[pairs[, 1]] - b[pairs[, 2]]) > 1e-7
+  c(relative_error = sqrt(sum((b - truth)^2) / sum(truth^2)),
+    false = sum(nonzero & !different), missed = sum(!nonzero & different))
+})
+draw(estimates[, "fused_mcp"], "Fused MCP")
+```
+
+```{r heart-json, echo=FALSE, results="asis", eval=has_pkg("jsonlite")}
+thin <- function(e) {
+  s <- unique(round(seq(1, ncol(e$beta), length.out = min(30, ncol(e$beta)))))
+  B <- e$beta[, s]
+  list(l = signif(e$lambda[s], 3), best = which.min(colSums((B - heart$truth)^2)) - 1,
+       b = lapply(seq_along(s), function(j) round(pmax(-1, pmin(1.3, B[, j])), 2)),
+       z = lapply(seq_along(s), function(j) match(round(B[, j], 5), unique(round(B[, j], 5)))))
+}
+json <- list(k = heart$k, truth = heart$truth,
+             m = list(Lasso = thin(heart$example$lasso), `Fused lasso` = thin(heart$example$fused_lasso), `Fused MCP` = thin(heart$example$fused_mcp)))
+cat('```{=html}\n<div id="demo-heart"></div>\n<script type="application/json" id="heart-data">', jsonlite::toJSON(json, digits = 3), "</script>\n```\n", sep = "")
+```
+
+*Estimates along the path for one dataset. The slider starts at the value of $\lambda$ with the smallest estimation error, which is known here because the data are simulated.*
+
+```{r heart-table, echo=FALSE}
+h <- heart$reps
+med <- function(v) tapply(h[[v]], h$method, median)
+m <- c("lasso", "fused_lasso", "fused_mcp")
+knitr::kable(data.frame(c("Lasso", "Fused lasso", "Fused MCP"), sprintf("%.2f", med("error")[m]), med("false")[m], med("missed")[m], sprintf("%.1f", med("time")[m])),
+  align = "lrrrr", row.names = FALSE, col.names = c("Penalty", "Relative error", "False differences", "Missed differences", "Seconds"),
+  caption = sprintf("Medians over %d datasets, with lambda chosen by cross-validation. The relative error is the norm of the estimation error divided by the norm of the true coefficients. A false difference is a nonzero estimate for two neighbors with equal coefficients (%d pairs), and a missed difference is a zero estimate for two neighbors with different coefficients (%d pairs).", max(h$rep), 760 - nrow(edges(truth)), nrow(edges(truth))))
+stopifnot(med("error")["lasso"] > 0.7, med("error")["fused_mcp"] < med("error")["fused_lasso"], med("false")["fused_mcp"] < med("false")["fused_lasso"] / 2,
+          med("time")["fused_mcp"] > 2 * med("time")["fused_lasso"])
+```
+
+There are half as many observations as coefficients, and `r round(100 * mean(heart$truth))` percent of the coefficients are nonzero, so the lasso does not have enough sparsity to recover the image. The fused lasso has a much smaller error because only `r nrow(edges(truth))` of the 760 differences are nonzero. At the value of $\lambda$ chosen by cross-validation it also has many small false differences. This is common for the lasso, because a value of $\lambda$ that shrinks the true differences little is too small to remove all others. The fused MCP has fewer false differences and a smaller error, and it takes longer to compute.
+
+## Several coefficients at once {#joint}
+
+In some models each location has several coefficients, and all of them are expected to change at the same places. The group fused lasso places the differences between two neighbors in one group ([Bleakley and Vert, 2011](https://arxiv.org/abs/1106.4199)),
+
+$$\lambda\sum_{(j,k)}w_{jk}\,\lVert\beta_{j\cdot}-\beta_{k\cdot}\rVert_2,$$
+
+where $\beta_{j\cdot}$ contains the coefficients at location $j$. Consider two coefficients with values $(0,0,3,3)$ and $(0,0,4,4)$ along a line. Separate penalties give $3+4=7$, and the joint penalty gives $\sqrt{3^2+4^2}=5$. If the two changes were at different positions, both penalties would equal 7. The joint penalty therefore favors changes at common positions.
+
+As an example, we simulated a regression with three predictors at each of 256 locations, with six observations at each location. The three slopes are equal within each of three regions. The formula has one term for the slopes of all predictors.
+
+```{r regions-code, eval=FALSE}
+cv.sparsenal(y ~ fuse(cbind(a, b, c), by = place, neighbors = pairs, joint = TRUE),
+             data = d)
+```
+
+```{r regions-data, fold="Code for the simulated data and fits", eval=FALSE}
+grid <- expand.grid(row = 1:16, column = 1:16)
+disc <- (grid$row - 8.5)^2 + (grid$column - 8.5)^2 <= 25
+corner <- grid$column > 11 & grid$row > 11 & !disc
+slopes <- rbind(c(0, 0.5, -0.5), c(1, -0.5, 0.3), c(-0.8, 0.8, 0.8))[1 + disc + 2 * corner, ]
+id <- matrix(1:256, 16)
+pairs <- rbind(cbind(c(id[-16, ]), c(id[-1, ])), cbind(c(id[, -16]), c(id[, -1])))
+
+set.seed(1515086828)
+place <- rep(1:256, each = 6)
+z <- matrix(rnorm(1536 * 3), ncol = 3, dimnames = list(NULL, c("a", "b", "c")))
+d <- data.frame(y = rowSums(z * slopes[place, ]) + rnorm(1536), z, place = place)
+fold <- unlist(lapply(1:256, function(i) sample(6)))     # one observation of each location per fold
+
+each <- cv.sparsenal(y ~ fuse(a, by = place, neighbors = pairs) + fuse(b, by = place, neighbors = pairs) +
+                       fuse(c, by = place, neighbors = pairs), data = d, foldid = fold)
+joint <- lapply(c(lasso = "lasso", mcp = "mcp"), function(penalty)
+  cv.sparsenal(y ~ fuse(cbind(a, b, c), by = place, neighbors = pairs, joint = TRUE),
+               data = d, penalty = penalty, foldid = fold))
+
+# errors of the slopes; the joint fits list the three slopes of a location together
+error <- function(cv, byrow)
+  mean((matrix(as.numeric(coef(cv, s = "lambda.min"))[-1], 256, byrow = byrow) - slopes)^2)
+c(each = error(each, FALSE), sapply(joint, error, byrow = TRUE))
+```
+
+```{r regions-figure, fold="Code for the figure", fig.width = 7.4, fig.height = 4.6, fig.cap = "Slopes of three predictors at 256 locations, for one dataset."}
+# 256 x 3 matrices of slopes
+slopes <- list("Truth" = regions$truth, "Separate\nregressions" = regions$example$separate,
+               "Each slope\nfused" = regions$example$each_lasso,
+               "Joint\nfused lasso" = regions$example$joint_lasso,
+               "Joint\nfused MCP" = regions$example$joint_mcp)
+maps <- do.call(rbind, lapply(names(slopes), function(m)
+  data.frame(expand.grid(row = 1:16, column = 1:16, slope = paste("Slope", 1:3)),
+             method = m, value = c(slopes[[m]]))))
+maps$method <- factor(maps$method, names(slopes))
+ggplot(maps, aes(column, -row, fill = pmax(-1.2, pmin(1.2, value)))) + geom_raster() +
+  facet_grid(slope ~ method, switch = "y") +
+  scale_fill_gradient2(low = colors[["mcp"]], mid = "white", high = navy, name = NULL) +
+  coord_equal() + image + theme(strip.text.y.left = element_text(angle = 90))
+```
+
+```{r regions-table, echo=FALSE}
+g <- regions$reps
+med <- function(v) tapply(g[[v]], g$method, median)
+m <- c("separate", "each_lasso", "joint_lasso", "joint_mcp")
+knitr::kable(data.frame(c("Separate regressions", "Each slope fused", "Joint fused lasso", "Joint fused MCP"), sprintf("%.4f", med("mse")[m]), med("regressions")[m], ifelse(is.na(med("time")[m]), "", sprintf("%.0f", med("time")[m]))),
+  align = "lrrr", row.names = FALSE, col.names = c("Method", "Mean squared error of the slopes", "Distinct regressions", "Seconds"),
+  caption = sprintf("Medians over %d datasets, with lambda chosen by cross-validation.", max(g$rep)))
+e <- tapply(g$mse, list(g$rep, g$method), mean)
+stopifnot(all(e[, "joint_lasso"] < e[, "each_lasso"]), med("mse")["joint_mcp"] < med("mse")["joint_lasso"], med("regressions")["joint_mcp"] > 3)
+better <- sum(e[, "joint_mcp"] < e[, "joint_lasso"])
+```
+
+Six observations are too few to estimate three slopes at one location accurately. All fused estimates are much closer to the truth, and the joint penalty is more accurate than separate penalties for the three slopes. The joint fused MCP has the smallest error in `r if (better == max(g$rep)) "each dataset" else sprintf("%d of the %d datasets", better, max(g$rep))`. All of the methods estimate more than the three distinct regressions of the simulation, so the number of sets chosen by cross-validation should be read as an upper estimate of the number of regions here.
+
+### Clustering {#clustering}
+
+Joint fusion also gives a method of clustering. Each observation is given its own center, and the differences between the centers of nearby observations are penalized. As $\lambda$ increases, centers become equal, and observations with a common center form a cluster ([Hocking et al., 2011](https://icml.cc/2011/papers/419_icmlpaper.pdf)). We apply this to the four measurements of the iris data, with penalties between each flower and its eight nearest neighbors and weights that decrease with distance.
+
+```{r cluster}
+z <- unique(scale(as.matrix(iris[, 1:4])))
+m <- nrow(z)
+h <- as.matrix(dist(z))
+pairs <- unique(do.call(rbind, lapply(1:m, function(i) {
+  j <- order(h[i, ])[2:9]
+  cbind(pmin(i, j), pmax(i, j))
+})))
+D <- kronecker(Matrix::Diagonal(4), graph_diff_matrix(pairs, m))  # all four measurements
+path <- sparsenal(NULL, as.numeric(z), penalty = "groupfused", D = D,
+                  d.groups = rep(seq_len(nrow(pairs)), 4),
+                  group.weights = exp(-h[pairs]^2 / 2), nlambda = 40)
+```
+
+```{r cluster-figure, fold="Code for the figure", fig.height = 3.8, fig.cap = "Centers for the iris data as lambda increases, on the first two principal components. Points are flowers, and each line is the path of one center. Shapes and colors show the species, which is not used in the fit."}
+species <- iris$Species[!duplicated(scale(as.matrix(iris[, 1:4])))]
+axes <- svd(z)$v[, 1:2]
+# the data, preceded by the centers for each value of lambda
+centers <- c(lapply(seq_along(path$lambda), function(l) matrix(path$beta[, l], m)), list(z))
+lines <- do.call(rbind, lapply(seq_along(centers), function(l)
+  data.frame(step = l, flower = 1:m, species, centers[[l]] %*% axes)))
+ggplot(lines, aes(X1, X2, group = flower, color = species)) +
+  geom_path(alpha = 0.35, linewidth = 0.5) +
+  geom_point(data = subset(lines, step == length(centers)), aes(shape = species), size = 1.8) +
+  scale_shape_manual(values = c(16, 2, 15), name = NULL) +
+  scale_color_manual(values = c(navy, "#CB8315", "#18987F"), name = NULL) +
+  coord_equal() + labs(x = "first component", y = "second component") + plain
+```
+
+```{r check-cluster, include=FALSE}
+clusters <- lapply(seq_along(path$lambda), function(l) match(k <- apply(round(matrix(path$beta[, l], m), 5), 1, paste, collapse = " "), unique(k)))
+two <- which(vapply(clusters, max, 0) == 2)
+mixed <- vapply(clusters, function(g) max(table(g)) < 60 && any(rowSums(table(g, species)[, 2:3] > 0) == 2), TRUE)
+stopifnot(all(path$certified), length(two) > 5, any(mixed),
+          all(vapply(clusters[two], function(g) all(table(g, species == "setosa") %in% c(0, 50, m - 50)), TRUE)))
+```
+
+Over a range of $\lambda$ there are exactly two clusters, one with the `r sum(species == "setosa")` flowers of the species setosa and one with the `r sum(species != "setosa")` flowers of the other two species. The measurements of versicolor and virginica overlap, and at smaller values of $\lambda$ the clusters separate them only partly.
+
+## Neighbors on a tree: words in hotel reviews {#tree}
+
+A tree can also define neighbors. [Yan and Bien (2020)](https://doi.org/10.1080/01621459.2020.1796677) consider the prediction of hotel ratings from the words of a review. Many words are rare, so their coefficients are difficult to estimate individually, and they use a tree of word similarity to combine words with related meanings. We use the data in their R package rare: `r words$n` TripAdvisor reviews with ratings from 1 to 5 and counts of `r length(words$coef)` adjectives, of which `r words$single` occur in a single review.
+
+We assign a coefficient to every node of the tree and penalize the absolute difference between each node and its parent. The nodes above the words have no column of data, and they connect related words. This penalty differs from the one of Yan and Bien, who write the coefficient of a word as a sum over its ancestors and penalize the terms of the sum.
+
+```{r words-code, eval=FALSE}
+# x: counts of the words, followed by one column of zeros for each node above the words
+cv.sparsenal(x, y, terms = fuse(1:399, neighbors = cbind(child, parent),
+                                weights = rep(1, 398)))
+```
+
+```{r words-data, fold="Code for the tree and the data", eval=FALSE}
+data(list = c("data.dtm", "data.hc", "data.rating"), package = "rare")
+words <- data.hc$labels
+y <- as.numeric(data.rating)
+# The tree is an hclust object. Node i is word i for i <= 200, and node 200 + i is merge i.
+parent <- integer(399)
+for (i in 1:199) for (branch in data.hc$merge[i, ])
+  parent[if (branch < 0) -branch else 200 + branch] <- 200 + i
+child <- which(parent > 0)
+parent <- parent[child]
+x <- cbind(as.matrix(data.dtm)[, words], matrix(0, length(y), 199))
+colnames(x) <- c(words, paste0("node", 1:199))
+set.seed(703997875)
+fit <- cv.sparsenal(x, y, terms = fuse(1:399, neighbors = cbind(child, parent), weights = rep(1, 398)),
+                    foldid = sample(rep_len(1:5, 500)))
+coefficients <- setNames(as.numeric(coef(fit, s = "lambda.min"))[2:201], words)
+```
+
+```{r words-figure, fold="Code for the figure", fig.height = 4.2, fig.cap = "Estimated change in the rating for each additional use of a word, for sets of at least two words with a common coefficient of at least 0.1 in absolute value."}
+coefficients <- words$coef                    # one for each word
+sets <- split(names(coefficients), round(coefficients, 4))
+bars <- data.frame(value = as.numeric(names(sets)), size = lengths(sets),
+  label = sapply(sets, function(w)
+    paste0(paste(head(w, 4), collapse = ", "), if (length(w) > 4) sprintf(" + %d more", length(w) - 4))))
+bars <- subset(bars, abs(value) >= 0.1 & size >= 2)
+bars <- bars[order(bars$value), ]
+ggplot(bars, aes(value, seq_along(value), fill = value > 0)) +
+  geom_col(orientation = "y", width = 0.7) +
+  geom_text(aes(x = pmax(value, 0) + 0.02, label = label), hjust = 0, size = 3.9) +
+  scale_fill_manual(values = c(colors[["mcp"]], navy), guide = "none") +
+  coord_cartesian(xlim = range(bars$value) + c(0, 1)) +
+  labs(x = "change in the rating per use of the word", y = NULL) +
+  plain + theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+```
+
+```{r words-numbers, include=FALSE}
+u <- words$splits
+gain <- u$lasso - u$tree
+stopifnot(mean(gain) > 2 * sd(gain) / sqrt(nrow(u)))
+```
+
+The `r length(words$coef)` words have `r length(unique(round(words$coef, 6)))` distinct coefficients. The set with the most negative coefficient includes *unhelpful* and *stupid*, and the largest positive coefficients belong to pairs such as *joyful* and *awesome*. The tree has one main branch for positive and one for negative words, and within each branch the words are arranged by their use in a large collection of text. Some sets therefore contain words with quite different meanings. In `r nrow(u)` random splits into 400 reviews for fitting and 100 for prediction, the mean squared error was `r sprintf("%.2f", mean(u$tree))` with the tree, `r sprintf("%.2f", mean(u$lasso))` for the lasso on individual words and `r sprintf("%.2f", mean(u$none))` for the average rating. The words thus explain a modest part of the variation in ratings, and the tree improves on the lasso.
+
+## Weights {#weights}
+
+Levels of a factor usually have different numbers of observations, and the weights $w_g$ determine how this affects the fit. Consider first a single coefficient $\beta_j$ with a lasso penalty $\lambda w_j\lvert\beta_j\rvert$ in a linear model with centered columns. All coefficients are zero exactly when $\lvert x_j^\top y/n\rvert \le \lambda w_j$ for every $j$. If no predictor has an effect and the noise has standard deviation $\sigma$, then $x_j^\top y/n$ has mean zero and standard deviation $\sigma s_j/\sqrt{n}$, where $s_j$ is the standard deviation of column $j$. The chance that this quantity exceeds its bound is therefore
+
+$$P\left(\lvert Z\rvert > \frac{\lambda\sqrt{n}\,w_j}{\sigma s_j}\right),$$
+
+with $Z$ standard normal. This chance is equal for all columns when $w_j = s_j$, which is the effect of standardizing the columns.
+
+The same calculation applies to an ordered factor. With $\delta_j = \beta_{j+1}-\beta_j$, the model can be written in terms of the indicators that the level is above $j$, and the penalty is $\lambda\sum_j w_j\lvert\delta_j\rvert$. If a proportion $F_j$ of the observations is at or below level $j$, this indicator has standard deviation $\sqrt{F_j(1-F_j)}$, and sparsenal uses this value as the default weight. The weight of a difference is thus the standard deviation, when nothing has an effect, of the quantity that is compared with $\lambda$ to decide whether that difference is zero, leaving out the common factor $\sigma/\sqrt{n}$.
+
+The table gives an example with 1,000 observations at five levels, $\sigma = 1$ and $\lambda = 0.1$, for the difference between levels 2 and 3 and for the difference between levels 4 and 5, where level 5 has 10 observations.
+
+```{r weights-table, fold="Code for the table"}
+counts <- c(300, 300, 200, 190, 10)
+n <- sum(counts)
+sigma <- 1
+lambda <- 0.1
+below <- cumsum(counts)[c(2, 4)] / n          # proportion at or below levels 2 and 4
+default <- sqrt(below * (1 - below))          # default weights
+bound <- function(w) lambda * sqrt(n) * w / (sigma * default)
+jump <- function(w) lambda * w / default^2
+knitr::kable(
+  data.frame(c("Levels 2 and 3", "Levels 4 and 5"), sprintf("%.3f", default), sprintf("%.1f", bound(1)),
+             sprintf("%.1f", bound(default)), sprintf("%.4f", 2 * pnorm(-bound(default))),
+             sprintf("%.2f", jump(1)), sprintf("%.2f", jump(default))),
+  align = "lrrrrrr",
+  col.names = c("Difference between", "Default weight", "Bound, weight 1", "Bound, default weight",
+                "Chance of exceeding it, default", "Smallest jump, weight 1", "Smallest jump, default"),
+  caption = paste("Bounds are in standard deviations of the compared quantity. The smallest jump is the",
+                  "difference in means at which the estimate becomes nonzero without noise, when this is the only effect."))
+```
+
+```{r check-weights, include=FALSE}
+stopifnot(all(round(default, 3) == c(0.490, 0.099)), all(round(jump(1), 2) == c(0.42, 10.1)))
+```
+
+With weights equal to one, the jump at the rare level must exceed 10 standard deviations of the noise to be estimated as nonzero, so rare levels are almost always merged with their neighbors. With the default weights the two differences have the same chance of a false change.
+
+For an unordered factor with all pairs of levels penalized, the quantities compared with $\lambda w_{jk}$ are not unique, because the differences are linearly dependent. The default weights use the smallest set, for which the standard deviation is proportional to $\sqrt{p_j+p_k-(p_j-p_k)^2}/K$ with $K$ levels and proportions $p_j$. The chances of a false difference are equal for this set, and they are similar but not exactly equal for the estimates. The argument `weights` of `fuse()` replaces the default, and `multiplier` scales the penalty of one term relative to the others.
+
+## Other models {#models}
+
+All of these penalties are available for logistic, Poisson and Cox models. The following model describes the number of car insurance claims in 64 groups of policyholders, with an offset for the number of policies.
+
+```{r insurance, eval=has_pkg("MASS")}
+insurance <- transform(MASS::Insurance, log_holders = log(Holders))
+set.seed(20261901)
+claims <- cv.sparsenal(
+  Claims ~ fuse(District) + fuse(Group) + fuse(Age) + offset(log_holders),
+  data = insurance, family = "poisson", penalty = "mcp", nfolds = 8)
+summary(claims)
+```
+
+District is an unordered factor, so all pairs of districts are compared, and districts 2 and 3 have a common coefficient. Car group and age are ordered factors, and only adjacent levels are compared.
+
+## Choice of a penalty {#choice}
+
+| Structure | Call | Estimate | Limitation |
+|:---|:---|:---|:---|
+| Ordered levels or times | `fuse(f)` | constant between changes | jumps where the effect is smooth |
+| Smooth effect with changes in slope | `fuse(t, order = 2)` or `3` | piecewise linear or quadratic | does not represent jumps well |
+| Unordered levels | `fuse(f, neighbors = "all")` | sets of levels | $K(K-1)/2$ differences for $K$ levels |
+| Map, grid or tree | `fuse(f, neighbors = pairs)` | sets that are connected | depends on the relevance of the neighbors |
+| Several coefficients per level | `fuse(cbind(a, b), by = f, joint = TRUE)` | common changes | all coefficients differ at a change, even if only one does |
+| Equal and zero coefficients | `lasso()` added for the same columns | sets of levels, some at zero | zero must be a meaningful value |
+
+The lasso version is convex, so its solution does not depend on a starting value, and it is a good first choice when the main purpose is prediction. The MCP version shrinks large differences less, which tends to give fewer sets and estimates close to the averages within sets when the changes are large relative to the noise. It can have several local minima, and in some datasets its results vary more. Both can be fitted with the same folds, as above, and their cross-validation errors compared.
+
+## Other packages {#packages}
+
+Several R packages fit some of these models.
+
+| Package | Neighbors | Models | Nonconvex fusion |
+|:---|:---|:---|:---|
+| sparsenal | line, trends, any graph, joint | linear, logistic, Poisson, other GLMs, Cox | yes |
+| [genlasso](https://CRAN.R-project.org/package=genlasso) | line, trends, any graph | linear | no |
+| fusednet | line | linear, GLMs, Cox | no |
+| [flsa](https://CRAN.R-project.org/package=flsa) | line, any graph | means only, no predictors | no |
+| [penalized](https://CRAN.R-project.org/package=penalized) | line | linear, logistic, Poisson, Cox | no |
+| [quadrupen](https://CRAN.R-project.org/package=quadrupen) | any graph | linear | no |
+| [smurf](https://CRAN.R-project.org/package=smurf) | line, any graph, for levels of factors | linear, GLMs | no |
+
+The figure compares computing times on the lasso versions of problems that at least one other package fits, with 30 values of $\lambda$ and one thread.
+
+```{r speed-example, fold="Code to time one comparison (a 20 by 20 grid)", eval=FALSE}
+set.seed(20261224)
+n <- 1200
+p <- 400
+x <- sqrt(0.5) * matrix(rnorm(n * p), n) + sqrt(0.5) * rnorm(n)     # correlation 0.5
+x <- sweep(x, 2, colMeans(x))
+steps <- as.numeric(outer(1:20, 1:20, function(i, j) (i > 10) + (j > 12)))
+signal <- drop(x %*% steps)
+y <- 1.7 * signal / sd(signal) + rnorm(n)
+y <- y - mean(y)
+id <- matrix(1:p, 20)
+D <- graph_diff_matrix(rbind(cbind(c(id[-20, ]), c(id[-1, ])), cbind(c(id[, -20]), c(id[, -1]))), p)
+
+# penalty = "genlasso" is the lasso penalty on the rows of D
+system.time(fit <- sparsenal(x, y, penalty = "genlasso", D = D, nlambda = 30, lambda.min.ratio = 0.01))
+system.time(other <- genlasso::fusedlasso(y, x, D = D, minlam = min(fit$lambda), maxsteps = 1e6))
+max(abs(as.matrix(fit$beta) - coef(other, lambda = fit$lambda)$beta))
+```
+
+```{r speed-figure, fold="Code for the figure", fig.width = 7.4, fig.height = 5.6, fig.cap = "Seconds for 30 values of lambda. An open symbol marks a solution whose objective exceeds the smallest one by more than 0.1 percent."}
+problems <- c("line_tall", "line_wide", "line_logistic", "grid", "image", "signal", "trend")
+packages <- c("sparsenal", "fusednet", "flsa", "genlasso", "quadrupen", "penalized")
+times <- subset(speed$table, problem %in% problems & finished)   # one row per problem and package
+times$panel <- paste0(times$label, "\n", times$size)
+times$panel <- factor(times$panel, unique(times$panel))
+times$solver <- factor(times$solver, rev(packages))
+ggplot(times, aes(seconds, solver, color = solver == "sparsenal", shape = excess > 1e-3)) +
+  geom_point(size = 2.6) +
+  geom_text(aes(label = signif(seconds, 2)), hjust = -0.35, size = 3.4) +
+  facet_wrap(~panel, ncol = 2, scales = "free_y") +
+  scale_x_log10(limits = c(0.01, 400), breaks = 10^(-2:2), labels = c("0.01", "0.1", "1", "10", "100")) +
+  scale_color_manual(values = c("grey45", colors[["lasso"]]), guide = "none") +
+  scale_shape_manual(values = c(19, 21), guide = "none") +
+  labs(x = "seconds", y = NULL) + plain
+```
+
+```{r check-speed, include=FALSE}
+sec <- function(p, s) times$seconds[times$problem == p & times$solver == s]
+stopifnot(sec("signal", "fusednet") < sec("signal", "sparsenal"), sec("line_tall", "sparsenal") < sec("line_tall", "fusednet"))
+```
+
+For regression on a grid, sparsenal takes `r sec("grid", "sparsenal")` seconds and genlasso `r round(sec("grid", "genlasso"))`. Differences are smaller on a line, where the times of fusednet and sparsenal are of the same order. In these comparisons sparsenal is faster for linear and logistic regression, and fusednet is faster for a long signal without predictors. For Cox models with neighbors on a line, which are not in the figure, fusednet was 3 to 5 times faster than sparsenal. The packages also differ in accuracy at their default settings, and quadrupen did not reach the smallest objective in two problems.
+
+## Explicit forms {#forms}
+
+In the table, $E$ is the set of pairs of neighbors and $\beta_{j\cdot}$ is the vector of coefficients at level $j$. The MCP version replaces each term $\lambda w t$ by $p(t;\lambda w)$.
+
+| Penalty | Definition | Term |
+|:---|:---|:---|
+| Fused lasso on a line | $\lambda\sum_j w_j\lvert\beta_{j+1}-\beta_j\rvert$ | `fuse(f)` |
+| Fused lasso on a graph | $\lambda\sum_{(j,k)\in E}w_{jk}\lvert\beta_j-\beta_k\rvert$ | `fuse(f, neighbors = pairs)` |
+| Trend filter of order $k$ | $\lambda\sum_j w_j\lvert(\Delta^{k}\beta)_j\rvert$ | `fuse(t, order = k)` |
+| Joint fusion | $\lambda\sum_{(j,k)\in E}w_{jk}\lVert\beta_{j\cdot}-\beta_{k\cdot}\rVert_2$ | `fuse(cbind(a, b), by = f, joint = TRUE)` |
+| Fusion with sparsity | $\lambda\sum_{(j,k)\in E}w_{jk}\lvert\beta_j-\beta_k\rvert + \lambda\sum_j v_j\lvert\beta_j\rvert$ | `terms = list(fuse(1:p), lasso(1:p))` |
+
+The last row is the original fused lasso of [Tibshirani et al. (2005)](https://doi.org/10.1111/j.1467-9868.2005.00490.x) when the pairs are adjacent coefficients, up to separate tuning of the two parts. Here $\Delta^k$ takes differences $k$ times, so $\Delta^2$ gives $\beta_j-2\beta_{j+1}+\beta_{j+2}$ for equally spaced values. In matrix form, `terms = fuse(columns, ...)` specifies the same penalties for the columns of a design matrix (`?penalty_terms`).
+
+## References
+
+- Bleakley, K. and Vert, J.-P. (2011). The group fused lasso for multiple change-point detection. [arXiv:1106.4199](https://arxiv.org/abs/1106.4199).
+- Hocking, T. D., Joulin, A., Bach, F. and Vert, J.-P. (2011). Clusterpath: an algorithm for clustering using convex fusion penalties. *Proceedings of the 28th International Conference on Machine Learning*.
+- Kim, S.-J., Koh, K., Boyd, S. and Gorinevsky, D. (2009). $\ell_1$ trend filtering. *SIAM Review*, 51(2), 339 to 360.
+- Tibshirani, R., Saunders, M., Rosset, S., Zhu, J. and Knight, K. (2005). Sparsity and smoothness via the fused lasso. *Journal of the Royal Statistical Society: Series B*, 67(1), 91 to 108.
+- Tibshirani, R. J. and Taylor, J. (2011). The solution path of the generalized lasso. *The Annals of Statistics*, 39(3), 1335 to 1371.
+- Yan, X. and Bien, J. (2020). Rare feature selection in high dimensions. *Journal of the American Statistical Association*, 116(534), 887 to 900.
+- Zhang, C.-H. (2010). Nearly unbiased variable selection under minimax concave penalty. *The Annals of Statistics*, 38(2), 894 to 942.
+
+```{r scripts, echo=FALSE, results="asis"}
+cat("```{=html}", "<script>", readLines("js/geometry.js"), readLines("js/slider.js"), "</script>", "```", sep = "\n")
+```

@@ -1,0 +1,28 @@
+.Rproj.user
+.Rhistory
+.RData
+.httr-oauth
+.DS_Store
+.quarto
+
+src/*.o
+src/*.so
+src/*.dll
+src/*.bak
+
+# Local plans, benchmark tools and experiment evidence live outside this repo.
+/bench/
+/reviews/
+/PROJECT_REVIEW_CHECKLIST.md
+/sparsenal_*.tar.gz
+literature
+# testthat writes this on every run of any test that plots
+Rplots.pdf
+# testthat writes failure snapshots here
+tests/testthat/_problems/
+.claude/
+# analysis smoke-run and scratch output (regenerable), at any depth
+analysis/**/output/
+# locally rendered README preview and locally built vignettes (regenerable)
+/README.html
+/inst/doc/

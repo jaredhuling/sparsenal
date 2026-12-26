@@ -1,0 +1,346 @@
+---
+title: "Inference after selection"
+description: "Confidence intervals and p-values for predictors and fused regions selected by a penalized fit: randomized splitting of the response, polyhedral inference at a fixed lambda, what each guarantees and where each fails."
+output:
+  rmarkdown::html_vignette:
+    toc: true
+vignette: >
+  %\VignetteIndexEntry{Inference after selection}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+<!-- Use MathJax's TeX web fonts: locally installed STIX fonts can lack the script letters of \mathcal{A}, which then show as empty boxes. -->
+<script type="text/x-mathjax-config">
+MathJax.Hub.Config({ "HTML-CSS": { availableFonts: [], preferredFont: null, webFont: "TeX" } });
+</script>
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
+                      fig.height = 4.5, dpi = 120)
+source("_style.R")
+```
+
+<style>
+body { box-sizing: border-box; width: 100%; max-width: 900px; padding: 0 1.25em; font-size: 16px; line-height: 1.55; }
+#TOC { width: auto; max-width: 100%; margin-left: 0; }
+table, pre { display: block; max-width: 100%; overflow-x: auto; }
+img { max-width: 100%; height: auto; margin: 0; }
+p code, td code, li code { white-space: normal; overflow-wrap: anywhere; }
+a:focus-visible, summary:focus-visible { outline: 2px solid #006c77; outline-offset: 2px; }
+</style>
+
+This document describes confidence intervals and p-values for coefficients, or for fused regions of a signal, that were selected by fitting a penalized model to the same data. It is written for analysts who want to report uncertainty after selection, and we assume the model, notation and [glossary](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#glossary) of [Getting started](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html) and the tuning methods of [Hyperparameter tuning and checking a fit](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html).
+
+## Selection and the validity of ordinary intervals
+
+Suppose a set $\mathcal{A}$ of predictors is selected with the lasso and we refit those predictors by least squares. The usual intervals from that refit are computed as if $\mathcal{A}$ had been fixed before the data were seen. Because $\mathcal{A}$ consists of the predictors that appeared most strongly associated with $y$ in this sample, their refitted coefficients tend to be larger in magnitude than the quantities they estimate, so the usual intervals are too short and the p-values too small. The simulation in the section on Type I error below shows the size of this effect in one design.
+
+Write $y = \mu + \varepsilon$ with $\varepsilon \sim N(0, \sigma^2 I_n)$. For a selected set $\mathcal{A}$, the target of inference in this document is the coefficient vector of the least squares regression of the mean $\mu$ on an intercept and the selected columns $X_{\mathcal{A}}$,
+$$
+(\beta^{\mathcal{A}}_0, \beta^{\mathcal{A}}) = \arg\min_{a_0, a} \lVert \mu - a_0 \mathbf{1} - X_{\mathcal{A}} a \rVert_2^2 .
+$$
+This target is defined whether or not the selected model is correct, and it equals the true coefficients when $\mathcal{A}$ contains every predictor with a nonzero coefficient. It depends on $\mathcal{A}$, so a coefficient's target can change when a different set is selected. For the other families, the target is the coefficient vector of the corresponding generalized linear model on the selected predictors.
+
+The package provides two constructions. Randomized splitting divides the randomness in $y$ into two independent parts, a selection copy used to choose the model and an inference copy used to estimate it. Polyhedral inference uses all of $y$, and the reference distribution is adjusted for the selection by conditioning on the event that the observed model was selected.
+
+| | Randomized splitting (`split_infer()`) | Polyhedral inference (`lasso_infer()`, `genlasso_infer()`) |
+|:--|:--|:--|
+| Selection | Any penalty with a design matrix, and the generalized lasso for denoising (`x = NULL`); $\lambda$ tuned on the selection copy | Lasso or generalized lasso at a $\lambda$ fixed without using $y$ |
+| Families | Gaussian (identity link), binomial (logit), Poisson (log), Gamma (log) | Gaussian (identity link) |
+| Conditions on | The selection copy of the response | The selected set and the signs of its coefficients |
+| Validity with known $\sigma$ or shape | Exact Gaussian intervals given the selection copy (Gaussian); large-sample Wald intervals (other families) | Exact Gaussian intervals given the selection event |
+| Validity with estimated $\sigma$ or shape | Approximate | Approximate |
+| Cost | Selection and estimation each use a noisier response | Intervals can be very long |
+
+Each result records the construction in its `method` field and the guarantee in its `validity` field: `"conditional Gaussian"` (exact Gaussian intervals given the selection), `"asymptotic Wald"` (large-sample intervals from a generalized linear model refit) or `"approximate plug-in"` ($\sigma$ or the Gamma shape estimated from the data, with no finite-sample guarantee).
+
+## Inference for a fitted model
+
+`infer()` takes a fit from `sparsenal()` or `cv.sparsenal()` together with the data, and the construction is determined by the fit. Polyhedral inference is used only for a `sparsenal()` fit computed at a supplied $\lambda$ with the Gaussian family, identity link, lasso or generalized lasso penalty, and no penalty factors, observation weights or offsets. Every other fit, including every `cv.sparsenal()` fit, is analyzed by randomized splitting, and `method = "polyhedral"` on a cross-validated fit stops with an error, because a $\lambda$ chosen from $y$ changes the selection event that the polyhedral construction conditions on.
+
+Simulate a linear model with three nonzero coefficients among $p = 40$ and noise standard deviation $\sigma = 1$.
+
+```{r lasso-data}
+library(sparsenal)
+set.seed(20261101)
+n <- 150; p <- 40; sigma <- 1
+x <- matrix(rnorm(n * p), n, p)
+beta <- c(1, -1, 0.6, rep(0, p - 3))
+y <- as.numeric(x %*% beta) + rnorm(n, sd = sigma)
+```
+
+For polyhedral inference, $\lambda$ must be fixed without using $y$. One choice that depends only on $n$, $p$ and $\sigma$, of the order used in the theory of the lasso, is $\lambda = \sigma \sqrt{2 \log(p) / n}$, on the scale of the lasso objective in Getting started. Fit the lasso at that value and pass the known $\sigma$.
+
+```{r lasso-poly}
+lam <- sigma * sqrt(2 * log(p) / n)
+fit <- sparsenal(x, y, penalty = "lasso", lambda = lam)
+res_poly <- infer(fit, x, y, s = lam, sigma = sigma)
+res_poly
+```
+
+```{r lasso-poly-checks, include = FALSE}
+# statements in the prose below; stop if a package change breaks them
+stopifnot(res_poly$method == "lasso (polyhedral)", identical(res_poly$active, 1:3),
+          all(res_poly$table$conf.low < beta[1:3] & beta[1:3] < res_poly$table$conf.high),
+          res_poly$validity == "conditional Gaussian",
+          all(res_poly$table$p.value < 1e-6))
+```
+
+At $\lambda = `r signif(lam, 3)`$, the three predictors with nonzero coefficients are selected and no others, and each interval contains the true coefficient. The table has no intercept row, because the polyhedral construction centers $y$ and the columns of $X$.
+
+When $\lambda$ is chosen by cross-validation, the same call gives inference by randomized splitting.
+
+```{r lasso-split}
+cvfit <- cv.sparsenal(x, y, penalty = "lasso", nfolds = 5)
+res_split <- infer(cvfit, x, y, sigma = sigma, nfolds = 5, seed = 7)
+res_split
+res_split$selection_lambda
+```
+
+```{r lasso-split-checks, include = FALSE}
+stopifnot(res_split$method == "split", all(1:3 %in% res_split$active),
+          length(res_split$active) > 3, res_split$validity == "conditional Gaussian",
+          all(res_split$table$p.value[-(1:4)] > 0.05))
+```
+
+For the selection, cross-validation is repeated on the selection copy of $y$ and its `lambda.min` is used, so the selected set and `selection_lambda` can differ from those of `cvfit`. Here the three true predictors and `r length(res_split$active) - 3` others are selected, and the intervals for the others contain zero. For a fit tuned by cross-validation, `s` (`"lambda.min"` or `"lambda.1se"`) specifies the rule for selection on the selection copy. The arguments `nfolds` and `seed` are passed to `split_infer()`, and `seed` fixes the random split. `split_infer()` calls `set.seed(seed)` before drawing $W$, so in a simulation the seed must differ from the one that generated the data; the same seed would make $W$ a copy of the simulated values and leave $U$ and $V$ dependent. `confint()`, `coef()` and `summary()` extract the table of the results above.
+
+## Randomized splitting of the response
+
+Randomized splitting is also called data fission. For Gaussian responses, `split_infer()` draws $W \sim N(0, \sigma^2 I_n)$ independently of $y$ and forms a selection copy and an inference copy,
+$$
+U = y + \nu W, \qquad V = y - W / \nu ,
+$$
+where $\nu > 0$ is the argument `noise_ratio` (default 1). Both copies have mean $\mu$, and $\operatorname{Cov}(U, V) = \sigma^2 I_n - \sigma^2 I_n = 0$; because they are jointly Gaussian, they are independent ([Rasines and Young, 2023](https://doi.org/10.1093/biomet/asac070); [Leiner et al., 2025](https://doi.org/10.1080/01621459.2023.2270748)). The model is selected from $U$ alone, by cross-validation on $U$ with any penalty. Given $U$, the selected set is fixed, and the least squares fit of $V$ on an intercept and $X_{\mathcal{A}}$ is Gaussian with mean $(\beta^{\mathcal{A}}_0, \beta^{\mathcal{A}})$ and a covariance matrix that uses the variance of $V$, $\sigma_V^2 = \sigma^2 (1 + 1/\nu^2)$. The intervals are therefore exact given the selection, for any selection rule that uses only $U$ and independent randomness such as the cross-validation folds.
+
+This argument makes no use of how the selection was computed, so it applies to the nonconvex penalties (MCP, SSL and TWIN), whose selected set can depend on the path and starting values of the solver, and to the group and structured penalties when there is a design matrix; for denoising (`x = NULL`), only the generalized lasso is available. The same `infer()` call works on a cross-validated MCP fit, with the concavity $\gamma$ taken from the fit.
+
+```{r mcp-split}
+cv_mcp <- cv.sparsenal(x, y, penalty = "mcp", nfolds = 5)
+res_mcp <- infer(cv_mcp, x, y, sigma = sigma, nfolds = 5, seed = 7)
+res_mcp
+```
+
+```{r mcp-checks, include = FALSE}
+stopifnot(res_mcp$method == "split", all(1:3 %in% res_mcp$active),
+          all(res_mcp$table$p.value[2:4] < 1e-3), all(res_mcp$table$p.value[-(1:4)] > 0.05))
+```
+
+With MCP, the three true predictors are selected, with intervals that exclude zero, along with `r length(res_mcp$active) - 3` others, whose intervals contain zero.
+
+Splitting reduces precision. With the default $\nu = 1$, $\sigma_V = \sigma\sqrt{2}$, so the intervals are about 1.41 times as wide as least squares intervals for the same predictors computed from $y$ with a model fixed in advance. A larger $\nu$ reduces the variance of $V$ and narrows the intervals, at the price of a noisier selection copy, whose variance is $\sigma^2(1 + \nu^2)$.
+
+The independence of $U$ and $V$ requires the true $\sigma$. If a working value $\tilde\sigma$ replaces $\sigma$ in the distribution of $W$, then both underestimating and overestimating $\sigma$ leave the copies dependent, with covariance $\operatorname{Cov}(U, V) = (\sigma^2 - \tilde\sigma^2) I_n$, and the selection can then depend on the noise in $V$; wider intervals do not restore the independence. When `sigma` is not supplied, `split_infer()` estimates it from the residuals of a cross-validated fit to $y$ and inflates the estimate, and the result is labeled `"approximate plug-in"`. The guarantee therefore applies when $\sigma$ is known, for example from the specification of a measuring instrument; an estimate from separate data still leaves the copies slightly dependent when it differs from $\sigma$.
+
+## Polyhedral inference at a fixed lambda
+
+At a fixed $\lambda$, the optimality conditions of the lasso imply that the set of responses for which the lasso solution has active set $\mathcal{A}$ and coefficient signs $s_{\mathcal{A}}$ is a polyhedron $\{y : \Gamma y \le b\}$, with $\Gamma$ and $b$ determined by $X$, $\mathcal{A}$, $s_{\mathcal{A}}$ and $\lambda$ ([Lee et al., 2016](https://doi.org/10.1214/15-AOS1371)). Each target coefficient $\beta^{\mathcal{A}}_j$ is a linear combination $h_j^\top \mu$, and conditional on the polyhedron, $h_j^\top y$ follows a Gaussian distribution truncated to an interval computed from $\Gamma$ and $b$. Inverting this truncated distribution gives p-values and intervals that are exact given the selection event when $\sigma$ is known and the errors are Gaussian. Since the conditioning event is computed from the selected set and the signs, an inexact solution with a wrong active set or sign would lead to conditioning on the wrong event. `infer()` therefore refits at a KKT tolerance of $10^{-8}$ and stops when that fit fails its certificate, and `lasso_infer()` warns when the observed $y$ violates the reconstructed constraints.
+
+The construction has three limits. The value of $\lambda$ must not depend on $y$; with `method = "polyhedral"`, `infer()` warns when the requested $\lambda$ belongs to a path generated from $y$, and with the default `method = "auto"` randomized splitting is used for such a fit. With an estimated $\sigma$, the intervals are approximate. Finally, the intervals can be very long. When the observed $h_j^\top y$ is close to an end of its truncation interval, the truncated distribution function at the observed value changes slowly with the hypothesized value of the target, so the interval extends far in that direction. For the interval that conditions on the signs, which `lasso_infer()` computes, the expected length is infinite ([Kivaranovic and Leeb, 2021](https://doi.org/10.1080/01621459.2020.1732989)). Such an interval can still be short with high probability, and an occasional very long interval follows from the construction itself.
+
+`genlasso_infer()` extends the construction to a penalty on $D\beta$. The selection event is defined by the rows of $D$ at which $D\hat\beta$ is nonzero and their signs, and the target for coefficient $j$ is the $j$th coefficient of the least squares fit of $\mu$ restricted to the coefficient vectors at which every row of $D\beta$ that is zero in the fit is also zero. For denoising with a fusion matrix, this target is the mean of $\mu$ over the fused segment that contains $j$. Unlike the target defined at the start of this document, `genlasso_infer()` fits no intercept and does not standardize the columns of $X$, following the convention of `sparsenal()` for penalties on $D\beta$, so its estimates are on the scale of the data. The construction requires the rows of $D$ at zero to be linearly independent. This fails for a graph whose fused edges contain a cycle, which is common on image grids, and `genlasso_infer()` then stops with an error. For such graphs, pass `method = "split"` to `infer()` to use the randomized splitting of the next section.
+
+## Region means after denoising
+
+For denoising on a graph, the selected structure is a set of regions: the connected groups of vertices whose fitted values are equal. Randomized splitting gives intervals for the mean signal in each region. The example is a 12 by 12 image with a dim background, a brighter square and a small bright center, observed once per pixel with Gaussian noise of known standard deviation 0.18. Each graph edge joins two pixels that share a side.
+
+```{r image-data}
+set.seed(20261104)
+nr <- nc <- 12L
+sigma_img <- 0.18
+truth <- matrix(0.12, nr, nc)
+truth[3:10, 3:10] <- 0.58
+truth[5:7, 5:7] <- 0.92
+y_img <- as.vector(truth) + rnorm(nr * nc, sd = sigma_img)
+pixel <- function(row, col) row + (col - 1L) * nr
+edges <- rbind(
+  cbind(as.vector(outer(1:nr, 1:(nc - 1), pixel)), as.vector(outer(1:nr, 2:nc, pixel))),
+  cbind(as.vector(outer(1:(nr - 1), 1:nc, pixel)), as.vector(outer(2:nr, 1:nc, pixel))))
+D <- graph_diff_matrix(edges, p = nr * nc)
+```
+
+Tune the graph fused lasso by data thinning with the known noise level, as described in [Hyperparameter tuning and checking a fit](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html), and pass the tuned fit to `infer()`.
+
+```{r image-infer}
+cv_img <- cv.sparsenal(x = NULL, y = y_img, penalty = "genlasso", D = D,
+                       method = "thin", sigma = sigma_img, nfolds = 3,
+                       nlambda = 20, lambda.min.ratio = 0.03)
+res_img <- infer(cv_img, x = NULL, y = y_img, s = "lambda.1se",
+                 sigma = sigma_img, seed = 83)
+region <- res_img$structure$region
+```
+
+The $\lambda$ chosen by thinning on $y$ cannot be reused, because it depends on $y$ and therefore on the noise in $V$. `infer()` therefore repeats the thinning on the selection copy $U$, whose noise standard deviation is $\sigma\sqrt{1 + \nu^2}$, and the regions are read from the fit to $U$ at its `lambda.1se`. The refit then estimates the mean of $V$ over each region, which, given $U$, is Gaussian with mean equal to the mean of $\mu$ over the region. The intervals are exact given the selection when $\sigma$ is the true noise standard deviation. For this reason `infer()` requires `sigma` for denoising fits tuned by thinning or SURE, and it stops with an error for a numeric `s` or `method = "polyhedral"`. The figure below shows the regions selected from $U$.
+
+```{r image-plot, fig.height = 3.4, fig.cap = "The 12 by 12 image: true intensities (left), noisy observations (center), and the regions selected from the selection copy U (right), each in its own color and numbered as in the table below. The left and center panels share one grey scale."}
+show_image <- function(z, main, col, zlim = range(z)) {
+  image(1:nc, 1:nr, t(matrix(z, nr, nc)), col = col, zlim = zlim, asp = 1,
+        axes = FALSE, xlab = "", ylab = "", main = main)
+}
+par(mfrow = c(1, 3), mar = c(0.5, 0.5, 2, 0.5))
+grey_scale <- grey(seq(0, 1, length.out = 100))
+show_image(truth, "True intensity", grey_scale, range(truth, y_img))
+show_image(y_img, "Observed", grey_scale, range(truth, y_img))
+show_image(region, "Regions selected from U", hcl.colors(max(region), "Set 3"))
+centers <- t(sapply(seq_len(max(region)), function(k) {
+  rc <- which(matrix(region, nr, nc) == k, arr.ind = TRUE)
+  rc[which.min(rowSums((rc - matrix(colMeans(rc), nrow(rc), 2, byrow = TRUE))^2)), ]
+}))
+text(centers[, "col"], centers[, "row"], seq_len(max(region)), cex = 0.8)
+```
+
+```{r image-table}
+true_mean <- as.numeric(tapply(as.vector(truth), region, mean))
+cover <- res_img$table$conf.low <= true_mean & true_mean <= res_img$table$conf.high
+knitr::kable(cbind(res_img$table[, c("term", "estimate", "conf.low", "conf.high")],
+                   pixels = res_img$structure$region_size,
+                   true_mean = true_mean), digits = 3)
+```
+
+```{r image-checks, include = FALSE}
+stopifnot(sum(true_mean == 0.12) > 1, res_img$method == "split", res_img$validity == "conditional Gaussian",
+          length(region) == nr * nc, max(region) == length(res_img$theta),
+          res_img$selection_lambda != cv_img$lambda.1se,
+          sum(cover) >= length(cover) - 1,
+          isTRUE(all.equal(res_img$sigma_V, sigma_img * sqrt(2))))
+```
+
+From $U$, `r max(region)` regions are selected, more than the three true levels; for example, `r sum(true_mean == 0.12)` regions lie entirely in the background. Each estimate is the mean of $V$ over a region, and the column `true_mean` gives its target, the mean of the true intensity over the same region; `r sum(cover)` of the `r length(cover)` intervals contain it. A region of a single pixel has a standard error equal to $\sigma_V = \sigma\sqrt{2} = `r signif(res_img$sigma_V, 3)`$, and the standard error of a region with $m$ pixels is $\sigma_V/\sqrt{m}$.
+
+`split_contrast()` gives intervals for contrasts of region means, provided the contrast is chosen from $U$ or fixed in advance. Compare the region that contains the central pixel (row 6, column 6) with the region that contains a background pixel (row 2, column 2); the target is $0.92 - 0.12 = 0.80$ when, as here, each of the two regions lies within one true level.
+
+```{r image-contrast}
+center <- region[pixel(6, 6)]
+background <- region[pixel(2, 2)]
+if (center != background) {
+  L <- numeric(max(region))
+  L[center] <- 1
+  L[background] <- -1
+  ct <- split_contrast(res_img, L)
+  ct
+}
+```
+
+```{r contrast-checks, include = FALSE}
+stopifnot(center != background, all(true_mean[c(center, background)] %in% c(0.12, 0.58, 0.92)),
+          ct$conf.low < 0.8, ct$conf.high > 0.8)
+```
+
+The contrast interval contains 0.80. If both pixels belonged to the same region selected from $U$, the contrast would be zero by construction, and the code above reports no test. The intervals describe the mean intensity in regions chosen from $U$; they do not measure uncertainty in the positions of the boundaries themselves.
+
+## Models with structured terms
+
+In a model with terms such as `fuse()`, `group()` and `hierarchy()`, the selection determines which coefficients are equal, which are zero and, for a linear trend, at which points the slope changes. These conditions are linear in the coefficients, so the coefficients that satisfy them can be written as $\beta = N\theta$, where the matrix $N$ depends on the data only through the selection copy $U$. For example, let a factor have the levels a, b, c and d, with coefficients $\beta_b$, $\beta_c$ and $\beta_d$ relative to the reference level a. If the selected sets of levels are $\{a, b\}$ and $\{c, d\}$, then
+$$
+\begin{pmatrix} \beta_b \\ \beta_c \\ \beta_d \end{pmatrix} = \begin{pmatrix} 0 \\ 1 \\ 1 \end{pmatrix} \theta ,
+$$
+and $\theta$ is the difference between the two sets. The inference copy $V$ is regressed on an intercept and the columns of $XN$ by least squares. Because $V$ is independent of $U$ when $\sigma$ is known, this is an ordinary regression with a fixed design given $U$. The intervals for $\theta$, and the chi-squared tests for several entries of $\theta$, are therefore exact for the regression of the mean $\mu$ on these columns, whether or not the selected structure is the true one. If `sigma` is not supplied, it is estimated from the least squares fit on all columns when there are enough observations, and the result is approximate as above.
+
+In the following data, the mean changes between the third and the fourth of six age groups, the effect of a dose is constant up to 6 and increases afterwards, and one of four predictors has an effect.
+
+```{r terms}
+set.seed(20261226)
+n <- 1000
+d <- data.frame(age = factor(sample(c("20s", "30s", "40s", "50s", "60s", "70s"), n, TRUE), ordered = TRUE),
+                dose = sample(1:12, n, TRUE), matrix(rnorm(4 * n), n, dimnames = list(NULL, paste0("x", 1:4))))
+d$y <- (d$age >= "50s") + 0.4 * pmax(d$dose - 6, 0) + 0.5 * d$x1 + rnorm(n)
+cv_terms <- cv.sparsenal(y ~ fuse(age) + fuse(dose, order = 2) + x1 + x2 + x3 + x4, data = d, penalty = "mcp")
+res_terms <- infer(cv_terms, data = d, s = "lambda.1se", seed = 2)
+res_terms
+```
+
+```{r terms-checks, include = FALSE}
+zt <- res_terms$table
+stopifnot(sum(grepl("^age: ", zt$term)) == 1, zt$term[2] == "age: 50s, 60s, 70s", zt$conf.low[2] < 1, zt$conf.high[2] > 1,
+          any(grepl("^dose: slope", zt$term)), nrow(res_terms$tests) == 2, "x1" %in% zt$term)
+```
+
+The table of a `fuse()` term has one row for each set of merged levels, relative to the set with the reference level, and a trend has one row for the slope of each segment. The joint test of a `fuse()` term refers to the hypothesis that all its coefficients are zero, so that its levels do not differ. `split_contrast()` also applies to these results, for example to compare two sets of which neither contains the reference level. Models for binary responses and counts use the splits of the next section with the same columns.
+
+## Binomial, Poisson and Gamma responses
+
+For non-Gaussian responses, `split_infer()` uses a different split for each family, and the refit of the inference copy is an ordinary generalized linear model fit with large-sample Wald intervals. Each construction is restricted to one link, and fits with other links, observation weights or offsets stop with an error.
+
+*Poisson (log link).* Each count is split by drawing $U_i$ from a binomial distribution with $y_i$ trials and success probability $\pi$ (argument `thin_frac`, default 0.5), and setting $V_i = y_i - U_i$. When $y_i$ is Poisson with mean $\mu_i$, $U_i$ and $V_i$ are independent Poisson variables with means $\pi\mu_i$ and $(1 - \pi)\mu_i$ ([Leiner et al., 2025](https://doi.org/10.1080/01621459.2023.2270748)). Under the log link, the factor $1 - \pi$ changes only the intercept, so the Poisson regression of $V$ on the selected predictors has the same slope target as a regression of $y$. This construction has no nuisance parameter, but the independence requires Poisson counts; with overdispersed counts, such as negative binomial counts, the two parts are dependent.
+
+*Gamma (log link).* Each response is split as $U_i = B_i y_i$ and $V_i = (1 - B_i) y_i$, with $B_i$ drawn from a beta distribution whose parameters are $\pi$ and $1 - \pi$ times the shape parameter of the Gamma distribution. The two parts are independent Gamma variables only when the shape used in the split equals the true shape, and either an overestimate or an underestimate leaves them dependent. When `shape` is not supplied, it is estimated from a cross-validated fit to $y$ and the result is labeled `"approximate plug-in"`.
+
+*Binomial (logit link).* A single binary outcome cannot be written as the sum of two independent nonconstant parts ([Dharamshi et al., 2025](https://doi.org/10.1080/01621459.2024.2353948)), so the binomial construction uses dependent parts ([Neufeld et al., 2025](https://doi.org/10.1080/01621459.2024.2421998)). The selection copy $U_i$ equals $y_i$ with probability $1 - \pi$ and $1 - y_i$ with probability $\pi$, independently of everything else, and the inference copy is $y$ itself. Given $U_i$, $y_i$ follows a logistic model with the same linear predictor $\eta_i$ plus a known offset, $\log\{(1 - \pi)/\pi\}$ when $U_i = 1$ and $\log\{\pi/(1 - \pi)\}$ when $U_i = 0$. The refit is a logistic regression of $y$ on the selected predictors with this offset, and its target is the coefficient vector of the logistic model on the selected predictors, which equals the original coefficients when that model is correct. At $\pi = 0.5$, $U$ is independent of $y$ and contains no information about the coefficients, so `thin_frac` defaults to 0.8 for this family; values near 0 or 1 make $U$ nearly a copy, or a reversed copy, of $y$, which improves the selection and leaves less information for inference.
+
+Simulate a logistic regression with two nonzero coefficients among 20 and pass a cross-validated fit to `infer()`.
+
+```{r binom}
+set.seed(20261102)
+xb <- matrix(rnorm(300 * 20), 300, 20)
+yb <- rbinom(300, 1, plogis(as.numeric(xb %*% c(1, -1, rep(0, 18)))))
+cv_b <- cv.sparsenal(xb, yb, family = "binomial", nfolds = 5)
+res_b <- infer(cv_b, xb, yb, nfolds = 5, seed = 3)
+res_b
+```
+
+```{r binom-checks, include = FALSE}
+stopifnot(res_b$validity == "asymptotic Wald", res_b$thin_frac == 0.8,
+          all(1:2 %in% res_b$active), all(res_b$table$p.value[1:2 + 1] < 1e-3))
+```
+
+Both nonzero coefficients are selected, with intervals that exclude zero. The binomial result is labeled `"asymptotic Wald"` because the logistic refit relies on large-sample approximations. The binomial split has no nuisance parameter, so it requires no estimate of $\sigma$ or shape.
+
+No inference method is available for several kinds of fit. `infer()` stops with an error for Poisson denoising fits tuned by Poisson thinning, for Huber fits from `fit_robust()`, for fits with observation weights, for regression fits with offsets, for the inverse Gaussian, negative binomial and Tweedie families, for Cox models and for multi-response Gaussian models. For sparse additive models, `infer()` on a `fit_additive()` result reports tests from a Gaussian refit on an independent set of rows reserved during fitting, which the [lung function study](https://jaredhuling.github.io/sparsenal/articles/spirometry.html) illustrates.
+
+## Type I error under a global null
+
+This simulation compares ordinary and selective tests under a global null, in which no predictor is associated with the response. The response is pure noise, $y \sim N(0, I_n)$ with $n = 100$ and $p = 20$ independent standard normal predictors, so $\mu$ is constant and $\beta^{\mathcal{A}} = 0$ for every selected set. A valid procedure should therefore reject the hypothesis $\beta^{\mathcal{A}}_j = 0$ at level 0.05 in about 5 percent of replicates. We compare four procedures, each with the known $\sigma = 1$: least squares on the set selected by cross-validation (`lambda.min`), randomized splitting, least squares on the set selected by the lasso at the fixed value $\lambda = 0.5\sqrt{2\log(p)/n}$, and polyhedral inference at that value. The factor 0.5 lowers $\lambda$ below the value given by the earlier formula so that at least one predictor is selected in most replicates, as the polyhedral test requires. In each replicate in which at least one predictor is selected, we test the selected predictor with the smallest index, a choice that depends only on the selected set and is therefore valid for both selective procedures.
+
+```{r null-sim}
+null_pvalue <- function(seed) {
+  set.seed(seed)
+  n <- 100; p <- 20
+  x <- matrix(rnorm(n * p), n, p)
+  y <- rnorm(n)
+  ols_p <- function(A) {  # z-test with sigma = 1 for the first selected predictor
+    if (!length(A)) return(NA)
+    fit <- lm(y ~ x[, A, drop = FALSE])
+    se <- sqrt(vcov(fit)[2, 2]) / summary(fit)$sigma
+    2 * pnorm(-abs(unname(coef(fit)[2]) / se))
+  }
+  cv <- cv.sparsenal(x, y, nfolds = 5)
+  spl <- split_infer(x, y, sigma = 1, nfolds = 5, seed = seed + 1e6)  # differs from the data seed, so W is not a copy of x[, 1]
+  pol <- lasso_infer(x, y, lambda = 0.5 * sqrt(2 * log(p) / n), sigma = 1)
+  c(cv_ols = ols_p(which(as.numeric(coef(cv, s = "lambda.min"))[-1] != 0)),
+    cv_split = if (length(spl$active)) spl$table$p.value[2] else NA,
+    fixed_ols = ols_p(pol$active),
+    fixed_polyhedral = if (length(pol$active)) pol$table$p.value[1] else NA)
+}
+t_null <- system.time(pv <- t(sapply(20261110 + 1:1000, null_pvalue)))[["elapsed"]]
+reject <- colMeans(pv < 0.05, na.rm = TRUE)
+used <- colSums(!is.na(pv))
+knitr::kable(data.frame(
+  selection = c("Cross-validation", "Cross-validation on U", "Fixed lambda", "Fixed lambda"),
+  inference = c("Ordinary least squares", "Randomized splitting", "Ordinary least squares", "Polyhedral"),
+  replicates_with_selection = used, rejection_rate = reject,
+  monte_carlo_se = sqrt(reject * (1 - reject) / used)),
+  digits = 3, row.names = FALSE)
+```
+
+```{r null-checks, include = FALSE}
+se <- sqrt(reject * (1 - reject) / used)
+stopifnot(reject["cv_ols"] > 0.15, reject["fixed_ols"] > 0.15,
+          abs(reject["cv_split"] - 0.05) < 2 * se["cv_split"],
+          abs(reject["fixed_polyhedral"] - 0.05) < 2 * se["fixed_polyhedral"])
+```
+
+The ordinary least squares tests reject in `r round(100 * reject["cv_ols"])` percent of replicates after cross-validation and `r round(100 * reject["fixed_ols"])` percent after selection at the fixed $\lambda$, about `r round(reject["cv_ols"] / 0.05)` and `r round(reject["fixed_ols"] / 0.05)` times the nominal 5 percent, because the tested predictor was selected for its apparent association with $y$. Randomized splitting and polyhedral inference reject in `r round(100 * reject["cv_split"], 1)` and `r round(100 * reject["fixed_polyhedral"], 1)` percent of the replicates in which they test a predictor, within two Monte Carlo standard errors of 5 percent. Under a global null, cross-validation leads to no selected predictor in many replicates, so the cross-validated rows are based on fewer replicates. The 1,000 replicates took `r round(t_null)` seconds on the machine that built this document. This simulation checks one design with a known $\sigma$; it does not establish coverage for other designs, for estimated $\sigma$, or for the non-Gaussian families, whose Wald intervals rely on large samples.
+
+## References
+
+Dharamshi, A., Neufeld, A., Motwani, K., Gao, L. L., Witten, D. and Bien, J. (2025). Generalized data thinning using sufficient statistics. *Journal of the American Statistical Association*, 120(549), 511 to 523. [doi:10.1080/01621459.2024.2353948](https://doi.org/10.1080/01621459.2024.2353948).
+
+Kivaranovic, D. and Leeb, H. (2021). On the length of post-model-selection confidence intervals conditional on polyhedral constraints. *Journal of the American Statistical Association*, 116(534), 845 to 857. [doi:10.1080/01621459.2020.1732989](https://doi.org/10.1080/01621459.2020.1732989).
+
+Lee, J. D., Sun, D. L., Sun, Y. and Taylor, J. E. (2016). Exact post-selection inference, with application to the lasso. *The Annals of Statistics*, 44(3), 907 to 927. [doi:10.1214/15-AOS1371](https://doi.org/10.1214/15-AOS1371).
+
+Leiner, J., Duan, B., Wasserman, L. and Ramdas, A. (2025). Data fission: splitting a single data point. *Journal of the American Statistical Association*, 120(549), 135 to 146. [doi:10.1080/01621459.2023.2270748](https://doi.org/10.1080/01621459.2023.2270748).
+
+Neufeld, A., Dharamshi, A., Gao, L. L., Witten, D. and Bien, J. (2025). Discussion of "Data fission: splitting a single data point". *Journal of the American Statistical Association*, 120(549), 151 to 157. [doi:10.1080/01621459.2024.2421998](https://doi.org/10.1080/01621459.2024.2421998).
+
+Rasines, D. G. and Young, G. A. (2023). Splitting strategies for post-selection inference. *Biometrika*, 110(3), 597 to 614. [doi:10.1093/biomet/asac070](https://doi.org/10.1093/biomet/asac070).

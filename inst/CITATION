@@ -1,0 +1,9 @@
+bibentry(
+  bibtype = "Manual",
+  title   = "sparsenal: Penalized Regression with Structured Convex and Nonconvex Penalties",
+  author  = person("Jared", "Huling"),
+  year    = sub("-.*", "", if (!is.null(meta$Date) && !is.na(meta$Date)) meta$Date else format(Sys.Date())),
+  note    = paste("R package version", meta$Version),
+  url     = "https://github.com/jaredhuling/sparsenal",
+  header  = "To cite sparsenal in publications use:"
+)

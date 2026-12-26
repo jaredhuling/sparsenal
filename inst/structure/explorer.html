@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coefficient structure</title>
+<style>
+:root{color-scheme:light;--ink:#182b36;--muted:#546a76;--line:#d9e3e8;--accent:#006c77;--paper:#f3f6f7;--orange:#ae4d16}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);font:15px/1.5 system-ui,sans-serif;color:var(--ink)}
+header,main,footer{max-width:1440px;margin:auto;padding:24px 32px}header{padding-bottom:12px}h1{font-size:30px;line-height:1.2;margin:5px 0 10px;font-weight:650}h2{font-size:17px;margin:0 0 12px}.eyebrow{font-size:12px;letter-spacing:.13em;text-transform:uppercase;color:var(--accent);font-weight:700}p{margin:6px 0}.muted,small{color:var(--muted)}
+.controls{display:flex;gap:20px;align-items:center;flex-wrap:wrap;background:white;padding:16px 20px;border:1px solid var(--line);border-radius:12px}.controls label{display:flex;gap:8px;align-items:center}input,select,button{font:inherit}input[type=range]{width:200px}input[type=search]{width:220px;padding:7px 10px}button,select{padding:7px 12px;border:1px solid #aebfc8;border-radius:7px;background:white;color:var(--ink)}button{cursor:pointer}button:hover{background:#e9f3f4}button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-visible{outline:3px solid #007e91;outline-offset:3px}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:18px 0}.metric{padding:14px 18px;background:white;border:1px solid var(--line);border-radius:10px}.metric strong{display:block;font-size:27px;font-weight:650}.metric span{font-size:12px;color:var(--muted)}.workspace{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:18px}.panel{background:white;border:1px solid var(--line);border-radius:12px;padding:20px;min-width:0}.plotbar{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.plotbar .spacer{flex:1}#graph{width:100%;height:470px;display:block;background:#fcfdfe;border:1px solid #edf1f3;border-radius:8px;touch-action:none;cursor:grab}#graph:active{cursor:grabbing}.vertex{cursor:pointer}.vertex:focus{stroke:#111;stroke-width:4}.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0 0;font-size:12px;color:var(--muted)}.swatch{display:inline-block;width:30px;height:0;border-top:2px solid #829caa;margin-right:4px;vertical-align:middle}.swatch.boundary{border-top:2px dashed var(--orange)}.ramp{width:80px;height:10px;background:linear-gradient(90deg,#2166ac,#f7f7f7,#b2182b);display:inline-block}#inspection{overflow-wrap:anywhere}#inspection dl{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:14px}dt{color:var(--muted)}dd{margin:0;font-variant-numeric:tabular-nums}#inspection ul{padding-left:20px;max-height:250px;overflow:auto}.status{border-left:3px solid var(--accent);padding:8px 12px;background:#eef6f7;font-size:13px}.status.warn{border-color:var(--orange);background:#fff4e9}.tables{margin-top:18px}.tabs{display:flex;gap:6px;flex-wrap:wrap}.tabs button[aria-pressed=true]{background:var(--accent);color:white;border-color:var(--accent)}.tablewrap{overflow:auto;max-height:340px;margin-top:12px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:9px 12px;border-bottom:1px solid #e7edf0;white-space:nowrap}th{position:sticky;top:0;background:#f0f5f7;font-weight:600}td:first-child button{padding:2px 8px}tr.selected{background:#e6f3f4}#rowcount{font-size:12px;margin-top:9px}footer{font-size:12px;padding-top:8px}#contrastlist{height:470px;overflow:auto}.contrast-row{display:flex;align-items:center;gap:12px;margin:4px 0;padding:5px;border-radius:6px}.contrast-row button{min-width:100px;max-width:180px;overflow:hidden;text-overflow:ellipsis}.bar-track{width:100%;height:16px;background:#edf2f5;position:relative}.bar{height:100%;min-width:1px;background:#197b88}.bar.active{background:var(--orange)}.number{font-variant-numeric:tabular-nums}#error{display:none;background:#fff0ed;border:1px solid #c75839;padding:20px}noscript{display:block;padding:24px}svg text{pointer-events:none;fill:#28414e;font:11px system-ui} @media(max-width:850px){header,main,footer{padding:18px}.workspace{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}#graph{height:380px}}@media(prefers-reduced-motion:no-preference){button{transition:background .12s}}[hidden]{display:none!important}
+.result-summary{margin:18px 0}.result-summary p{max-width:1000px}.contrast-row{display:grid;grid-template-columns:minmax(70px,.7fr) minmax(60px,1fr) minmax(100px,auto)}.contrast-row button{min-width:0;max-width:100%}.bar{min-width:0}.contrast-value{text-align:right}.contrast-value small{display:block;font-size:11px}.table-help{margin-top:14px}.table-help summary{cursor:pointer}.table-help dl{display:grid;grid-template-columns:minmax(130px,1fr) 3fr;gap:8px 18px;font-size:13px}.table-help dt{font-weight:600}.table-help code{font-size:11px;font-weight:400}caption{text-align:left;padding:0 0 10px;color:var(--muted)}summary:focus-visible{outline:3px solid #007e91;outline-offset:3px}
+</style>
+</head>
+<body>
+<header><div class="eyebrow">Sparsenal · structure explorer</div><h1 id="title">Coefficient structure</h1><p class="muted" id="subtitle"></p></header>
+<noscript>This local explorer requires JavaScript. The same results are available in the R summary tables.</noscript>
+<main>
+<div id="error" role="alert"></div>
+<details class="panel" style="margin-bottom:18px">
+ <summary style="cursor:pointer;font-weight:650">Interpretation of the displayed quantities</summary>
+ <div id="readingGuide" class="muted"></div>
+</details>
+<section class="controls" aria-label="Path and display controls">
+ <label for="lambda">Path point <input id="lambda" type="range" min="0" max="0" value="0" step="1"><strong id="lambdaValue" class="number"></strong></label>
+ <label>Color <select id="color"><option value="coefficient">Coefficient</option><option value="component">Region</option></select></label>
+ <label><input id="boundaries" type="checkbox"> Boundary edges only</label>
+ <label for="search">Find <input id="search" type="search" placeholder="Vertex label or index"></label>
+</section>
+<section class="panel result-summary" aria-labelledby="summaryTitle"><h2 id="summaryTitle">At this path point</h2><p id="resultSummary" aria-live="polite"></p><p id="nextStep" class="muted"></p></section>
+<div class="metrics" id="metrics" aria-live="polite"></div>
+<div class="workspace">
+ <section class="panel"><div class="plotbar"><h2 id="plotTitle">Coefficient graph</h2><span class="spacer"></span><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button><button id="reset">Reset view</button></div>
+ <svg id="graph" viewBox="0 0 800 500" role="group" aria-label="Coefficient graph; use the tables below for keyboard navigation"></svg>
+ <div id="contrastlist" hidden></div>
+ <div class="legend" id="legend"><span id="coefficientLegend"><i class="ramp"></i> <span id="colorScale"></span></span><span id="regionLegend" hidden>Colors distinguish connected regions</span><span><i class="swatch"></i>Within tolerance</span><span><i class="swatch boundary"></i>Boundary</span><span>Orange dotted: internal contrast above tolerance</span></div>
+ <p class="muted" id="layoutNote" style="font-size:12px"></p></section>
+ <aside class="panel"><h2>Selected structure</h2><div id="inspection" aria-live="polite"></div><div id="certificate" class="status" style="margin-top:16px"></div></aside>
+</div>
+<section class="panel tables"><div class="plotbar"><div class="tabs" id="tabs" aria-label="Summary tables"></div><span class="spacer"></span><button id="export">Export current table as CSV</button></div><div class="tablewrap"><table id="table"></table></div><p class="muted" id="rowcount"></p><details class="table-help"><summary>Column meanings and CSV field names</summary><dl id="columnGuide"></dl></details></section>
+<p class="muted" id="tolerance" style="font-size:13px;margin:14px 0"></p>
+</main>
+<footer>These are descriptive coefficient patterns. Connected regions can contain gradual drift; their counts are not degrees of freedom or inferential guarantees. GLM coefficients are not response probabilities or means. This file operates offline.</footer>
+<script id="structure-data" type="application/json">__SPARSENAL_DATA__</script>
+<script>
+'use strict';
+(() => {
+const $=id=>document.getElementById(id), NS='http://www.w3.org/2000/svg';
+try {
+const data=JSON.parse($('structure-data').textContent), frames=data.frames;
+let index=0, selected=null, tab='vertices', zoom=1, pan=[0,0], drag=null, moved=false;
+const graphMode=frames[0].kind==='graph';
+let maxCoef=0,maxContrast=0;for(const f of frames){for(const v of f.vertices)maxCoef=Math.max(maxCoef,Math.abs(v.coefficient));if(!graphMode)for(const r of f.contrasts)maxContrast=Math.max(maxContrast,Math.abs(r.normalized_contrast));}
+const f=()=>frames[index], fmt=x=>x===null||x===undefined?'Unavailable':typeof x==='boolean'?(x?'Yes':'No'):typeof x==='number'?(x===0?'0':Number(x.toPrecision(5)).toString()):String(x);
+const el=(tag,text,cls)=>{const z=document.createElement(tag);if(text!==undefined)z.textContent=text;if(cls)z.className=cls;return z;};
+const svgEl=(tag,attrs)=>{const z=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))z.setAttribute(k,v);return z;};
+const p=frames[0].vertices.length;
+const rowVertices=Array.from({length:frames[0].contrasts.length},()=>[]);
+for(const t of frames[0].terms)rowVertices[t.row-1].push(t.vertex);
+let points;
+if(data.coordinates){
+ const magnitude=Math.max(1,...data.coordinates.flat().map(Math.abs));
+ const coords=data.coordinates.map(c=>c.map(v=>v/magnitude));
+ const xs=coords.map(c=>c[0]),ys=coords.map(c=>c[1]);
+ const loX=Math.min(...xs),hiX=Math.max(...xs),loY=Math.min(...ys),hiY=Math.max(...ys);
+ const span=Math.max(hiX-loX,hiY-loY);
+ const scale=span>0?400/span:1;
+ points=coords.map(c=>[400+(c[0]-loX-(hiX-loX)/2)*scale,250-(c[1]-loY-(hiY-loY)/2)*scale]);
+}else points=Array.from({length:p},(_,i)=>p===1?[400,250]:[400+220*Math.cos(2*Math.PI*i/p-Math.PI/2),250+195*Math.sin(2*Math.PI*i/p-Math.PI/2)]);
+$('title').textContent=data.title;document.title=data.title;
+$('subtitle').textContent=graphMode?'Nodes are model coefficients; edges encode pairwise contrasts in the supplied operator.':'Rows are specified linear combinations of model coefficients, called contrasts.';
+const guide=graphMode?[
+ 'A node represents one coefficient, not automatically one observation. In general regression it can be a predictor effect. In a denoising model with an identity design, it can be the fitted value at one observation.',
+ 'A nonzero edge comes from an operator row with two opposite weights, comparing two coefficients. If this is the fitted penalty operator, the penalty acts on that weighted difference. A separately supplied diagnostic operator may describe relationships that were not penalized in the fit. The operator source is recorded below. Edge direction is a sign convention, not a causal direction.',
+ 'A region connects nodes through positive-weight edges whose coefficient differences meet the stated tolerance. Inspect its full range: many small steps can accumulate. Dashed orange edges join different regions; dotted orange edges exceed tolerance inside one region.',
+ 'Coefficient colors show signed values on a scale fixed across this path. Region colors distinguish membership and carry no numerical ordering. Positions are a supplied layout or a default circle; scientific axis meanings and units must come from the model context.'
+]:[
+ 'Each row of the supplied operator defines a contrast: a weighted sum of coefficients. Select a row to see every coefficient and weight. For example, a second-difference row involves three coefficients and can describe a slope change on the appropriate coordinate grid.',
+ 'The displayed value is the signed contrast divided by the largest absolute weight in its row. Bar length uses its absolute value. Orange means it exceeds the stated descriptive tolerance. Physical units and the meaning of each row require the model context; the original contrast is available in the inspector and table.'
+];
+guide.push('The path slider selects saved fits. Lambda controls the penalty strength; it is separate from the grouping tolerance used to describe an already fitted result. A passed numerical certificate concerns optimization, not prediction accuracy or statistical uncertainty.');
+for(const text of guide)$('readingGuide').append(el('p',text));
+$('lambda').max=frames.length-1;$('lambda').disabled=frames.length===1;
+$('color').disabled=!graphMode;$('boundaries').disabled=!graphMode;
+$('graph').style.display=graphMode?'block':'none';$('contrastlist').hidden=graphMode;$('legend').hidden=!graphMode;
+for(const id of ['zoomIn','zoomOut','reset'])$(id).hidden=!graphMode;
+$('plotTitle').textContent=graphMode?'Coefficient graph':'Normalized contrasts';
+$('layoutNote').textContent=graphMode?(data.coordinates?'Supplied layout · positions stay fixed. Coordinate meanings and units must be specified by the document creator.':'Circular layout · no quantitative axes or spatial-distance meaning.')+' Drag to pan; use +/− to zoom.':'Bar length is absolute normalized contrast; the signed value is printed at right. Orange bars exceed tolerance. Select a row to inspect its original contrast and contributing coefficients.';
+$('colorScale').textContent=fmt(-maxCoef)+' to '+fmt(maxCoef)+' (fixed across path)';
+const tabs=graphMode?['vertices','components','edges']:['vertices','contrasts'];
+for(const key of tabs){const b=el('button',key==='components'?'Regions':key==='vertices'?'Coefficients':key[0].toUpperCase()+key.slice(1));b.dataset.tab=key;b.onclick=()=>{tab=key;renderTable();};$('tabs').append(b);}
+function coefficientColor(v){const t=maxCoef?Math.min(1,Math.abs(v)/maxCoef):0;const end=v<0?[33,102,172]:[178,24,43];return `rgb(${end.map(a=>Math.round(247+(a-247)*t)).join(',')})`;}
+function regionColor(c){const first=f().components[c-1].first_vertex;return `hsl(${(first*137.508)%360} 48% 67%)`;}
+function matches(v){const q=$('search').value.toLowerCase();return !q||v.label.toLowerCase().includes(q)||String(v.vertex)===q;}
+function focused(v){return !selected||selected.type==='vertex'&&v.vertex===selected.id||selected.type==='component'&&v.component===selected.id||selected.type==='edge'&&[f().edges[selected.id-1].from,f().edges[selected.id-1].to].includes(v.vertex);}
+function choose(type,id){selected={type,id};renderGraph();renderInspection();renderTable();}
+function renderGraph(){
+ if(!graphMode){renderContrasts();return;}
+ $('coefficientLegend').hidden=$('color').value==='component';
+ $('regionLegend').hidden=$('color').value!=='component';
+ const root=$('graph');root.replaceChildren();
+ const g=svgEl('g',{transform:`translate(${pan[0]} ${pan[1]}) translate(400 250) scale(${zoom}) translate(-400 -250)`});root.append(g);
+ for(const e of f().edges){
+  if(e.from===null||e.to===null||e.from===e.to||($('boundaries').checked&&!e.boundary))continue;
+  const a=points[e.from-1],b=points[e.to-1];
+  const line=svgEl('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:e.above_tolerance?'#ae4d16':e.eligible?'#93a9b5':'#ced7dc','stroke-width':e.boundary?2:1.2,'stroke-dasharray':e.boundary?'6 4':e.above_tolerance||!e.eligible?'2 5':'none',opacity:!selected||focused(f().vertices[e.from-1])||focused(f().vertices[e.to-1])?.85:.15});
+  const title=svgEl('title',{});title.textContent=`Edge ${e.row}: ${e.status}; difference ${fmt(e.difference)}; weight ${fmt(e.weight)}`;line.append(title);g.append(line);
+ }
+ for(const v of f().vertices){
+  const point=points[v.vertex-1],match=matches(v),isSelected=selected&&focused(v);
+  const c=svgEl('circle',{cx:point[0],cy:point[1],r:p>150?4:8,fill:$('color').value==='component'?regionColor(v.component):coefficientColor(v.coefficient),stroke:isSelected?'#0a3742':'#375461','stroke-width':isSelected?3:1,opacity:match&&(!selected||focused(v))?1:.25,tabindex:0,role:'button','aria-label':`${v.label}, coefficient ${fmt(v.coefficient)}, region ${v.component}`,class:'vertex','data-vertex':v.vertex});
+  const title=svgEl('title',{});title.textContent=`${v.label}: ${fmt(v.coefficient)} · region ${v.component}`;c.append(title);
+  c.onclick=()=>{if(!moved)choose('vertex',v.vertex);};c.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose('vertex',v.vertex);}};g.append(c);
+  if(p<=60&&match){const t=svgEl('text',{x:point[0]+11,y:point[1]+4});t.textContent=v.label.length>18?v.label.slice(0,16)+'…':v.label;g.append(t);}
+ }
+}
+function renderContrasts(){const root=$('contrastlist');root.replaceChildren();
+ root.append(el('p',`Bar scale: 0 to ${fmt(maxContrast)} (absolute normalized contrast), fixed across this path. Signed values and tolerance status appear at right.`,'muted'));
+ const q=$('search').value.toLowerCase();const rows=f().contrasts.filter(r=>!q||r.label.toLowerCase().includes(q)||rowVertices[r.row-1].some(v=>matches(f().vertices[v-1])));
+ for(const r of rows.slice(0,200)){const row=el('div',undefined,'contrast-row'),b=el('button',r.label),track=el('div',undefined,'bar-track'),bar=el('div',undefined,'bar'+(r.active?' active':''));b.onclick=()=>choose('contrast',r.row);bar.style.width=(maxContrast?100*Math.abs(r.normalized_contrast)/maxContrast:0)+'%';track.append(bar);const value=el('span',fmt(r.normalized_contrast),'number contrast-value');value.append(el('small',r.active?'Above tolerance':'Within tolerance'));row.append(b,track,value);root.append(row);}
+ root.append(el('p',`Showing ${Math.min(rows.length,200)} of ${rows.length} matching contrasts.`,'muted'));
+}
+function details(pairs){const dl=el('dl');for(const [k,v]of pairs){dl.append(el('dt',k),el('dd',fmt(v)));}return dl;}
+function renderInspection(){const root=$('inspection');root.replaceChildren();
+ if(!selected){root.append(el('p',graphMode?'Select a vertex in the graph or a region in the table.':'Select a contrast or coefficient to inspect its values.'));if(graphMode)root.append(el('p','A region joins vertices through edges within tolerance. Its full coefficient range may be larger.','muted'));return;}
+ if(selected.type==='vertex'){
+  const v=f().vertices[selected.id-1];root.append(el('h2',v.label),details([['Vertex',v.vertex],['Coefficient',v.coefficient]]));
+  if(graphMode){const c=f().components[v.component-1];root.append(details([['Region',v.component],['Region size',c.size],['Region range',c.range]]));const b=el('button','Inspect this region');b.onclick=()=>choose('component',v.component);root.append(b);}
+ }else if(selected.type==='component'){
+  const c=f().components[selected.id-1];root.append(el('h2',`Region ${c.component}`),details([['Vertices',c.size],['Mean coefficient',c.mean],['Minimum',c.min],['Maximum',c.max],['Total range',c.range],['Region tolerance',c.threshold],['Internal edges above tolerance',c.internal_above_tolerance]]));
+  if(c.range_exceeds_tolerance)root.append(el('p','Accumulated drift: the total range exceeds the tolerance even though connecting edges meet it.','status warn'));
+  const ul=el('ul');for(const v of f().vertices.filter(v=>v.component===c.component).slice(0,100)){const li=el('li'),b=el('button',v.label);b.onclick=()=>choose('vertex',v.vertex);li.append(b);ul.append(li);}root.append(ul);
+ }else if(selected.type==='edge'){
+  const e=f().edges[selected.id-1];root.append(el('h2',`Edge ${e.row}`),details([['From',e.from===null?null:f().vertices[e.from-1].label],['To',e.to===null?null:f().vertices[e.to-1].label],['Difference',e.difference],['Weight',e.weight],['Weighted difference',e.weighted_difference],['Tolerance',e.threshold],['Status',e.status]]));
+ }else{
+  const r=f().contrasts[selected.id-1];root.append(el('h2',r.label),details([['Contrast',r.contrast],['Row scale',r.row_scale],['Normalized contrast',r.normalized_contrast],['Tolerance',r.threshold],['Above tolerance',r.active]]));const ul=el('ul');for(const t of f().terms.filter(t=>t.row===r.row)){const v=f().vertices[t.vertex-1];ul.append(el('li',`${fmt(t.weight)} × ${v.label} (${fmt(v.coefficient)})`));}root.append(ul);
+ }
+ const clear=el('button','Clear selection');clear.style.marginTop='12px';clear.onclick=()=>{selected=null;renderGraph();renderInspection();renderTable();};root.append(clear);
+}
+const columns={vertices:['vertex','label','coefficient','component'],components:['component','size','mean','min','max','range','range_exceeds_tolerance'],edges:['row','from','to','weight','difference','weighted_difference','status'],contrasts:['row','label','contrast','normalized_contrast','threshold','active']};
+const columnInfo={
+ vertex:['Coefficient ID','Position in the coefficient vector and the operator columns.'],
+ label:['Label','Supplied coefficient or contrast label. Labels do not reorder the data.'],
+ coefficient:['Coefficient value','Value on the model coefficient scale; use the model context for its units.'],
+ component:['Region ID','Connected-region identifier, local to this path point. Unavailable when no graph regions are inferred.'],
+ size:['Coefficients in region','Number of coefficients in the connected region.'],
+ mean:['Mean coefficient','Arithmetic mean of the coefficients in this region.'],
+ min:['Minimum coefficient','Smallest coefficient in this region.'],
+ max:['Maximum coefficient','Largest coefficient in this region.'],
+ range:['Coefficient range','Maximum minus minimum coefficient within the region.'],
+ range_exceeds_tolerance:['Range above tolerance?','Whether the full range exceeds the region tolerance. Small connecting steps can accumulate.'],
+ row:['Operator row','Position of this edge or contrast in the supplied operator.'],
+ from:['From coefficient ID','Endpoint ID for the signed difference: to minus from. Direction is a sign convention.'],
+ to:['To coefficient ID','Endpoint ID for the signed difference: to minus from.'],
+ weight:['Edge weight','Multiplier on the coefficient difference in the operator. Zero weights do not connect coefficients.'],
+ difference:['Coefficient difference','Coefficient at the to endpoint minus coefficient at the from endpoint, before weighting.'],
+ weighted_difference:['Weighted difference','Signed operator contrast, including the edge weight.'],
+ status:['Edge status','Within tolerance, boundary between regions, internal contrast above tolerance, or a row that does not connect coefficients.'],
+ contrast:['Original contrast','The original weighted sum of coefficients, before row normalization.'],
+ normalized_contrast:['Normalized contrast','Original contrast divided by the largest absolute operator weight in its row; zero for a zero row.'],
+ threshold:['Comparison tolerance','Absolute tolerance plus relative tolerance times the largest absolute contributing coefficient. Compared with the absolute normalized contrast.'],
+ active:['Above tolerance?','Yes when the absolute normalized contrast exceeds its comparison tolerance.']
+};
+const tableContext={vertices:'One row per model coefficient. IDs refer to operator columns, not automatically to observations.',components:'One row per connected region at this path point. Inspect the full coefficient range as well as region size.',edges:'One row per supplied edge/operator row. Endpoint IDs link to the coefficient table; difference = to minus from.',contrasts:'One row per specified linear contrast. Original and normalized values have different scales; the tolerance applies to the normalized value.'};
+function rowsForTable(){const q=$('search').value.toLowerCase();return f()[tab].filter(r=>{
+ if(!q)return true;if(tab==='vertices')return matches(r);if(tab==='components')return f().vertices.some(v=>v.component===r.component&&matches(v));if(tab==='edges')return [r.from,r.to].some(i=>i!==null&&matches(f().vertices[i-1]));return r.label.toLowerCase().includes(q)||rowVertices[r.row-1].some(v=>matches(f().vertices[v-1]));});}
+function renderTable(){for(const b of $('tabs').children)b.setAttribute('aria-pressed',String(b.dataset.tab===tab));const table=$('table');table.replaceChildren();table.append(el('caption',tableContext[tab]));const head=el('thead'),hr=el('tr'),cols=columns[tab];$('columnGuide').replaceChildren();for(const c of cols){const info=columnInfo[c],th=el('th',info[0]);th.scope='col';th.title=info[1];hr.append(th);const dt=el('dt',info[0]+' ');dt.append(el('code','('+c+')'));$('columnGuide').append(dt,el('dd',info[1]));}head.append(hr);table.append(head);const body=el('tbody'),rows=rowsForTable();
+ for(const row of rows.slice(0,200)){const tr=el('tr');const type={vertices:'vertex',components:'component',edges:'edge',contrasts:'contrast'}[tab],id=row[cols[0]];if(selected&&selected.type===type&&selected.id===id)tr.className='selected';cols.forEach((c,i)=>{const td=el('td');if(i===0){const b=el('button',fmt(row[c]));b.setAttribute('aria-label',`Inspect ${type} ${id}`);b.onclick=()=>choose(type,id);td.append(b);}else td.textContent=fmt(row[c]);tr.append(td);});body.append(tr);}table.append(body);$('rowcount').textContent=`Showing ${Math.min(rows.length,200)} of ${rows.length} matching rows (${f()[tab].length} total). CSV exports all rows in this table.`;
+}
+function render(){const z=f();$('lambdaValue').textContent=z.selection.lambda===null?'Provided coefficients':`λ ${fmt(z.selection.lambda)} · ${index+1}/${frames.length}`;
+ $('summaryTitle').textContent=z.selection.lambda===null?'For the supplied coefficients':`At λ = ${fmt(z.selection.lambda)}`;
+ if(graphMode){const drift=z.components.filter(c=>c.range_exceeds_tolerance).length;$('resultSummary').textContent=`${z.vertices.length} coefficients form ${z.components.length} connected regions at the stated grouping tolerance. ${z.edges.filter(e=>e.boundary).length} edges join different regions. ${drift} regions have a full coefficient range above their tolerance.`;$('nextStep').textContent='Select a coefficient or open the Regions table to inspect values, members, and within-region variation.';}else{$('resultSummary').textContent=`${z.contrasts.filter(r=>r.active).length} of ${z.contrasts.length} normalized contrasts exceed the stated tolerance. Each contrast is a specified weighted sum of coefficients.`;$('nextStep').textContent='Select a contrast to see its original value and contributing coefficients. Bar lengths use one fixed scale across the path.';}
+ const values=graphMode?[[z.vertices.length,'Vertices'],[z.components.length,'Connected regions'],[z.edges.filter(e=>e.boundary).length,'Boundary edges'],[z.components.filter(c=>c.range_exceeds_tolerance).length,'Regions with accumulated drift']]:[[z.vertices.length,'Coefficients'],[z.contrasts.length,'Linear contrasts'],[z.contrasts.filter(r=>r.active).length,'Contrasts above tolerance'],[z.contrasts.filter(r=>r.nonzeros===0).length,'Zero operator rows']];
+ $('metrics').replaceChildren();for(const [n,label]of values){const card=el('div',undefined,'metric');card.append(el('strong',String(n)),el('span',label));$('metrics').append(card);}
+ const cert=z.selection.certified;$('certificate').className='status'+(cert===false?' warn':'');$('certificate').textContent=`Numerical fit certificate: ${cert===true?'passed':cert===false?'not passed':'unavailable'}. ${z.selection.residual!==null?'Optimization residual '+fmt(z.selection.residual)+'. ':''}${z.selection.penalty?'Penalty: '+z.selection.penalty+'. ':''}${z.structure_source}. This checks the numerical fit, not prediction error.`;
+ $('tolerance').textContent=`Grouping tolerance: ${fmt(z.tolerance.absolute)} + ${fmt(z.tolerance.relative)} × local coefficient scale. ${graphMode?'Positive edge weights do not alter this comparison. Zero-weight edges do not connect vertices. Region IDs are local to each path point.':'Rows are normalized by their largest absolute operator entry; both original and normalized contrasts are available.'}`;
+ renderGraph();renderInspection();renderTable();
+}
+$('lambda').oninput=()=>{index=Number($('lambda').value);selected=null;render();};$('color').onchange=renderGraph;$('boundaries').onchange=renderGraph;$('search').oninput=()=>{renderGraph();renderTable();};
+$('zoomIn').onclick=()=>{zoom=Math.min(10,zoom*1.3);renderGraph();};$('zoomOut').onclick=()=>{zoom=Math.max(.3,zoom/1.3);renderGraph();};$('reset').onclick=()=>{zoom=1;pan=[0,0];selected=null;$('search').value='';render();};
+$('graph').onpointerdown=e=>{drag=[e.clientX,e.clientY,...pan];moved=false;};window.addEventListener('pointermove',e=>{if(!drag)return;const rect=$('graph').getBoundingClientRect();const dx=(e.clientX-drag[0])*800/rect.width,dy=(e.clientY-drag[1])*500/rect.height;if(Math.abs(dx)+Math.abs(dy)>4)moved=true;if(moved){pan=[drag[2]+dx,drag[3]+dy];renderGraph();}});window.addEventListener('pointerup',()=>{drag=null;});
+$('export').onclick=()=>{const quote=v=>{let s=v===null?'':String(v);if(typeof v==='string'&&/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};const cols=columns[tab],meta=['lambda','absolute_tolerance','relative_tolerance'];const rows=[cols.concat(meta).map(quote).join(',')];for(const row of f()[tab])rows.push(cols.map(c=>row[c]).concat([f().selection.lambda,f().tolerance.absolute,f().tolerance.relative]).map(quote).join(','));const url=URL.createObjectURL(new Blob([rows.join('\r\n')],{type:'text/csv;charset=utf-8'})),a=el('a');a.href=url;a.download=`structure-${tab}-${index+1}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+render();document.body.dataset.ready='true';
+}catch(e){$('error').style.display='block';$('error').textContent='Unable to load this structure document: '+e.message;document.body.dataset.ready='error';}
+})();
+</script>
+</body>
+</html>

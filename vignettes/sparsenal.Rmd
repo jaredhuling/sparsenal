@@ -1,0 +1,359 @@
+---
+title: "Getting started with sparsenal"
+description: "The model sparsenal fits, a complete lasso analysis of a small real dataset, a guide to choosing a penalty, and a glossary."
+output:
+  rmarkdown::html_vignette:
+    toc: true
+vignette: >
+  %\VignetteIndexEntry{Getting started with sparsenal}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
+                      fig.height = 4.5, dpi = 120)
+source("_style.R")
+```
+
+<style>
+body { box-sizing: border-box; width: 100%; max-width: 900px; padding: 0 1.25em; font-size: 16px; line-height: 1.55; }
+#TOC { width: auto; max-width: 100%; margin-left: 0; }
+table, pre { display: block; max-width: 100%; overflow-x: auto; }
+img { max-width: 100%; height: auto; margin: 0; }
+p code, td code, li code { white-space: normal; overflow-wrap: anywhere; }
+a:focus-visible, summary:focus-visible { outline: 2px solid #006c77; outline-offset: 2px; }
+</style>
+
+This document describes the model that sparsenal fits, works through one complete analysis, and pairs common data structures with penalties. It is written for anyone starting with the package, from applied analysts to methodologists, and we assume familiarity with linear regression and with fitting models in R. Terms are defined at first use, and the [glossary](#glossary) at the end collects them.
+
+## Penalized regression models
+
+Penalized regression estimates a regression model by minimizing a measure of lack of fit plus a penalty on the coefficients. The penalty encodes an assumption about the structure of the coefficients, for example that most of them are zero, that neighboring coefficients are equal, or that predictors are selected in groups, and a tuning parameter $\lambda$ sets its strength. When the number of predictors is large relative to the number of observations, or when the predictors are strongly correlated, ordinary least squares and maximum likelihood estimates can be unstable or, when $p > n$, undefined. The penalty stabilizes them, and for the penalties in this package it sets some coefficients or contrasts exactly to zero, which makes the fitted model easier to interpret.
+
+sparsenal estimates
+$$
+(\hat\beta_0, \hat\beta) = \arg\min_{\beta_0, \beta} \; L(\beta_0, \beta) + P_\lambda(\beta), \qquad L(\beta_0, \beta) = \frac{c}{2} \sum_{i=1}^n d(y_i, \mu_i),
+$$
+where $d$ is the unit deviance of the response family (Gaussian, binomial, Poisson, Gamma, inverse Gaussian, negative binomial or Tweedie), so that for Gaussian data $L$ is the residual sum of squares scaled by $c/2$, and for the other families $L$ is a scaled negative log-likelihood. With observation weights $w_i$, each term $d(y_i, \mu_i)$ is multiplied by $w_i$; for penalties on coefficients the weights are first rescaled to sum to $n$, and for penalties on $D\beta$ they are used as given. The constant $c$ equals $1/n$ for penalties on individual coefficients or groups of coefficients and $1$ for penalties on contrasts $D\beta$ (the fused lasso, trend filtering and graph fusion), so $\lambda$ values are not comparable between these two kinds of penalty. Gaussian fits with a penalty on $D\beta$ have no intercept, and the Huber loss of `fit_robust()` is scaled differently (see the section on Huber loss below). For penalties on coefficients, the columns of $X$ are standardized to unit variance before fitting by default, so that the penalty does not depend on the units in which the predictors are measured; coefficients are reported in the original units. [Mathematical details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html) gives the exact objective for each penalty. Two models replace $L$. For censored survival times, `family = "cox"` uses the negative log partial likelihood of the Cox proportional hazards model, which has no intercept ([Cox regression](https://jaredhuling.github.io/sparsenal/articles/cox.html)), and for several continuous responses, `family = "mgaussian"` sums the squared errors over the responses and penalizes the coefficients of each predictor on all responses as one group.
+
+The package computes the estimate over a decreasing sequence of $\lambda$ values, called the solution path, which starts at $\lambda_{\max}$, where every penalized quantity is zero. For most penalties a solution is found by Newton steps restricted to the coefficients, groups or differences that are not zero. These steps use second-derivative information and therefore tend to need few iterations to reach high accuracy. Other problems are solved with coordinate descent or with the semismooth Newton augmented Lagrangian (SSNAL) method, which gave the package its name. Each returned solution has a numerical certificate: the package evaluates the optimality conditions of the problem at the returned coefficients and records whether their relative violation, the KKT residual, is below the requested tolerance ($10^{-6}$ by default). When the objective is convex, as for the lasso with the usual link of each family, a passed certificate means that the coefficients solve the stated problem to that accuracy. When it is not, as for the nonconvex penalties described below, a passed certificate means that the coefficients are a stationary point, which need not be the global minimizer.
+
+The symbols used across the sparsenal documents are collected in the [notation table](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#notation) of [Mathematical details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html).
+
+## A lasso analysis of fuel economy
+
+The `mtcars` data, included with R, record fuel consumption in miles per US gallon and ten design and performance attributes for 32 automobiles of the 1973 and 1974 model years, as reported by *Motor Trend* magazine. We ask which attributes are associated with fuel consumption once the others are taken into account, and how well they predict it. With ten predictors and 32 cars, least squares estimates exist but are imprecise, and several predictors are strongly correlated: the correlation between engine displacement and number of cylinders is `r round(cor(mtcars$disp, mtcars$cyl), 2)`, and between displacement and weight `r round(cor(mtcars$disp, mtcars$wt), 2)`. The lasso, with penalty $P_\lambda(\beta) = \lambda \lVert \beta \rVert_1$, is a natural first model in this setting because some of its coefficients are exactly zero, so that a subset of the predictors is selected, and the remaining coefficients are shrunk toward zero.
+
+Hold out six cars to check predictions at the end, and use the other 26 for fitting and tuning.
+
+```{r mtcars-data}
+library(sparsenal)
+x <- as.matrix(mtcars[, -1])   # ten predictors, original units
+y <- mtcars$mpg                # miles per US gallon
+set.seed(20261031)
+test <- sample(nrow(x), 6)
+x_train <- x[-test, ]; y_train <- y[-test]
+```
+
+### Solution path
+
+Fit the lasso path. The default family is Gaussian and the default penalty is the lasso.
+
+```{r mtcars-path, fig.height = 5.5, fig.cap = "Lasso coefficient paths for the 26 training cars. Each line is one coefficient in the original units of its predictor; the top axis gives the number of nonzero coefficients."}
+fit <- sparsenal(x_train, y_train)
+plot(fit)
+```
+
+Moving from right to left, $\lambda$ decreases and coefficients become nonzero a few at a time. The path contains `r length(fit$lambda)` values of $\lambda$; it stops before its smallest planned value once further decreases change the fraction of deviance explained by less than $10^{-5}$ of its current value, the same rule glmnet uses.
+
+### Choosing lambda by cross-validation
+
+Cross-validation estimates prediction error by fitting the model to part of the data and measuring its error on the rest. Assign the training cars to five folds and run five-fold cross-validation over the same $\lambda$ values.
+
+```{r mtcars-cv, fig.height = 5.5, fig.cap = "Five-fold cross-validated mean squared error (squared miles per gallon) along the path, with one standard error bars. The vertical lines mark lambda.min and lambda.1se."}
+foldid <- sample(rep(1:5, length.out = nrow(x_train)))
+cvfit <- cv.sparsenal(x_train, y_train, foldid = foldid)
+plot(cvfit)
+cvfit
+```
+
+Two choices are reported. `lambda.min` minimizes the cross-validated error, and `lambda.1se` is the largest $\lambda$ whose error is within one standard error of that minimum, which gives a sparser model whose estimated error is close to the best. Here `r cvfit$nzero[cvfit$index["min"]]` predictors are selected at `lambda.min` and `r cvfit$nzero[cvfit$index["1se"]]` at `lambda.1se`. Because the cross-validated errors at the two values differ by less than one standard error, we use the sparser `lambda.1se` model below. [Hyperparameter tuning and checking a fit](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html) compares cross-validation with faster alternatives.
+
+### Coefficients
+
+Extract the coefficients at both values of $\lambda$.
+
+```{r mtcars-coef}
+b <- cbind(coef(cvfit, s = "lambda.min"), coef(cvfit, s = "lambda.1se"))
+data.frame(term = c("(Intercept)", colnames(x)),
+           lambda.min = round(b[, 1], 3), lambda.1se = round(b[, 2], 3),
+           row.names = NULL)
+```
+
+Compare the selected coefficients with a least squares fit on the same predictors.
+
+```{r mtcars-ols}
+lasso <- setNames(b[-1, 2], colnames(x)); sel <- names(lasso)[lasso != 0]
+ols <- setNames(coef(lm(y_train ~ x_train[, sel]))[-1], sel)
+rbind(lasso = lasso[sel], least_squares = ols)
+```
+
+```{r mtcars-coef-checks, include = FALSE}
+# the prose below names the selected predictors and compares weight with least squares
+stopifnot(setequal(sel, c("cyl", "hp", "wt")), abs(lasso["wt"]) < abs(ols["wt"]))
+```
+
+At `lambda.1se` the model contains `r paste(sel, collapse = ", ")` (`cyl` is the number of cylinders, `hp` gross horsepower and `wt` weight in thousands of pounds). Each coefficient is the change in fitted miles per gallon per unit of the predictor with the other predictors held fixed; the weight coefficient, `r round(lasso["wt"], 2)`, means that a car 1,000 pounds heavier is predicted to travel `r abs(round(lasso["wt"], 2))` fewer miles per gallon. Because the lasso shrinks coefficients toward zero, the weight coefficient is smaller in magnitude than in the least squares fit on the same `r length(sel)` predictors, where it is `r round(ols["wt"], 2)`. The selection is also sensitive to the data: displacement, cylinders, horsepower and weight are strongly correlated, so a different fold assignment or sample of cars could exchange one for another. The selected set describes associations in these 26 cars and does not establish which attributes cause lower fuel consumption. [Inference after selection](https://jaredhuling.github.io/sparsenal/articles/post-selection-inference.html) describes confidence intervals that account for the selection step.
+
+### Intervals after selection
+
+The coefficients above come from a model selected on the same 26 cars, and least squares intervals for the selected predictors would be too narrow, because they do not account for the selection. `infer()` computes intervals that do. For a fit tuned by cross-validation it uses randomized splitting: Gaussian noise is added to and subtracted from $y$ to form two copies that are independent when the noise has the variance of the errors, the model is selected on one copy by repeating the cross-validation there, and the intervals come from a least squares fit of the selected predictors on the other copy. The noise standard deviation $\sigma$ is not known for these data and is estimated, so the intervals are approximate.
+
+```{r mtcars-infer}
+res <- infer(cvfit, x_train, y_train, s = "lambda.1se", seed = 20261123)
+res
+```
+
+```{r mtcars-infer-checks, include = FALSE}
+# statements in the prose below; stop if a package change breaks them
+ci <- res$table; rownames(ci) <- ci$term
+inf_sel <- colnames(x_train)[res$active]
+stopifnot(res$method == "split", setequal(inf_sel, c("hp", "wt", "carb")),
+          ci["wt", "conf.high"] < 0, ci["hp", "conf.low"] < 0, ci["hp", "conf.high"] > 0,
+          ci["carb", "conf.low"] < 0, ci["carb", "conf.high"] > 0,
+          abs(res$sigma_V / res$sigma - sqrt(2)) < 1e-8)
+```
+
+On the randomized copy the selected predictors are `r paste(inf_sel, collapse = ", ")` (`carb` is the number of carburetors), which differ from those selected on all of $y$: with strongly correlated predictors, the added noise can change which of them are selected. The 95% interval for weight, from `r round(ci["wt", "conf.low"], 2)` to `r round(ci["wt", "conf.high"], 2)` miles per gallon per 1,000 pounds, excludes zero, and the intervals for horsepower and the number of carburetors contain it. The intervals are wide for two reasons: the inference copy has twice the error variance at the default noise ratio, and 26 cars provide little information about ten correlated predictors. This loss of precision is the price of using the same data for selection and inference. [Inference after selection](https://jaredhuling.github.io/sparsenal/articles/post-selection-inference.html) describes the construction, the conditions under which the intervals are exact, and polyhedral intervals at a fixed $\lambda$.
+
+### Prediction for held-out cars
+
+Predict fuel consumption for the six held-out cars.
+
+```{r mtcars-predict}
+pred <- drop(predict(cvfit, newx = x[test, ], s = "lambda.1se"))
+data.frame(observed = y[test], predicted = round(pred, 1),
+           row.names = rownames(x)[test])
+rmse <- function(a, b) sqrt(mean((a - b)^2))
+c(lasso = rmse(y[test], pred), training_mean = rmse(y[test], mean(y_train)))
+```
+
+The root mean squared prediction error of the lasso is `r round(rmse(y[test], pred), 2)` miles per gallon, compared with `r round(rmse(y[test], mean(y_train)), 2)` for predicting every car by the training mean. Six cars give a rough check only; the cross-validated error above is a more stable estimate.
+
+### Numerical certificate
+
+The cross-validation result contains one full-data fit and one fit per fold, and the error curve depends on all of them. `sparsenal_diagnostics()` reports the certificate of each fitted point.
+
+```{r mtcars-certificate}
+d <- sparsenal_diagnostics(cvfit, folds = TRUE)
+data.frame(path_points = nrow(d), certified = sum(d$certified),
+           largest_residual = signif(max(d$residual), 3),
+           tolerance = max(d$tolerance))
+```
+
+```{r mtcars-checks, include = FALSE}
+# statements in the surrounding prose; stop if a package change breaks them
+stopifnot(all(d$certified), nrow(d) == 6 * length(cvfit$lambda),
+          length(fit$lambda) < 100)
+```
+
+All `r nrow(d)` path points, `r length(cvfit$lambda)` for the full fit and the same number for each of the five fold fits, have a relative KKT residual below the tolerance of $10^{-6}$. A $\lambda$ value whose full or fold fit fails its certificate is excluded from the choice of `lambda.min` and `lambda.1se`. The certificate concerns the optimization, not whether the lasso is a good model for these data.
+
+## Matching a dataset with a penalty
+
+The lasso suits the fuel economy data because the question concerns a subset of predictors with no known ordering or grouping among them. Many problems have more structure, such as an ordering of the predictors, a spatial layout or known groups, and a penalty that encodes that structure can give more accurate and more interpretable estimates. The table lists common data structures, the penalty that encodes each, and a worked analysis in the [gallery](https://jaredhuling.github.io/sparsenal/articles/gallery.html).
+
+| Data and question | Penalty (`penalty =` or function) | Worked analysis |
+|:--|:--|:--|
+| Many candidate predictors, few expected to matter; continuous, binary, count or positive response | Lasso; MCP or TWIN to reduce false selections (`"lasso"`, `"mcp"`, `"twin.b"`) | Not yet in the gallery |
+| Time to an event, censored for some observations | Cox model with the lasso, MCP, TWIN, group, generalized lasso or group fused penalties (`family = "cox"`) | [Cox regression](https://jaredhuling.github.io/sparsenal/articles/cox.html) |
+| Several continuous responses measured on the same observations, with predictors expected to matter for all of them or for none | Multi-response Gaussian lasso (`family = "mgaussian"`) | Not yet in the gallery |
+| Predictors in known groups, such as the spline terms of one variable | Group lasso, group MCP or group TWIN on whole functions (`fit_additive()` with `penalty = "lasso"`, `"mcp"` or `"twin.b"`) | [Lung function in NHANES](https://jaredhuling.github.io/sparsenal/articles/spirometry.html) |
+| Ordered predictors whose effects change gradually or in blocks, such as wavelengths | Fused lasso or trend filtering on the coefficients (`"genlasso"` with `D`) | Not yet in the gallery |
+| A signal measured along an ordered sequence, with abrupt changes in level | Fused lasso, generalized MCP or TWIN on differences, with `x = NULL` (`"genlasso"`, `"genmcp"`, `"gentwin.b"`) | [Coriell copy number](https://jaredhuling.github.io/sparsenal/articles/coriell.html) |
+| Counts over time whose rate changes abruptly or gradually | Poisson fused lasso or trend filtering (`"genlasso"`, `family = "poisson"`) | [Coal-mining disasters](https://jaredhuling.github.io/sparsenal/articles/coal.html) |
+| Counts on a two-dimensional grid, such as an image | Poisson fused lasso on the grid (`"genlasso"`, `family = "poisson"`, with an exposure `offset`) | [Bullet Cluster X-ray image](https://jaredhuling.github.io/sparsenal/articles/bullet-cluster.html) |
+| Measurements on the nodes of a network, such as adjacent counties | Graph fused lasso, generalized MCP or TWIN on the edges, with `x = NULL` (`"genlasso"`, `"genmcp"`, `"gentwin.b"` with a graph `D`) | [County Medicaid borders](https://jaredhuling.github.io/sparsenal/articles/county.html) |
+| The same regression in several related subpopulations | Fusion of coefficients across strata (`fit_sharing()`, or `"genlasso"`, `"genmcp"`, `"groupfused"` and `"groupfusedmcp"` with a difference matrix `D`) | [Stratified regression](https://jaredhuling.github.io/sparsenal/articles/stratified.html) |
+| Responses with outlying values | Huber loss with a sparse penalty (`fit_robust()`) | [House prices](https://jaredhuling.github.io/sparsenal/articles/house-prices.html) |
+| Several series that change at shared positions | Group fused lasso (`"groupfused"`) | [Synthetic example below](#group-fusion) |
+
+## Structure encoded by each penalty
+
+Each section below states the structure a penalty encodes, when that structure tends to help, and where it does not. The exact objectives are in [Mathematical details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html), and the [benchmark](https://jaredhuling.github.io/sparsenal/articles/benchmark.html) reports computing time against other packages at matched accuracy.
+
+### Lasso
+
+The lasso penalty $\lambda \sum_j \lvert \beta_j \rvert$ sets some coefficients exactly to zero and shrinks the rest toward zero, which encodes the assumption that a small subset of the predictors accounts for most of the association with the response. It is convex, so its solution is a global minimum, unique under mild conditions on $X$ (for example, when the predictors are continuous), and it is available for every family in the package. The lasso tends to work well for prediction when the signal is spread over a moderate number of predictors. Its main limitations follow from the same shrinkage: large coefficients are biased toward zero, at the value of $\lambda$ chosen for prediction some predictors with no association tend to be selected, and among strongly correlated predictors which one is selected can be unstable.
+
+### MCP, SSL and TWIN
+
+These nonconvex penalties reduce the shrinkage of large coefficients while still setting small ones to zero. The minimax concave penalty (MCP) has the lasso rate near zero, and the rate decreases linearly until it reaches zero at $\lvert \beta_j \rvert = \gamma\lambda$, so coefficients larger than $\gamma\lambda$ are not shrunk. The spike-and-slab lasso (SSL) penalizes each coefficient at a rate between a slab rate $\lambda_1$ and a spike rate $\lambda_0$, lower for coefficients more likely to be nonzero; [Mathematical details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html) gives the prior behind it. The TWIN penalties rise from zero to a maximum at $\lvert \beta_j \rvert = \tau$ and then decrease, toward zero (`"twin.a"`) or to a constant (`"twin.b"`). Their slope at zero, $2\lambda/\tau$, is large when $\tau$ is small, which sets small coefficients to zero, and because the penalty decreases beyond $\tau$, large coefficients are penalized less than moderate ones. When a few predictors have large effects, fewer false predictors tend to be selected with these penalties than with the lasso, and the large effects are estimated with less bias. A nonconvex objective can have several local minima, so the certificate shows that the fit is a stationary point, and the solution can depend on the path. Cross-validation is used to tune $\lambda$ (the spike rate $\lambda_0$ for SSL) with the shape parameter held at its supplied or default value ($\gamma$ for MCP, $\tau$ for TWIN, $\lambda_1$ for SSL); SSL estimates $\theta$ from the data unless a value is supplied. All three are available for every generalized linear model family; for the Cox model, MCP and `"twin.b"` are available.
+
+### Fused lasso, trend filtering and graph fusion
+
+The generalized lasso penalty $\lambda \lVert D\beta \rVert_1$ sets contrasts of coefficients, such as differences between neighbors, to zero. With $D$ the matrix of first differences $\beta_{j+1} - \beta_j$ it is the fused lasso, whose estimates are piecewise constant along an ordering; with higher-order differences it is trend filtering, whose estimates are piecewise polynomial (piecewise linear for second differences); and with $D$ the edge-by-node incidence matrix of a graph it is the graph fused lasso, whose estimates are constant over connected regions. The penalty applies either to regression coefficients, when neighboring predictors have similar effects, or, with `x = NULL`, to a signal observed directly, a setting called denoising. Generalized MCP (`"genmcp"`) and the structured TWIN penalties (`"gentwin.b"`, Gaussian denoising only) apply the nonconvex shapes of the previous section to each contrast, which reduces the shrinkage of large jumps. These penalties help when the ordering or graph is known in advance and the quantity of interest is expected to be locally constant or locally smooth. When neighbors in the supplied ordering are unrelated, these penalties can give worse estimates than the lasso. The fused lasso also shrinks the sizes of jumps, and fits at the $\lambda$ chosen for prediction tend to contain small extra jumps near the true ones.
+
+### Group penalties
+
+The group lasso penalty $\lambda \sum_g w_g \lVert \beta_g \rVert_2$ sets whole groups of coefficients to zero together, which encodes the assumption that predictors are selected or excluded as groups, such as the indicator variables of one factor or the spline terms of one nonlinear effect. The sparse group lasso adds a lasso term, $\lambda[\alpha \lVert\beta\rVert_1 + (1 - \alpha)\sum_g w_g \lVert \beta_g \rVert_2]$, so that coefficients within a selected group can also be zero. For the group lasso and sparse group lasso the groups may overlap, except in the Cox model; group MCP, and every group penalty of the Cox model, requires disjoint groups. Group MCP (`"groupmcp"`) and group TWIN (`"grouptwin.b"`, Gaussian only) reduce the shrinkage of groups with large coefficients. In `fit_additive()`, each predictor is represented by a group of spline terms, and group penalties are used to select nonlinear effects. Group penalties help when the grouping is known before the analysis and reflects how the predictors act. Within a selected group, every group lasso coefficient is nonzero, and the weights $w_g$ affect which groups are selected when group sizes differ substantially.
+
+### Group fused lasso {#group-fusion}
+
+The group fused lasso penalty $\lambda \sum_g w_g \lVert (D\beta)_g \rVert_2$ sets blocks of contrasts to zero together. For several series measured at the same positions, placing the differences of all series at one position in a common block encodes the assumption that the series change at the same positions. A change that is weak in each series can then be detected from the evidence pooled across series. The penalty is available for Gaussian responses.
+
+The following example has four series of length 120 that change level at positions 40 and 80, except that the fourth series does not change at position 80. Build the first-difference matrix for one series, repeat it for each series, and group the rows by position.
+
+```{r gf-data}
+set.seed(20261102)
+n_pos <- 120; n_series <- 4
+lev <- rbind(c(0, 0.8, 0), c(0, -0.8, -0.2), c(0.6, 0, 0.8), c(0, 0.8, 0.8))
+mu <- sapply(1:n_series, function(k) lev[k, rep(1:3, each = 40)])
+y_gf <- mu + matrix(rnorm(n_pos * n_series, sd = 0.6), n_pos, n_series)
+D1 <- fusion_matrix_1d(n_pos)                      # 119 x 120 first differences
+D <- kronecker(Matrix::Diagonal(n_series), D1)     # the same differences in each series
+d.groups <- rep(seq_len(n_pos - 1), times = n_series)  # one block per position
+```
+
+Fit the series jointly with the group fused lasso and separately with one fused lasso per series. Neither fit has a design matrix (`x = NULL`), so $\lambda$ is chosen in `cv.sparsenal()` by data thinning, which splits each observation into independent parts that serve as training and test data.
+
+```{r gf-fit}
+t_joint <- system.time(
+  cv_joint <- cv.sparsenal(x = NULL, y = as.numeric(y_gf), penalty = "groupfused",
+                           D = D, d.groups = d.groups))
+b_joint <- matrix(coef(cv_joint, s = "lambda.min")[-1], n_pos, n_series)
+b_sep <- sapply(1:n_series, function(k) {
+  cv_k <- cv.sparsenal(x = NULL, y = y_gf[, k], penalty = "genlasso", D = D1)
+  coef(cv_k, s = "lambda.min")[-1]
+})
+jumps <- function(b) which(rowSums(abs(diff(as.matrix(b)))) > 1e-3)
+```
+
+```{r gf-plot, fig.height = 6, fig.cap = "Four simulated series (light grey points) with their true levels (dark grey), the joint group fused lasso fit (solid dark purple) and the separate fused lasso fits (dashed light purple). Marks along the top edge of each panel show where the joint fit changes level, and marks along the bottom edge show where the separate fit of that series changes level."}
+cols <- c(joint = unname(sn_palette["sparsenal-groupfused"]),       # dark purple
+          separate = colorRampPalette(c(sn_palette["sparsenal-genlasso"], "white"))(4)[2],
+          truth = "grey45")
+op <- par(mfrow = c(2, 2), mar = c(4, 4, 2.5, 1))
+for (k in 1:n_series) {
+  plot(y_gf[, k], pch = 16, cex = 0.5, col = "grey80", xlab = "Position",
+       ylab = "Level", main = paste("Series", k))
+  lines(mu[, k], col = cols["truth"], lwd = 1.5)
+  lines(b_joint[, k], col = cols["joint"], lwd = 2)
+  lines(b_sep[, k], col = cols["separate"], lwd = 2, lty = 2)
+  rug(jumps(b_joint[, k]) + 0.5, side = 3, col = cols["joint"], lwd = 1.5)
+  rug(jumps(b_sep[, k]) + 0.5, side = 1, col = cols["separate"], lwd = 1.5)
+}
+par(op)
+```
+
+Summarize both fits against the truth. A true change counts as detected when the fit changes level within two positions of it.
+
+```{r gf-summary}
+mse <- c(joint = mean((b_joint - mu)^2), separate = mean((b_sep - mu)^2))
+true_changes <- which(abs(diff(mu)) > 0, arr.ind = TRUE)   # (position, series)
+missed <- function(b) sum(apply(true_changes, 1, function(tc) {
+  near <- max(1, tc[1] - 2):min(n_pos - 1, tc[1] + 2)
+  all(abs(diff(b[, tc[2]]))[near] <= 1e-3)
+}))
+data.frame(fit = c("joint", "separate"),
+           true_changes_missed = c(missed(b_joint), missed(b_sep)),
+           change_positions = c(length(jumps(b_joint)), length(jumps(b_sep))),
+           mse = signif(mse, 2), row.names = NULL)
+jump80 <- abs(diff(b_joint[, 4]))[80]   # series 4 change at position 80, joint fit
+jump80
+```
+
+```{r gf-checks, include = FALSE}
+# the prose below states these comparisons; stop if a package change reverses them
+stopifnot(nrow(true_changes) == 7, length(unique(true_changes[, 1])) == 2,
+          missed(b_joint) == 0, missed(b_sep) == 2,
+          mse["joint"] < mse["separate"], jump80 > 1e-3,
+          all(cv_joint$sparsenal.fit$certified))
+```
+
+Of the `r nrow(true_changes)` true changes, `r missed(b_sep)` have no fitted change within two positions in the separate fits and `r missed(b_joint)` in the joint fit. In this simulated example, the joint fit has a change within two positions of both true changes that have none in the separate fits, which is consistent with the differences of all four series at each position being penalized as one block. The mean squared error of the fitted levels is `r signif(mse["joint"], 2)` for the joint fit and `r signif(mse["separate"], 2)` for the separate fits. Across the four series, the joint fit changes level at `r length(jumps(b_joint))` distinct positions (2 true change positions) and the separate fits at `r length(jumps(b_sep))`. Both fits also contain small extra changes near the true ones, and in both the sizes of the true changes are shrunk, as is typical of fused lasso fits tuned for prediction. The fourth series illustrates the limitation of the shared structure: because its block at position 80 is active for the other series, the joint fit has a change of `r round(jump80, 2)` in this series there, where its true level is constant. The joint cross-validation, with $n = p =$ `r n_series * n_pos` and the default tolerance of $10^{-6}$ on the KKT residual, took `r round(t_joint[["elapsed"]], 2)` seconds on the machine that built this document; times depend on hardware.
+
+### Huber loss for outlying responses
+
+The Huber loss replaces the squared residual by a function that is quadratic for residuals smaller than $\delta$ and linear beyond, so that observations with large residuals have less influence on the fit. `fit_robust()` minimizes the unscaled sum $\sum_{i=1}^n w_i h_\delta(y_i - \beta_0 - x_i^\top\beta) + \lambda P(\beta)$, with unit weights by default, where $h_\delta(r) = r^2/2$ for $\lvert r \rvert \le \delta$ and $h_\delta(r) = \delta\lvert r \rvert - \delta^2/2$ otherwise, and $P$ is the chosen penalty without its tuning parameter (`?fit_robust` gives its exact form). As in `sparsenal()`, the columns of $x$ are standardized for the penalty, except for the penalties on differences. The Huber loss is available with the lasso, generalized lasso, group and group fused penalties and their nonconvex counterparts, and $\delta$ can be estimated from a training-only split of the data. It helps when a few responses are far from the bulk of the data, from recording errors or unusual conditions, and the analysis concerns the typical relationship. It applies to continuous responses only, the threshold $\delta$ determines which observations are treated as outlying, and confidence intervals are not available for Huber fits.
+
+## Glossary {#glossary}
+
+Active coefficient
+: A coefficient that is nonzero at a given $\lambda$.
+
+ALO (approximate leave-one-out)
+: An estimate of leave-one-out prediction error computed from a single fit by a one-step Newton correction for each observation, available for convex penalties as an alternative to cross-validation.
+
+Censoring
+: An observation is censored when its event time is known only to exceed the time at which it was last observed, for example because follow-up ended first.
+
+Certificate
+: The package's check that a returned solution satisfies the optimality conditions of its problem: the KKT residual is below the requested tolerance. For a nonconvex penalty, the certificate establishes only that the solution is a stationary point.
+
+Change point
+: A position in an ordered sequence at which the level (or, for trend filtering, the slope) of the fitted signal changes.
+
+Concordance index (C index)
+: Among the pairs of observations whose event times can be ordered despite censoring, the proportion in which the observation with the shorter time has the larger predicted risk; 0.5 corresponds to a predictor unrelated to survival.
+
+Convex and nonconvex penalties
+: A convex penalty (lasso, generalized lasso, group lasso, group fused lasso) gives a convex objective whenever the loss is convex, as it is for each family with its usual link, and every local minimum of a convex objective is a global minimum. A nonconvex penalty (MCP, SSL, TWIN and their structured versions) can produce several local minima. `sparsenal_capabilities()` reports, for each penalty, family and link, whether the certificate establishes optimality or stationarity.
+
+Cross-validation
+: An estimate of prediction error obtained by splitting the observations into $K$ folds, fitting the model with each fold left out, and measuring the error on the left-out fold.
+
+Data thinning
+: A way to tune denoising fits, where no observation can be left out: each observation is split into $K$ independent parts that add up to it (by added Gaussian noise for Gaussian data, or a multinomial split of each count for Poisson data), and the model is fit to some parts and evaluated on the rest.
+
+Denoising
+: Estimating a signal observed directly with noise, with no design matrix (`x = NULL`); the coefficients are the fitted values themselves.
+
+Deviance, and fraction of deviance explained (deviance ratio)
+: The deviance is twice the difference between the log-likelihood of a model that fits each observation exactly and that of the fitted model; for Gaussian data it is the residual sum of squares. The fraction of deviance explained, $1 -$ (fitted deviance)/(deviance of the intercept-only model), generalizes $R^2$. For the Cox model the partial likelihood takes the place of the likelihood, and the null model is the one with every coefficient zero.
+
+Difference matrix
+: The matrix $D$ whose rows define the contrasts $D\beta$ that a structured penalty acts on, such as differences of neighboring coefficients or of values at adjacent nodes of a graph.
+
+Generalized linear model (GLM)
+: A regression model in which a transformation of the mean of the response, given by the link function, is linear in the predictors; logistic regression (binomial family) and Poisson regression are examples.
+
+KKT residual
+: A measure of how far a candidate solution is from satisfying the Karush-Kuhn-Tucker (KKT) optimality conditions of the problem. For the lasso it is the length of the change that one proximal gradient step (a gradient step followed by soft thresholding) would make to the coefficients, scaled by the sizes of the coefficients and the residuals; it is zero exactly at a solution.
+
+`lambda.min`, `lambda.1se`
+: The $\lambda$ with the smallest cross-validated error, and the largest $\lambda$ whose cross-validated error is within one standard error of that smallest error.
+
+Matched accuracy
+: A comparison of computing time in which each solver is run until its solution reaches the same stated accuracy, measured by the same check. Packages run at their default settings stop at different accuracies, so timings at default settings are not directly comparable.
+
+Offset
+: A known term added to the linear predictor, with coefficient fixed at one, such as the logarithm of exposure time in a Poisson model for counts.
+
+Partial likelihood
+: The likelihood of the Cox model conditional on the times at which events occur: at each event time, the probability that the observation with the event is the one that failed among those in the risk set. It does not involve the baseline hazard.
+
+Post-selection inference
+: Confidence intervals and tests for a model chosen using the same data, constructed so that the selection step does not invalidate them.
+
+Solution path
+: The estimates over a decreasing sequence of $\lambda$ values, starting from $\lambda_{\max}$.
+
+Risk set
+: The observations still under observation, neither failed nor censored, just before a given time.
+
+SSNAL (semismooth Newton augmented Lagrangian)
+: A second-order optimization method for penalized regression that solves the dual problem. It is the main method for several penalties, and it completes solution paths for others when the default algorithm does not reach the tolerance. [Mathematical details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html) describes it.
+
+Standardization
+: Centering each predictor and scaling it to unit variance before fitting, so that the penalty does not depend on the units of measurement.
+
+Stationary point
+: A point at which no small change in the coefficients decreases the objective to first order; every minimum is a stationary point, but for a nonconvex objective a stationary point need not be the global minimum.
+
+SURE (Stein's unbiased risk estimate)
+: An estimate of the mean squared error of a Gaussian denoising fit, available for the fused lasso when the noise standard deviation is known or estimated.
+
+Tuning parameter
+: The parameter $\lambda$ that sets the strength of the penalty; larger values give simpler fits.

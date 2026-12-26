@@ -1,0 +1,1217 @@
+<!DOCTYPE html>
+
+<html>
+
+<head>
+
+<meta charset="utf-8" />
+<meta name="generator" content="pandoc" />
+<meta http-equiv="X-UA-Compatible" content="IE=EDGE" />
+
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+
+
+
+<title>Inference after selection</title>
+
+<script>// Pandoc 2.9 adds attributes on both header and div. We remove the former (to
+// be compatible with the behavior of Pandoc < 2.8).
+document.addEventListener('DOMContentLoaded', function(e) {
+  var hs = document.querySelectorAll("div.section[class*='level'] > :first-child");
+  var i, h, a;
+  for (i = 0; i < hs.length; i++) {
+    h = hs[i];
+    if (!/^h[1-6]$/i.test(h.tagName)) continue;  // it should be a header h1-h6
+    a = h.attributes;
+    while (a.length > 0) h.removeAttribute(a[0].name);
+  }
+});
+</script>
+
+<style type="text/css">
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+span.underline{text-decoration: underline;}
+div.column{display: inline-block; vertical-align: top; width: 50%;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+</style>
+
+
+
+<style type="text/css">
+code {
+white-space: pre;
+}
+.sourceCode {
+overflow: visible;
+}
+</style>
+<style type="text/css" data-origin="pandoc">
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+{ counter-reset: source-line 0; }
+pre.numberSource code > span
+{ position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+{ content: counter(source-line);
+position: relative; left: -1em; text-align: right; vertical-align: baseline;
+border: none; display: inline-block;
+-webkit-touch-callout: none; -webkit-user-select: none;
+-khtml-user-select: none; -moz-user-select: none;
+-ms-user-select: none; user-select: none;
+padding: 0 4px; width: 4em;
+color: #aaaaaa;
+}
+pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa; padding-left: 4px; }
+div.sourceCode
+{ }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+code span.al { color: #ff0000; font-weight: bold; } 
+code span.an { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.at { color: #7d9029; } 
+code span.bn { color: #40a070; } 
+code span.bu { color: #008000; } 
+code span.cf { color: #007020; font-weight: bold; } 
+code span.ch { color: #4070a0; } 
+code span.cn { color: #880000; } 
+code span.co { color: #60a0b0; font-style: italic; } 
+code span.cv { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.do { color: #ba2121; font-style: italic; } 
+code span.dt { color: #902000; } 
+code span.dv { color: #40a070; } 
+code span.er { color: #ff0000; font-weight: bold; } 
+code span.ex { } 
+code span.fl { color: #40a070; } 
+code span.fu { color: #06287e; } 
+code span.im { color: #008000; font-weight: bold; } 
+code span.in { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.kw { color: #007020; font-weight: bold; } 
+code span.op { color: #666666; } 
+code span.ot { color: #007020; } 
+code span.pp { color: #bc7a00; } 
+code span.sc { color: #4070a0; } 
+code span.ss { color: #bb6688; } 
+code span.st { color: #4070a0; } 
+code span.va { color: #19177c; } 
+code span.vs { color: #4070a0; } 
+code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } 
+</style>
+<script>
+// apply pandoc div.sourceCode style to pre.sourceCode instead
+(function() {
+  var sheets = document.styleSheets;
+  for (var i = 0; i < sheets.length; i++) {
+    if (sheets[i].ownerNode.dataset["origin"] !== "pandoc") continue;
+    try { var rules = sheets[i].cssRules; } catch (e) { continue; }
+    var j = 0;
+    while (j < rules.length) {
+      var rule = rules[j];
+      // check if there is a div.sourceCode rule
+      if (rule.type !== rule.STYLE_RULE || rule.selectorText !== "div.sourceCode") {
+        j++;
+        continue;
+      }
+      var style = rule.style.cssText;
+      // check if color or background-color is set
+      if (rule.style.color === '' && rule.style.backgroundColor === '') {
+        j++;
+        continue;
+      }
+      // replace div.sourceCode by a pre.sourceCode rule
+      sheets[i].deleteRule(j);
+      sheets[i].insertRule('pre.sourceCode{' + style + '}', j);
+    }
+  }
+})();
+</script>
+
+
+
+
+<style type="text/css">body {
+background-color: #fff;
+margin: 1em auto;
+max-width: 700px;
+overflow: visible;
+padding-left: 2em;
+padding-right: 2em;
+font-family: "Open Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+font-size: 14px;
+line-height: 1.35;
+}
+#TOC {
+clear: both;
+margin: 0 0 10px 10px;
+padding: 4px;
+width: 400px;
+border: 1px solid #CCCCCC;
+border-radius: 5px;
+background-color: #f6f6f6;
+font-size: 13px;
+line-height: 1.3;
+}
+#TOC .toctitle {
+font-weight: bold;
+font-size: 15px;
+margin-left: 5px;
+}
+#TOC ul {
+padding-left: 40px;
+margin-left: -1.5em;
+margin-top: 5px;
+margin-bottom: 5px;
+}
+#TOC ul ul {
+margin-left: -2em;
+}
+#TOC li {
+line-height: 16px;
+}
+table {
+margin: 1em auto;
+border-width: 1px;
+border-color: #DDDDDD;
+border-style: outset;
+border-collapse: collapse;
+}
+table th {
+border-width: 2px;
+padding: 5px;
+border-style: inset;
+}
+table td {
+border-width: 1px;
+border-style: inset;
+line-height: 18px;
+padding: 5px 5px;
+}
+table, table th, table td {
+border-left-style: none;
+border-right-style: none;
+}
+table thead, table tr.even {
+background-color: #f7f7f7;
+}
+p {
+margin: 0.5em 0;
+}
+blockquote {
+background-color: #f6f6f6;
+padding: 0.25em 0.75em;
+}
+hr {
+border-style: solid;
+border: none;
+border-top: 1px solid #777;
+margin: 28px 0;
+}
+dl {
+margin-left: 0;
+}
+dl dd {
+margin-bottom: 13px;
+margin-left: 13px;
+}
+dl dt {
+font-weight: bold;
+}
+ul {
+margin-top: 0;
+}
+ul li {
+list-style: circle outside;
+}
+ul ul {
+margin-bottom: 0;
+}
+pre, code {
+background-color: #f7f7f7;
+border-radius: 3px;
+color: #333;
+white-space: pre-wrap; 
+}
+pre {
+border-radius: 3px;
+margin: 5px 0px 10px 0px;
+padding: 10px;
+}
+pre:not([class]) {
+background-color: #f7f7f7;
+}
+code {
+font-family: Consolas, Monaco, 'Courier New', monospace;
+font-size: 85%;
+}
+p > code, li > code {
+padding: 2px 0px;
+}
+div.figure {
+text-align: center;
+}
+img {
+background-color: #FFFFFF;
+padding: 2px;
+border: 1px solid #DDDDDD;
+border-radius: 3px;
+border: 1px solid #CCCCCC;
+margin: 0 5px;
+}
+h1 {
+margin-top: 0;
+font-size: 35px;
+line-height: 40px;
+}
+h2 {
+border-bottom: 4px solid #f7f7f7;
+padding-top: 10px;
+padding-bottom: 2px;
+font-size: 145%;
+}
+h3 {
+border-bottom: 2px solid #f7f7f7;
+padding-top: 10px;
+font-size: 120%;
+}
+h4 {
+border-bottom: 1px solid #f7f7f7;
+margin-left: 8px;
+font-size: 105%;
+}
+h5, h6 {
+border-bottom: 1px solid #ccc;
+font-size: 105%;
+}
+a {
+color: #0033dd;
+text-decoration: none;
+}
+a:hover {
+color: #6666ff; }
+a:visited {
+color: #800080; }
+a:visited:hover {
+color: #BB00BB; }
+a[href^="http:"] {
+text-decoration: underline; }
+a[href^="https:"] {
+text-decoration: underline; }
+
+code > span.kw { color: #555; font-weight: bold; } 
+code > span.dt { color: #902000; } 
+code > span.dv { color: #40a070; } 
+code > span.bn { color: #d14; } 
+code > span.fl { color: #d14; } 
+code > span.ch { color: #d14; } 
+code > span.st { color: #d14; } 
+code > span.co { color: #888888; font-style: italic; } 
+code > span.ot { color: #007020; } 
+code > span.al { color: #ff0000; font-weight: bold; } 
+code > span.fu { color: #900; font-weight: bold; } 
+code > span.er { color: #a61717; background-color: #e3d2d2; } 
+</style>
+
+
+
+
+</head>
+
+<body>
+
+
+
+
+<h1 class="title toc-ignore">Inference after selection</h1>
+
+
+<div id="TOC">
+<ul>
+<li><a href="#selection-and-the-validity-of-ordinary-intervals" id="toc-selection-and-the-validity-of-ordinary-intervals">Selection and
+the validity of ordinary intervals</a></li>
+<li><a href="#inference-for-a-fitted-model" id="toc-inference-for-a-fitted-model">Inference for a fitted
+model</a></li>
+<li><a href="#randomized-splitting-of-the-response" id="toc-randomized-splitting-of-the-response">Randomized splitting of
+the response</a></li>
+<li><a href="#polyhedral-inference-at-a-fixed-lambda" id="toc-polyhedral-inference-at-a-fixed-lambda">Polyhedral inference at
+a fixed lambda</a></li>
+<li><a href="#region-means-after-denoising" id="toc-region-means-after-denoising">Region means after
+denoising</a></li>
+<li><a href="#models-with-structured-terms" id="toc-models-with-structured-terms">Models with structured
+terms</a></li>
+<li><a href="#binomial-poisson-and-gamma-responses" id="toc-binomial-poisson-and-gamma-responses">Binomial, Poisson and
+Gamma responses</a></li>
+<li><a href="#type-i-error-under-a-global-null" id="toc-type-i-error-under-a-global-null">Type I error under a global
+null</a></li>
+<li><a href="#references" id="toc-references">References</a></li>
+</ul>
+</div>
+
+<!-- Use MathJax's TeX web fonts: locally installed STIX fonts can lack the script letters of \mathcal{A}, which then show as empty boxes. -->
+<script type="text/x-mathjax-config">
+MathJax.Hub.Config({ "HTML-CSS": { availableFonts: [], preferredFont: null, webFont: "TeX" } });
+</script>
+<style>
+body { box-sizing: border-box; width: 100%; max-width: 900px; padding: 0 1.25em; font-size: 16px; line-height: 1.55; }
+#TOC { width: auto; max-width: 100%; margin-left: 0; }
+table, pre { display: block; max-width: 100%; overflow-x: auto; }
+img { max-width: 100%; height: auto; margin: 0; }
+p code, td code, li code { white-space: normal; overflow-wrap: anywhere; }
+a:focus-visible, summary:focus-visible { outline: 2px solid #006c77; outline-offset: 2px; }
+</style>
+<p>This document describes confidence intervals and p-values for
+coefficients, or for fused regions of a signal, that were selected by
+fitting a penalized model to the same data. It is written for analysts
+who want to report uncertainty after selection, and we assume the model,
+notation and <a href="https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#glossary">glossary</a>
+of <a href="https://jaredhuling.github.io/sparsenal/articles/sparsenal.html">Getting
+started</a> and the tuning methods of <a href="https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html">Hyperparameter
+tuning and checking a fit</a>.</p>
+<div id="selection-and-the-validity-of-ordinary-intervals" class="section level2">
+<h2>Selection and the validity of ordinary intervals</h2>
+<p>Suppose a set <span class="math inline">\(\mathcal{A}\)</span> of
+predictors is selected with the lasso and we refit those predictors by
+least squares. The usual intervals from that refit are computed as if
+<span class="math inline">\(\mathcal{A}\)</span> had been fixed before
+the data were seen. Because <span class="math inline">\(\mathcal{A}\)</span> consists of the predictors
+that appeared most strongly associated with <span class="math inline">\(y\)</span> in this sample, their refitted
+coefficients tend to be larger in magnitude than the quantities they
+estimate, so the usual intervals are too short and the p-values too
+small. The simulation in the section on Type I error below shows the
+size of this effect in one design.</p>
+<p>Write <span class="math inline">\(y = \mu + \varepsilon\)</span> with
+<span class="math inline">\(\varepsilon \sim N(0, \sigma^2
+I_n)\)</span>. For a selected set <span class="math inline">\(\mathcal{A}\)</span>, the target of inference in
+this document is the coefficient vector of the least squares regression
+of the mean <span class="math inline">\(\mu\)</span> on an intercept and
+the selected columns <span class="math inline">\(X_{\mathcal{A}}\)</span>, <span class="math display">\[
+(\beta^{\mathcal{A}}_0, \beta^{\mathcal{A}}) = \arg\min_{a_0, a} \lVert
+\mu - a_0 \mathbf{1} - X_{\mathcal{A}} a \rVert_2^2 .
+\]</span> This target is defined whether or not the selected model is
+correct, and it equals the true coefficients when <span class="math inline">\(\mathcal{A}\)</span> contains every predictor with
+a nonzero coefficient. It depends on <span class="math inline">\(\mathcal{A}\)</span>, so a coefficient’s target
+can change when a different set is selected. For the other families, the
+target is the coefficient vector of the corresponding generalized linear
+model on the selected predictors.</p>
+<p>The package provides two constructions. Randomized splitting divides
+the randomness in <span class="math inline">\(y\)</span> into two
+independent parts, a selection copy used to choose the model and an
+inference copy used to estimate it. Polyhedral inference uses all of
+<span class="math inline">\(y\)</span>, and the reference distribution
+is adjusted for the selection by conditioning on the event that the
+observed model was selected.</p>
+<table>
+<colgroup>
+<col width="33%" />
+<col width="33%" />
+<col width="33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th align="left"></th>
+<th align="left">Randomized splitting (<code>split_infer()</code>)</th>
+<th align="left">Polyhedral inference (<code>lasso_infer()</code>,
+<code>genlasso_infer()</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td align="left">Selection</td>
+<td align="left">Any penalty with a design matrix, and the generalized
+lasso for denoising (<code>x = NULL</code>); <span class="math inline">\(\lambda\)</span> tuned on the selection copy</td>
+<td align="left">Lasso or generalized lasso at a <span class="math inline">\(\lambda\)</span> fixed without using <span class="math inline">\(y\)</span></td>
+</tr>
+<tr class="even">
+<td align="left">Families</td>
+<td align="left">Gaussian (identity link), binomial (logit), Poisson
+(log), Gamma (log)</td>
+<td align="left">Gaussian (identity link)</td>
+</tr>
+<tr class="odd">
+<td align="left">Conditions on</td>
+<td align="left">The selection copy of the response</td>
+<td align="left">The selected set and the signs of its coefficients</td>
+</tr>
+<tr class="even">
+<td align="left">Validity with known <span class="math inline">\(\sigma\)</span> or shape</td>
+<td align="left">Exact Gaussian intervals given the selection copy
+(Gaussian); large-sample Wald intervals (other families)</td>
+<td align="left">Exact Gaussian intervals given the selection event</td>
+</tr>
+<tr class="odd">
+<td align="left">Validity with estimated <span class="math inline">\(\sigma\)</span> or shape</td>
+<td align="left">Approximate</td>
+<td align="left">Approximate</td>
+</tr>
+<tr class="even">
+<td align="left">Cost</td>
+<td align="left">Selection and estimation each use a noisier
+response</td>
+<td align="left">Intervals can be very long</td>
+</tr>
+</tbody>
+</table>
+<p>Each result records the construction in its <code>method</code> field
+and the guarantee in its <code>validity</code> field:
+<code>&quot;conditional Gaussian&quot;</code> (exact Gaussian intervals given the
+selection), <code>&quot;asymptotic Wald&quot;</code> (large-sample intervals from
+a generalized linear model refit) or <code>&quot;approximate plug-in&quot;</code>
+(<span class="math inline">\(\sigma\)</span> or the Gamma shape
+estimated from the data, with no finite-sample guarantee).</p>
+</div>
+<div id="inference-for-a-fitted-model" class="section level2">
+<h2>Inference for a fitted model</h2>
+<p><code>infer()</code> takes a fit from <code>sparsenal()</code> or
+<code>cv.sparsenal()</code> together with the data, and the construction
+is determined by the fit. Polyhedral inference is used only for a
+<code>sparsenal()</code> fit computed at a supplied <span class="math inline">\(\lambda\)</span> with the Gaussian family,
+identity link, lasso or generalized lasso penalty, and no penalty
+factors, observation weights or offsets. Every other fit, including
+every <code>cv.sparsenal()</code> fit, is analyzed by randomized
+splitting, and <code>method = &quot;polyhedral&quot;</code> on a cross-validated
+fit stops with an error, because a <span class="math inline">\(\lambda\)</span> chosen from <span class="math inline">\(y\)</span> changes the selection event that the
+polyhedral construction conditions on.</p>
+<p>Simulate a linear model with three nonzero coefficients among <span class="math inline">\(p = 40\)</span> and noise standard deviation <span class="math inline">\(\sigma = 1\)</span>.</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="fu">library</span>(sparsenal)</span>
+<span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">20261101</span>)</span>
+<span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a>n <span class="ot">&lt;-</span> <span class="dv">150</span>; p <span class="ot">&lt;-</span> <span class="dv">40</span>; sigma <span class="ot">&lt;-</span> <span class="dv">1</span></span>
+<span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a>x <span class="ot">&lt;-</span> <span class="fu">matrix</span>(<span class="fu">rnorm</span>(n <span class="sc">*</span> p), n, p)</span>
+<span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a>beta <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="sc">-</span><span class="dv">1</span>, <span class="fl">0.6</span>, <span class="fu">rep</span>(<span class="dv">0</span>, p <span class="sc">-</span> <span class="dv">3</span>))</span>
+<span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a>y <span class="ot">&lt;-</span> <span class="fu">as.numeric</span>(x <span class="sc">%*%</span> beta) <span class="sc">+</span> <span class="fu">rnorm</span>(n, <span class="at">sd =</span> sigma)</span></code></pre></div>
+<p>For polyhedral inference, <span class="math inline">\(\lambda\)</span> must be fixed without using <span class="math inline">\(y\)</span>. One choice that depends only on <span class="math inline">\(n\)</span>, <span class="math inline">\(p\)</span>
+and <span class="math inline">\(\sigma\)</span>, of the order used in
+the theory of the lasso, is <span class="math inline">\(\lambda = \sigma
+\sqrt{2 \log(p) / n}\)</span>, on the scale of the lasso objective in
+Getting started. Fit the lasso at that value and pass the known <span class="math inline">\(\sigma\)</span>.</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a>lam <span class="ot">&lt;-</span> sigma <span class="sc">*</span> <span class="fu">sqrt</span>(<span class="dv">2</span> <span class="sc">*</span> <span class="fu">log</span>(p) <span class="sc">/</span> n)</span>
+<span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a>fit <span class="ot">&lt;-</span> <span class="fu">sparsenal</span>(x, y, <span class="at">penalty =</span> <span class="st">&quot;lasso&quot;</span>, <span class="at">lambda =</span> lam)</span>
+<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a>res_poly <span class="ot">&lt;-</span> <span class="fu">infer</span>(fit, x, y, <span class="at">s =</span> lam, <span class="at">sigma =</span> sigma)</span>
+<span id="cb2-4"><a href="#cb2-4" tabindex="-1"></a>res_poly</span>
+<span id="cb2-5"><a href="#cb2-5" tabindex="-1"></a><span class="co">#&gt; Post-selection inference by the polyhedral method (lasso)</span></span>
+<span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a><span class="co">#&gt; Inference: conditional on the selection event at the fixed lambda = 0.2218, using all of y</span></span>
+<span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a><span class="co">#&gt; Selected (3): V1, V2, V3</span></span>
+<span id="cb2-8"><a href="#cb2-8" tabindex="-1"></a><span class="co">#&gt; Validity: conditional Gaussian</span></span>
+<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a><span class="co">#&gt;  term estimate std.error statistic p.value conf.low conf.high</span></span>
+<span id="cb2-10"><a href="#cb2-10" tabindex="-1"></a><span class="co">#&gt;    V1   0.9597    0.0868   11.0578       0   0.7896    1.1298</span></span>
+<span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a><span class="co">#&gt;    V2  -1.0260    0.0933  -10.9919       0  -1.2089   -0.8430</span></span>
+<span id="cb2-12"><a href="#cb2-12" tabindex="-1"></a><span class="co">#&gt;    V3   0.5818    0.0782    7.4405       0   0.4280    0.7350</span></span></code></pre></div>
+<p>At <span class="math inline">\(\lambda = 0.222\)</span>, the three
+predictors with nonzero coefficients are selected and no others, and
+each interval contains the true coefficient. The table has no intercept
+row, because the polyhedral construction centers <span class="math inline">\(y\)</span> and the columns of <span class="math inline">\(X\)</span>.</p>
+<p>When <span class="math inline">\(\lambda\)</span> is chosen by
+cross-validation, the same call gives inference by randomized
+splitting.</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a>cvfit <span class="ot">&lt;-</span> <span class="fu">cv.sparsenal</span>(x, y, <span class="at">penalty =</span> <span class="st">&quot;lasso&quot;</span>, <span class="at">nfolds =</span> <span class="dv">5</span>)</span>
+<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a>res_split <span class="ot">&lt;-</span> <span class="fu">infer</span>(cvfit, x, y, <span class="at">sigma =</span> sigma, <span class="at">nfolds =</span> <span class="dv">5</span>, <span class="at">seed =</span> <span class="dv">7</span>)</span>
+<span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a>res_split</span>
+<span id="cb3-4"><a href="#cb3-4" tabindex="-1"></a><span class="co">#&gt; Post-selection inference by randomized splitting</span></span>
+<span id="cb3-5"><a href="#cb3-5" tabindex="-1"></a><span class="co">#&gt; Selection: repeated on a randomized copy of y (noise ratio 1); lambda.min = 0.1562 on that copy</span></span>
+<span id="cb3-6"><a href="#cb3-6" tabindex="-1"></a><span class="co">#&gt; Estimates: unpenalized least-squares refit on the independent inference copy of y</span></span>
+<span id="cb3-7"><a href="#cb3-7" tabindex="-1"></a><span class="co">#&gt; Selected (7): V1, V2, V3, V9, V11, V30, V37</span></span>
+<span id="cb3-8"><a href="#cb3-8" tabindex="-1"></a><span class="co">#&gt; The fit&#39;s own set from all of y (V1, V2, V3, V4, V5, V9, V11, V14, V25, V33, V37) is shown for comparison only and is not tested.</span></span>
+<span id="cb3-9"><a href="#cb3-9" tabindex="-1"></a><span class="co">#&gt; Validity: conditional Gaussian</span></span>
+<span id="cb3-10"><a href="#cb3-10" tabindex="-1"></a><span class="co">#&gt;         term estimate std.error statistic p.value conf.low conf.high</span></span>
+<span id="cb3-11"><a href="#cb3-11" tabindex="-1"></a><span class="co">#&gt;  (Intercept)  -0.1441    0.1185   -1.2167  0.2237  -0.3764    0.0881</span></span>
+<span id="cb3-12"><a href="#cb3-12" tabindex="-1"></a><span class="co">#&gt;           V1   0.9694    0.1267    7.6508  0.0000   0.7210    1.2177</span></span>
+<span id="cb3-13"><a href="#cb3-13" tabindex="-1"></a><span class="co">#&gt;           V2  -0.9721    0.1347   -7.2164  0.0000  -1.2362   -0.7081</span></span>
+<span id="cb3-14"><a href="#cb3-14" tabindex="-1"></a><span class="co">#&gt;           V3   0.4303    0.1132    3.7998  0.0001   0.2083    0.6522</span></span>
+<span id="cb3-15"><a href="#cb3-15" tabindex="-1"></a><span class="co">#&gt;           V9   0.0479    0.1147    0.4171  0.6766  -0.1770    0.2727</span></span>
+<span id="cb3-16"><a href="#cb3-16" tabindex="-1"></a><span class="co">#&gt;          V11  -0.0424    0.1134   -0.3733  0.7089  -0.2647    0.1800</span></span>
+<span id="cb3-17"><a href="#cb3-17" tabindex="-1"></a><span class="co">#&gt;          V30  -0.0398    0.1331   -0.2990  0.7650  -0.3007    0.2211</span></span>
+<span id="cb3-18"><a href="#cb3-18" tabindex="-1"></a><span class="co">#&gt;          V37  -0.0284    0.1280   -0.2216  0.8246  -0.2791    0.2224</span></span>
+<span id="cb3-19"><a href="#cb3-19" tabindex="-1"></a>res_split<span class="sc">$</span>selection_lambda</span>
+<span id="cb3-20"><a href="#cb3-20" tabindex="-1"></a><span class="co">#&gt; [1] 0.1562229</span></span></code></pre></div>
+<p>For the selection, cross-validation is repeated on the selection copy
+of <span class="math inline">\(y\)</span> and its
+<code>lambda.min</code> is used, so the selected set and
+<code>selection_lambda</code> can differ from those of
+<code>cvfit</code>. Here the three true predictors and 4 others are
+selected, and the intervals for the others contain zero. For a fit tuned
+by cross-validation, <code>s</code> (<code>&quot;lambda.min&quot;</code> or
+<code>&quot;lambda.1se&quot;</code>) specifies the rule for selection on the
+selection copy. The arguments <code>nfolds</code> and <code>seed</code>
+are passed to <code>split_infer()</code>, and <code>seed</code> fixes
+the random split. <code>split_infer()</code> calls
+<code>set.seed(seed)</code> before drawing <span class="math inline">\(W\)</span>, so in a simulation the seed must
+differ from the one that generated the data; the same seed would make
+<span class="math inline">\(W\)</span> a copy of the simulated values
+and leave <span class="math inline">\(U\)</span> and <span class="math inline">\(V\)</span> dependent. <code>confint()</code>,
+<code>coef()</code> and <code>summary()</code> extract the table of the
+results above.</p>
+</div>
+<div id="randomized-splitting-of-the-response" class="section level2">
+<h2>Randomized splitting of the response</h2>
+<p>Randomized splitting is also called data fission. For Gaussian
+responses, <code>split_infer()</code> draws <span class="math inline">\(W \sim N(0, \sigma^2 I_n)\)</span> independently
+of <span class="math inline">\(y\)</span> and forms a selection copy and
+an inference copy, <span class="math display">\[
+U = y + \nu W, \qquad V = y - W / \nu ,
+\]</span> where <span class="math inline">\(\nu &gt; 0\)</span> is the
+argument <code>noise_ratio</code> (default 1). Both copies have mean
+<span class="math inline">\(\mu\)</span>, and <span class="math inline">\(\operatorname{Cov}(U, V) = \sigma^2 I_n - \sigma^2
+I_n = 0\)</span>; because they are jointly Gaussian, they are
+independent (<a href="https://doi.org/10.1093/biomet/asac070">Rasines
+and Young, 2023</a>; <a href="https://doi.org/10.1080/01621459.2023.2270748">Leiner et al.,
+2025</a>). The model is selected from <span class="math inline">\(U\)</span> alone, by cross-validation on <span class="math inline">\(U\)</span> with any penalty. Given <span class="math inline">\(U\)</span>, the selected set is fixed, and the
+least squares fit of <span class="math inline">\(V\)</span> on an
+intercept and <span class="math inline">\(X_{\mathcal{A}}\)</span> is
+Gaussian with mean <span class="math inline">\((\beta^{\mathcal{A}}_0,
+\beta^{\mathcal{A}})\)</span> and a covariance matrix that uses the
+variance of <span class="math inline">\(V\)</span>, <span class="math inline">\(\sigma_V^2 = \sigma^2 (1 + 1/\nu^2)\)</span>. The
+intervals are therefore exact given the selection, for any selection
+rule that uses only <span class="math inline">\(U\)</span> and
+independent randomness such as the cross-validation folds.</p>
+<p>This argument makes no use of how the selection was computed, so it
+applies to the nonconvex penalties (MCP, SSL and TWIN), whose selected
+set can depend on the path and starting values of the solver, and to the
+group and structured penalties when there is a design matrix; for
+denoising (<code>x = NULL</code>), only the generalized lasso is
+available. The same <code>infer()</code> call works on a cross-validated
+MCP fit, with the concavity <span class="math inline">\(\gamma\)</span>
+taken from the fit.</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a>cv_mcp <span class="ot">&lt;-</span> <span class="fu">cv.sparsenal</span>(x, y, <span class="at">penalty =</span> <span class="st">&quot;mcp&quot;</span>, <span class="at">nfolds =</span> <span class="dv">5</span>)</span>
+<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a>res_mcp <span class="ot">&lt;-</span> <span class="fu">infer</span>(cv_mcp, x, y, <span class="at">sigma =</span> sigma, <span class="at">nfolds =</span> <span class="dv">5</span>, <span class="at">seed =</span> <span class="dv">7</span>)</span>
+<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a>res_mcp</span>
+<span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a><span class="co">#&gt; Post-selection inference by randomized splitting</span></span>
+<span id="cb4-5"><a href="#cb4-5" tabindex="-1"></a><span class="co">#&gt; Selection: repeated on a randomized copy of y (noise ratio 1); lambda.min = 0.2267 on that copy</span></span>
+<span id="cb4-6"><a href="#cb4-6" tabindex="-1"></a><span class="co">#&gt; Estimates: unpenalized least-squares refit on the independent inference copy of y</span></span>
+<span id="cb4-7"><a href="#cb4-7" tabindex="-1"></a><span class="co">#&gt; Selected (5): V1, V2, V3, V11, V37</span></span>
+<span id="cb4-8"><a href="#cb4-8" tabindex="-1"></a><span class="co">#&gt; The fit&#39;s own set from all of y (V1, V2, V3) is shown for comparison only and is not tested.</span></span>
+<span id="cb4-9"><a href="#cb4-9" tabindex="-1"></a><span class="co">#&gt; Validity: conditional Gaussian</span></span>
+<span id="cb4-10"><a href="#cb4-10" tabindex="-1"></a><span class="co">#&gt;         term estimate std.error statistic p.value conf.low conf.high</span></span>
+<span id="cb4-11"><a href="#cb4-11" tabindex="-1"></a><span class="co">#&gt;  (Intercept)  -0.1495    0.1179   -1.2680  0.2048  -0.3807    0.0816</span></span>
+<span id="cb4-12"><a href="#cb4-12" tabindex="-1"></a><span class="co">#&gt;           V1   0.9809    0.1237    7.9277  0.0000   0.7384    1.2234</span></span>
+<span id="cb4-13"><a href="#cb4-13" tabindex="-1"></a><span class="co">#&gt;           V2  -0.9743    0.1333   -7.3068  0.0000  -1.2357   -0.7130</span></span>
+<span id="cb4-14"><a href="#cb4-14" tabindex="-1"></a><span class="co">#&gt;           V3   0.4323    0.1131    3.8225  0.0001   0.2106    0.6539</span></span>
+<span id="cb4-15"><a href="#cb4-15" tabindex="-1"></a><span class="co">#&gt;          V11  -0.0344    0.1120   -0.3074  0.7586  -0.2539    0.1851</span></span>
+<span id="cb4-16"><a href="#cb4-16" tabindex="-1"></a><span class="co">#&gt;          V37  -0.0239    0.1277   -0.1873  0.8514  -0.2742    0.2264</span></span></code></pre></div>
+<p>With MCP, the three true predictors are selected, with intervals that
+exclude zero, along with 2 others, whose intervals contain zero.</p>
+<p>Splitting reduces precision. With the default <span class="math inline">\(\nu = 1\)</span>, <span class="math inline">\(\sigma_V = \sigma\sqrt{2}\)</span>, so the
+intervals are about 1.41 times as wide as least squares intervals for
+the same predictors computed from <span class="math inline">\(y\)</span>
+with a model fixed in advance. A larger <span class="math inline">\(\nu\)</span> reduces the variance of <span class="math inline">\(V\)</span> and narrows the intervals, at the price
+of a noisier selection copy, whose variance is <span class="math inline">\(\sigma^2(1 + \nu^2)\)</span>.</p>
+<p>The independence of <span class="math inline">\(U\)</span> and <span class="math inline">\(V\)</span> requires the true <span class="math inline">\(\sigma\)</span>. If a working value <span class="math inline">\(\tilde\sigma\)</span> replaces <span class="math inline">\(\sigma\)</span> in the distribution of <span class="math inline">\(W\)</span>, then both underestimating and
+overestimating <span class="math inline">\(\sigma\)</span> leave the
+copies dependent, with covariance <span class="math inline">\(\operatorname{Cov}(U, V) = (\sigma^2 -
+\tilde\sigma^2) I_n\)</span>, and the selection can then depend on the
+noise in <span class="math inline">\(V\)</span>; wider intervals do not
+restore the independence. When <code>sigma</code> is not supplied,
+<code>split_infer()</code> estimates it from the residuals of a
+cross-validated fit to <span class="math inline">\(y\)</span> and
+inflates the estimate, and the result is labeled
+<code>&quot;approximate plug-in&quot;</code>. The guarantee therefore applies when
+<span class="math inline">\(\sigma\)</span> is known, for example from
+the specification of a measuring instrument; an estimate from separate
+data still leaves the copies slightly dependent when it differs from
+<span class="math inline">\(\sigma\)</span>.</p>
+</div>
+<div id="polyhedral-inference-at-a-fixed-lambda" class="section level2">
+<h2>Polyhedral inference at a fixed lambda</h2>
+<p>At a fixed <span class="math inline">\(\lambda\)</span>, the
+optimality conditions of the lasso imply that the set of responses for
+which the lasso solution has active set <span class="math inline">\(\mathcal{A}\)</span> and coefficient signs <span class="math inline">\(s_{\mathcal{A}}\)</span> is a polyhedron <span class="math inline">\(\{y : \Gamma y \le b\}\)</span>, with <span class="math inline">\(\Gamma\)</span> and <span class="math inline">\(b\)</span> determined by <span class="math inline">\(X\)</span>, <span class="math inline">\(\mathcal{A}\)</span>, <span class="math inline">\(s_{\mathcal{A}}\)</span> and <span class="math inline">\(\lambda\)</span> (<a href="https://doi.org/10.1214/15-AOS1371">Lee et al., 2016</a>). Each
+target coefficient <span class="math inline">\(\beta^{\mathcal{A}}_j\)</span> is a linear
+combination <span class="math inline">\(h_j^\top \mu\)</span>, and
+conditional on the polyhedron, <span class="math inline">\(h_j^\top
+y\)</span> follows a Gaussian distribution truncated to an interval
+computed from <span class="math inline">\(\Gamma\)</span> and <span class="math inline">\(b\)</span>. Inverting this truncated distribution
+gives p-values and intervals that are exact given the selection event
+when <span class="math inline">\(\sigma\)</span> is known and the errors
+are Gaussian. Since the conditioning event is computed from the selected
+set and the signs, an inexact solution with a wrong active set or sign
+would lead to conditioning on the wrong event. <code>infer()</code>
+therefore refits at a KKT tolerance of <span class="math inline">\(10^{-8}\)</span> and stops when that fit fails its
+certificate, and <code>lasso_infer()</code> warns when the observed
+<span class="math inline">\(y\)</span> violates the reconstructed
+constraints.</p>
+<p>The construction has three limits. The value of <span class="math inline">\(\lambda\)</span> must not depend on <span class="math inline">\(y\)</span>; with
+<code>method = &quot;polyhedral&quot;</code>, <code>infer()</code> warns when the
+requested <span class="math inline">\(\lambda\)</span> belongs to a path
+generated from <span class="math inline">\(y\)</span>, and with the
+default <code>method = &quot;auto&quot;</code> randomized splitting is used for
+such a fit. With an estimated <span class="math inline">\(\sigma\)</span>, the intervals are approximate.
+Finally, the intervals can be very long. When the observed <span class="math inline">\(h_j^\top y\)</span> is close to an end of its
+truncation interval, the truncated distribution function at the observed
+value changes slowly with the hypothesized value of the target, so the
+interval extends far in that direction. For the interval that conditions
+on the signs, which <code>lasso_infer()</code> computes, the expected
+length is infinite (<a href="https://doi.org/10.1080/01621459.2020.1732989">Kivaranovic and
+Leeb, 2021</a>). Such an interval can still be short with high
+probability, and an occasional very long interval follows from the
+construction itself.</p>
+<p><code>genlasso_infer()</code> extends the construction to a penalty
+on <span class="math inline">\(D\beta\)</span>. The selection event is
+defined by the rows of <span class="math inline">\(D\)</span> at which
+<span class="math inline">\(D\hat\beta\)</span> is nonzero and their
+signs, and the target for coefficient <span class="math inline">\(j\)</span> is the <span class="math inline">\(j\)</span>th coefficient of the least squares fit
+of <span class="math inline">\(\mu\)</span> restricted to the
+coefficient vectors at which every row of <span class="math inline">\(D\beta\)</span> that is zero in the fit is also
+zero. For denoising with a fusion matrix, this target is the mean of
+<span class="math inline">\(\mu\)</span> over the fused segment that
+contains <span class="math inline">\(j\)</span>. Unlike the target
+defined at the start of this document, <code>genlasso_infer()</code>
+fits no intercept and does not standardize the columns of <span class="math inline">\(X\)</span>, following the convention of
+<code>sparsenal()</code> for penalties on <span class="math inline">\(D\beta\)</span>, so its estimates are on the scale
+of the data. The construction requires the rows of <span class="math inline">\(D\)</span> at zero to be linearly independent.
+This fails for a graph whose fused edges contain a cycle, which is
+common on image grids, and <code>genlasso_infer()</code> then stops with
+an error. For such graphs, pass <code>method = &quot;split&quot;</code> to
+<code>infer()</code> to use the randomized splitting of the next
+section.</p>
+</div>
+<div id="region-means-after-denoising" class="section level2">
+<h2>Region means after denoising</h2>
+<p>For denoising on a graph, the selected structure is a set of regions:
+the connected groups of vertices whose fitted values are equal.
+Randomized splitting gives intervals for the mean signal in each region.
+The example is a 12 by 12 image with a dim background, a brighter square
+and a small bright center, observed once per pixel with Gaussian noise
+of known standard deviation 0.18. Each graph edge joins two pixels that
+share a side.</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">20261104</span>)</span>
+<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>nr <span class="ot">&lt;-</span> nc <span class="ot">&lt;-</span> <span class="dv">12</span><span class="dt">L</span></span>
+<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a>sigma_img <span class="ot">&lt;-</span> <span class="fl">0.18</span></span>
+<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>truth <span class="ot">&lt;-</span> <span class="fu">matrix</span>(<span class="fl">0.12</span>, nr, nc)</span>
+<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a>truth[<span class="dv">3</span><span class="sc">:</span><span class="dv">10</span>, <span class="dv">3</span><span class="sc">:</span><span class="dv">10</span>] <span class="ot">&lt;-</span> <span class="fl">0.58</span></span>
+<span id="cb5-6"><a href="#cb5-6" tabindex="-1"></a>truth[<span class="dv">5</span><span class="sc">:</span><span class="dv">7</span>, <span class="dv">5</span><span class="sc">:</span><span class="dv">7</span>] <span class="ot">&lt;-</span> <span class="fl">0.92</span></span>
+<span id="cb5-7"><a href="#cb5-7" tabindex="-1"></a>y_img <span class="ot">&lt;-</span> <span class="fu">as.vector</span>(truth) <span class="sc">+</span> <span class="fu">rnorm</span>(nr <span class="sc">*</span> nc, <span class="at">sd =</span> sigma_img)</span>
+<span id="cb5-8"><a href="#cb5-8" tabindex="-1"></a>pixel <span class="ot">&lt;-</span> <span class="cf">function</span>(row, col) row <span class="sc">+</span> (col <span class="sc">-</span> <span class="dv">1</span><span class="dt">L</span>) <span class="sc">*</span> nr</span>
+<span id="cb5-9"><a href="#cb5-9" tabindex="-1"></a>edges <span class="ot">&lt;-</span> <span class="fu">rbind</span>(</span>
+<span id="cb5-10"><a href="#cb5-10" tabindex="-1"></a>  <span class="fu">cbind</span>(<span class="fu">as.vector</span>(<span class="fu">outer</span>(<span class="dv">1</span><span class="sc">:</span>nr, <span class="dv">1</span><span class="sc">:</span>(nc <span class="sc">-</span> <span class="dv">1</span>), pixel)), <span class="fu">as.vector</span>(<span class="fu">outer</span>(<span class="dv">1</span><span class="sc">:</span>nr, <span class="dv">2</span><span class="sc">:</span>nc, pixel))),</span>
+<span id="cb5-11"><a href="#cb5-11" tabindex="-1"></a>  <span class="fu">cbind</span>(<span class="fu">as.vector</span>(<span class="fu">outer</span>(<span class="dv">1</span><span class="sc">:</span>(nr <span class="sc">-</span> <span class="dv">1</span>), <span class="dv">1</span><span class="sc">:</span>nc, pixel)), <span class="fu">as.vector</span>(<span class="fu">outer</span>(<span class="dv">2</span><span class="sc">:</span>nr, <span class="dv">1</span><span class="sc">:</span>nc, pixel))))</span>
+<span id="cb5-12"><a href="#cb5-12" tabindex="-1"></a>D <span class="ot">&lt;-</span> <span class="fu">graph_diff_matrix</span>(edges, <span class="at">p =</span> nr <span class="sc">*</span> nc)</span></code></pre></div>
+<p>Tune the graph fused lasso by data thinning with the known noise
+level, as described in <a href="https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html">Hyperparameter
+tuning and checking a fit</a>, and pass the tuned fit to
+<code>infer()</code>.</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a>cv_img <span class="ot">&lt;-</span> <span class="fu">cv.sparsenal</span>(<span class="at">x =</span> <span class="cn">NULL</span>, <span class="at">y =</span> y_img, <span class="at">penalty =</span> <span class="st">&quot;genlasso&quot;</span>, <span class="at">D =</span> D,</span>
+<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a>                       <span class="at">method =</span> <span class="st">&quot;thin&quot;</span>, <span class="at">sigma =</span> sigma_img, <span class="at">nfolds =</span> <span class="dv">3</span>,</span>
+<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a>                       <span class="at">nlambda =</span> <span class="dv">20</span>, <span class="at">lambda.min.ratio =</span> <span class="fl">0.03</span>)</span>
+<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a>res_img <span class="ot">&lt;-</span> <span class="fu">infer</span>(cv_img, <span class="at">x =</span> <span class="cn">NULL</span>, <span class="at">y =</span> y_img, <span class="at">s =</span> <span class="st">&quot;lambda.1se&quot;</span>,</span>
+<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a>                 <span class="at">sigma =</span> sigma_img, <span class="at">seed =</span> <span class="dv">83</span>)</span>
+<span id="cb6-6"><a href="#cb6-6" tabindex="-1"></a><span class="co">#&gt; Lambda is re-tuned by data thinning on the fission selection copy, so the selection lambda differs from object$lambda.1se.</span></span>
+<span id="cb6-7"><a href="#cb6-7" tabindex="-1"></a>region <span class="ot">&lt;-</span> res_img<span class="sc">$</span>structure<span class="sc">$</span>region</span></code></pre></div>
+<p>The <span class="math inline">\(\lambda\)</span> chosen by thinning
+on <span class="math inline">\(y\)</span> cannot be reused, because it
+depends on <span class="math inline">\(y\)</span> and therefore on the
+noise in <span class="math inline">\(V\)</span>. <code>infer()</code>
+therefore repeats the thinning on the selection copy <span class="math inline">\(U\)</span>, whose noise standard deviation is
+<span class="math inline">\(\sigma\sqrt{1 + \nu^2}\)</span>, and the
+regions are read from the fit to <span class="math inline">\(U\)</span>
+at its <code>lambda.1se</code>. The refit then estimates the mean of
+<span class="math inline">\(V\)</span> over each region, which, given
+<span class="math inline">\(U\)</span>, is Gaussian with mean equal to
+the mean of <span class="math inline">\(\mu\)</span> over the region.
+The intervals are exact given the selection when <span class="math inline">\(\sigma\)</span> is the true noise standard
+deviation. For this reason <code>infer()</code> requires
+<code>sigma</code> for denoising fits tuned by thinning or SURE, and it
+stops with an error for a numeric <code>s</code> or
+<code>method = &quot;polyhedral&quot;</code>. The figure below shows the regions
+selected from <span class="math inline">\(U\)</span>.</p>
+<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a>show_image <span class="ot">&lt;-</span> <span class="cf">function</span>(z, main, col, <span class="at">zlim =</span> <span class="fu">range</span>(z)) {</span>
+<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a>  <span class="fu">image</span>(<span class="dv">1</span><span class="sc">:</span>nc, <span class="dv">1</span><span class="sc">:</span>nr, <span class="fu">t</span>(<span class="fu">matrix</span>(z, nr, nc)), <span class="at">col =</span> col, <span class="at">zlim =</span> zlim, <span class="at">asp =</span> <span class="dv">1</span>,</span>
+<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a>        <span class="at">axes =</span> <span class="cn">FALSE</span>, <span class="at">xlab =</span> <span class="st">&quot;&quot;</span>, <span class="at">ylab =</span> <span class="st">&quot;&quot;</span>, <span class="at">main =</span> main)</span>
+<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a>}</span>
+<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a><span class="fu">par</span>(<span class="at">mfrow =</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">3</span>), <span class="at">mar =</span> <span class="fu">c</span>(<span class="fl">0.5</span>, <span class="fl">0.5</span>, <span class="dv">2</span>, <span class="fl">0.5</span>))</span>
+<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a>grey_scale <span class="ot">&lt;-</span> <span class="fu">grey</span>(<span class="fu">seq</span>(<span class="dv">0</span>, <span class="dv">1</span>, <span class="at">length.out =</span> <span class="dv">100</span>))</span>
+<span id="cb7-7"><a href="#cb7-7" tabindex="-1"></a><span class="fu">show_image</span>(truth, <span class="st">&quot;True intensity&quot;</span>, grey_scale, <span class="fu">range</span>(truth, y_img))</span>
+<span id="cb7-8"><a href="#cb7-8" tabindex="-1"></a><span class="fu">show_image</span>(y_img, <span class="st">&quot;Observed&quot;</span>, grey_scale, <span class="fu">range</span>(truth, y_img))</span>
+<span id="cb7-9"><a href="#cb7-9" tabindex="-1"></a><span class="fu">show_image</span>(region, <span class="st">&quot;Regions selected from U&quot;</span>, <span class="fu">hcl.colors</span>(<span class="fu">max</span>(region), <span class="st">&quot;Set 3&quot;</span>))</span>
+<span id="cb7-10"><a href="#cb7-10" tabindex="-1"></a>centers <span class="ot">&lt;-</span> <span class="fu">t</span>(<span class="fu">sapply</span>(<span class="fu">seq_len</span>(<span class="fu">max</span>(region)), <span class="cf">function</span>(k) {</span>
+<span id="cb7-11"><a href="#cb7-11" tabindex="-1"></a>  rc <span class="ot">&lt;-</span> <span class="fu">which</span>(<span class="fu">matrix</span>(region, nr, nc) <span class="sc">==</span> k, <span class="at">arr.ind =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb7-12"><a href="#cb7-12" tabindex="-1"></a>  rc[<span class="fu">which.min</span>(<span class="fu">rowSums</span>((rc <span class="sc">-</span> <span class="fu">matrix</span>(<span class="fu">colMeans</span>(rc), <span class="fu">nrow</span>(rc), <span class="dv">2</span>, <span class="at">byrow =</span> <span class="cn">TRUE</span>))<span class="sc">^</span><span class="dv">2</span>)), ]</span>
+<span id="cb7-13"><a href="#cb7-13" tabindex="-1"></a>}))</span>
+<span id="cb7-14"><a href="#cb7-14" tabindex="-1"></a><span class="fu">text</span>(centers[, <span class="st">&quot;col&quot;</span>], centers[, <span class="st">&quot;row&quot;</span>], <span class="fu">seq_len</span>(<span class="fu">max</span>(region)), <span class="at">cex =</span> <span class="fl">0.8</span>)</span></code></pre></div>
+<div class="float">
+<img role="img" aria-label="The 12 by 12 image: true intensities (left), noisy observations (center), and the regions selected from the selection copy U (right), each in its own color and numbered as in the table below. The left and center panels share one grey scale." src="data:image/png;base64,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SdgUVSZAgAABAqMSiN//idvw4rawuNX94fzUx6hWZCECNRYQINW4czWNAAECBAgQIECAAIGxCdTnaaqxtdvSBAgQIECAAAECBAgQaBMQILWRSCBAgAABAgQIECBAoKkCAqSm9rx2EyBAgAABAgQIECDQJiBAaiORQIAAAQIECBAgQIBAUwUESE3tee0mQIAAAQIECBAgQKBNQIDURiKBAAECBAgQIECAAIGmCgiQmtrz2k2AAAECBAgQIECAQJuAAKmNRAIBAgQIECBAgAABAk0VECA1tee1mwABAgQIECBAgACBNgEBUhuJBAIECBAgQIAAAQIEmiogQGpqz2s3AQIECBAgQIAAAQJtAgKkNhIJBAgQIECAAAECBAg0VUCA1NSe124CBAgQIECAAAECBNoEBEhtJBIIECBAgAABAgQIEGiqgACpqT2v3QQIECBAgAABAgQItAkIkNpIJBAgQIAAAQIECBAg0FQBAVJTe167CRAgQIAAAQIECBBoExAgtZFIIECAAAECBAgQIECgqQICpKb2vHYTIECAAAECBAgQINAmIEBqI5FAgAABAgQIECBAgEBTBQRITe157SZAgAABAgQIECBAoE1AgNRGIoEAAQIECBAgQIAAgaYKCJCa2vPaTYAAAQIECBAgQIBAm4AAqY1EAgECBAgQIECAAAECTRUQIDW157WbAAECBAgQIECAAIE2AQFSG4kEAgQIECBAgAABAgSaKiBAamrPazcBAgQIECBAgAABAm0CAqQ2EgkECBAgQIAAAQIECDRVQIDU1J7XbgIECBAgQIAAAQIE2gQESG0kEggQIECAAAECBAgQaKqAAKmpPa/dBAgQIECAAAECBAi0CQiQ2kgkECBAgAABAgQIECDQVAEBUlN7XrsJECBAgAABAgQIEGgTECC1kUggQIAAAQIECBAgQKCpAgKkpva8dhMgQIAAAQIECBAg0CYgQGojkUCAAAECBAgQIECAQFMFBEhN7XntJkCAAAECBAgQIECgTUCA1EYigQABAgQIECBAgACBpgoIkJra89pNgAABAgQIECBAgECbgACpjUQCAQIECBAgQIAAAQJNFRAgNbXntZsAAQIECBAgQIAAgTYBAVIbiQQCBAgQIECAAAECBJoqIEBqas9rNwECBAgQIECAAAECbQICpDYSCQQIECBAgAABAgQINFVAgNTUntduAgQIECBAgAABAgTaBARIbSQSCBAgQIAAAQIECBBoqoAAqak9r90ECBAgQIAAAQIECLQJCJDaSCQQIECAAAECBAgQINBUAQFSU3teuwkQIECAAAECBAgQaBMQILWRSCBAgAABAgQIECBAoKkCAqSm9rx2EyBAgAABAgQIECDQJiBAaiORQIAAAQIECBAgQIBAUwUESE3tee0mQIAAAQIECBAgQKBNQIDURiKBAAECBAgQIECAAIGmCgiQmtrz2k2AAAECBAgQIECAQJuAAKmNRAIBAgQIECBAgAABAk0VECA1tee1mwABAgQIECBAgACBNoHpbSnDEvbdd99hKd4SIEDg/wTOP//8UhRV7V9WX331UvXqlHnWrFmdZpVKr6q+y5YtK1WvTpkvueSSTrNKpc+ePbtU/k6Zly9f3mlWqfSddtqpVP5Omc8777xOs0qlH3jggaXyd8q8ePHiTrNKpf/4xz8ulf/qM99SKr/MvRG4ZtlHerNia22UwEHPmNK1va4gdeUxkwABAgQIECBAgACBJgkIkJrU29pKgAABAgQIECBAgEBXAQFSVx4zCRAgQIAAAQIECBBokoAAqUm9ra0ECBAgQIAAAQIECHQVECB15TGTAAECBAgQIECAAIEmCQiQmtTb2kqAAAECBAgQIECAQFcBAVJXHjMJECBAgAABAgQIEGiSgACpSb2trQQIECBAgAABAgQIdBUQIHXlMZMAAQIECBAgQIAAgSYJCJCa1NvaSoAAAQIECBAgQIBAVwEBUlceMwkQIECAAAECBAgQaJKAAKlJva2tBAgQIECAAAECBAh0FRAgdeUxkwABAgQIECBAgACBJgkIkJrU29pKgAABAgQIECBAgEBXAQFSVx4zCRAgQIAAAQIECBBokoAAqUm9ra0ECBAgQIAAAQIECHQVECB15TGTAAECBAgQIECAAIEmCQiQmtTb2kqAAAECBAgQIECAQFcBAVJXHjMJECBAgAABAgQIEGiSgACpSb2trQQIECBAgAABAgQIdBUQIHXlMZMAAQIECBAgQIAAgSYJTG9SY7WVAIH+Epg/f34lFbrooosqKXfWrFmVlLv66qtXUu6MGTMqKXf77bevpNx77723knJvvfXWSspdtGhRJeUecMABlZR7//33V1LuxRdfXEm5CiVAgECvBFxB6pW89RIgQIAAAQIECBAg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AgQIECAwdgEB0tjN5CBAgAABAgQIECBAoKYCAqSadqxmESBAgAABAgQIECAwdgEB0tjN5CBAgAABAgQIECBAoKYCAqSadqxmESBAgAABAgQIECAwdgEB0tjN5CBAgAABAgQIECBAoKYCAqSadqxmESBAgAABAgQIECAwdgEB0tjN5CBAgAABAgQIECBAoKYCAqSadqxmESBAgAABAgQIECAwdgEB0tjN5CBAgAABAgQIECBAoKYCAqSadqxmESBAgAABAgQIECAwdgEB0tjN5CBAgAABAgQIECBAoKYCAqSadqxmESBAgAABAgQIECAwdgEB0tjN5CBAgAABAgQIECBAoKYC02vaLs0iQGASCHz2s5+tpJYLFiyopNwVK1ZUUu6ee+5ZSbnXXXddJeXOmTOnknIvv/zySsr9yU9+Ukm5s2bNqqTcefPmVVLuwoULKyl3r732qqRchRIgQKBXAq4g9UreegkQIECAAAECBAgQ6DsBAVLfdYkKESBAgAABAgQIECDQKwEBUq/krZcAAQIECBAgQIAAgb4TECD1XZeoEAECBAgQIECAAAECvRIQIPVK3noJECBAgAABAgQIEOg7AQFS33WJChEgQIAAAQIECBAg0CsBAVKv5K2XAAECBAgQIEBgzAJL77kr/fG0U9MVPzwtPbT4/jHnn6gMK1auSB/9yaeHrO6vt1+fTvjpSenUc76UHnhwyZB53vSPgACpf/pCTQgQIECAAAECBLoIPHj/vek7LzowzVxzbhYc3ZfOfsfRaWDlyi45ejNr8YMPpFd/+c3p02d9vlWBuxcvSs/51JFpx022S3dlr1986jGteV70l4AAqb/6Q20IECBAgAABAgQ6CFx3zo/TVk96etrh0CPSri84Oi174P5091+v6rB075KPOOmotPMmO6SpU6e0KnH7fXemDxz+znTwbk9JxxzwsvS7a3/fmudFfwkIkPqrP9SGAAECBAgQIECgg8C06TPSwIrlrblxFWnR9de03vfLi9Nf+8X0uqe+ckh1tttom/S0XReksy/7VX716E0Hv3bIfG/6R0CA1D99oSYECBAgQIAAAQJdBLZ60sHpxt8uTBeceHw69z2vSyseeiitXLasS47ezJo9c/WOK14tC/IevcUj05mX/MJzSB2VejtDgNRbf2snQIAAAQIECBAYpcCM2Wukw7/5q7TRrnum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CBBogoAAqQm9rI0ECBAgQIAAAQIECIxKQIA0KiYLESBAgAABAgQIECDQBIHpTWikNhIg0J8CBx10UCUVu+uuuyopd8mSJZWUO3PmzErK/cY3vlFJuRtvvHEl5T72sY+tpNyrrrqqknI322yzSsqdNm1aJeVOnVrNOdFddtmlkvoqlAABAr0SqGZv2avWWC8BAgQIECBAgAABAgRKCAiQSuDJSoAAAQIECBAgQIBAvQQESPXqT60hQIAAAQIECBAgQKCEgACpBJ6sBAgQIECAAAECBAjUS0CAVK/+1BoCBAgQIECAAAECBEoICJBK4MlKgAABAgQIECBAgEC9BARI9epPrSFAgAABAgQIECBAoISAAKkEnqwECBAgQIAAAQIECNRLQIBUr/7UGgIECBAgQIAAAQIESggIkErgyUqAAAECBAgQIECAQL0EBEj16k+tIUCAAAECBAgQIECghIAAqQSerAQIECBAgAABAgQI1EtAgFSv/tQaAgQIECBAgAABAgRKCAiQSuDJSoAAAQIECBAgQIBAvQQESPXqT60hQIAAAQIECBAgQKCEgACpBJ6sBAgQIECAAAECBAgO1xTWAAAE8ElEQVTUS0CAVK/+1BoCBAgQIECAAAECBEoICJBK4MlKgAABAgQIECBAgEC9BARI9epPrSFAgAABAgQIECBAoISAAKkEnqwECBAgQIAAAQIECNRLQIBUr/7UGgIECBAgQIAAAQIESghMGcimEvllJUCAAAECBAgQIECAQG0EXEGqTVdqCAECBAgQIECAAAECZQUESGUF5SdAgAABAgQIECBAoDYCAqTadKWGECBAgAABAgQIECBQVkCAVFZQfgIECBAgQIAAAQIEaiMgQKpNV2oIAQIECBAgQIAAAQJlBQRIZQXlJ0CAAAECBAgQIECgNgICpNp0pYYQIECAAAECBAgQIFBWQIBUVlB+AgQIECBAgAABAgRqIyBAqk1XaggBAgQIECBAgAABAmUFBEhlBeUnQIAAAQIECBAgQKA2AgKk2nSlhhAgQIAAAQIECBAgUFZAgFRWUH4CBAgQIECAAAECBGojIECqTVdqCAECBAgQIECAAAECZQUESGUF5SdAgAABAgQIECBAoDYCAqTadKWGECBAgAABAgQIECBQVkCAVFZQfgIECBAgQIAAAQIEaiMgQKpNV2oIAQIECBAgQIAAAQJlBQRIZQXlJ0CAAAECBAgQIECgNgICpNp0pYYQIECAAAECBAgQIFBWQIBUVlB+AgQIECBAgAABAgRqIyBAqk1XaggBAgQIECBAgAABAmUFBEhlBeUnQIAAAQIECBAgQKA2AgKk2nSlhhAgQIAAAQIECBAgUFZAgFRWUH4CBAgQIECAAAECBGojIECqTVdqCAECBAgQIECAAAECZQUESGUF5SdAgAABAgQIECBAoDYCAqTadKWGECBAgAABAgQIECBQVkCAVFZQfgIECBAgQIAAAQIEaiMgQKpNV2oIAQIECBAgQIAAAQJlBQRIZQXlJ0CAAAECBAgQIECgNgICpNp0pYYQIECAAAECBAgQIFBWQIBUVlB+AgQIECBAgAABAgRqIyBAqk1XaggBAgQIECBAgAABAmUFBEhlBeUnQIAAAQIECBAgQKA2AgKk2nSlhhAgQIAAAQIECBAgUFZAgFRWUH4CBAgQIECAAAECBGojIECqTVdqCAECBAgQIECAAAECZQUESGUF5SdAgAABAgQIECBAoDYCAqTadKWGECBAgAABAgQIECBQVkCAVFZQfgIECBAgQIAAAQIEaiMgQKpNV2oIAQIECBAgQIAAAQJlBQRIZQXlJ0CAAAECBAgQIECgNgICpNp0pYYQIECAAAECBAgQIFBWQIBUVlB+AgQIECBAgAABAgRqIyBAqk1XaggBAgQIECBAgAABAmUFBEhlBeUnQIAAAQIECBAgQKA2AgKk2nSlhhAgQIAAAQIECBAgUFZAgFRWUH4CBAgQIECAAAECBGojIECqTVdqCAECBAgQIECAAAECZQUESGUF5SdAgAABAgQIECBAoDYCAqTadKWGECBAgAABAgQIECBQVkCAVFZQfgIECBAgQIAAAQIEaiMgQKpNV2oIAQIECBAgQIAAAQJlBQRIZQXlJ0CAAAECBAgQIECgNgICpNp0pYYQIECAAAECBAgQIFBWQIBUVlB+AgQIECBAgAABAgRqIyBAqk1XaggBAgQIECBAgAABAmUFBEhlBeUnQIAAAQIECBAgQKA2AgKk2nSlhhAgQIAAAQIECBAgUFbg/wGE6jaipwD6ugAAAABJRU5ErkJggg==" alt="The 12 by 12 image: true intensities (left), noisy observations (center), and the regions selected from the selection copy U (right), each in its own color and numbered as in the table below. The left and center panels share one grey scale." />
+<div class="figcaption">The 12 by 12 image: true intensities (left),
+noisy observations (center), and the regions selected from the selection
+copy U (right), each in its own color and numbered as in the table
+below. The left and center panels share one grey scale.</div>
+</div>
+<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a>true_mean <span class="ot">&lt;-</span> <span class="fu">as.numeric</span>(<span class="fu">tapply</span>(<span class="fu">as.vector</span>(truth), region, mean))</span>
+<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a>cover <span class="ot">&lt;-</span> res_img<span class="sc">$</span>table<span class="sc">$</span>conf.low <span class="sc">&lt;=</span> true_mean <span class="sc">&amp;</span> true_mean <span class="sc">&lt;=</span> res_img<span class="sc">$</span>table<span class="sc">$</span>conf.high</span>
+<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a>knitr<span class="sc">::</span><span class="fu">kable</span>(<span class="fu">cbind</span>(res_img<span class="sc">$</span>table[, <span class="fu">c</span>(<span class="st">&quot;term&quot;</span>, <span class="st">&quot;estimate&quot;</span>, <span class="st">&quot;conf.low&quot;</span>, <span class="st">&quot;conf.high&quot;</span>)],</span>
+<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a>                   <span class="at">pixels =</span> res_img<span class="sc">$</span>structure<span class="sc">$</span>region_size,</span>
+<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a>                   <span class="at">true_mean =</span> true_mean), <span class="at">digits =</span> <span class="dv">3</span>)</span></code></pre></div>
+<table>
+<thead>
+<tr class="header">
+<th align="left">term</th>
+<th align="right">estimate</th>
+<th align="right">conf.low</th>
+<th align="right">conf.high</th>
+<th align="right">pixels</th>
+<th align="right">true_mean</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td align="left">region1</td>
+<td align="right">0.098</td>
+<td align="right">0.000</td>
+<td align="right">0.196</td>
+<td align="right">26</td>
+<td align="right">0.12</td>
+</tr>
+<tr class="even">
+<td align="left">region2</td>
+<td align="right">0.123</td>
+<td align="right">-0.021</td>
+<td align="right">0.267</td>
+<td align="right">12</td>
+<td align="right">0.12</td>
+</tr>
+<tr class="odd">
+<td align="left">region3</td>
+<td align="right">0.035</td>
+<td align="right">-0.098</td>
+<td align="right">0.168</td>
+<td align="right">14</td>
+<td align="right">0.12</td>
+</tr>
+<tr class="even">
+<td align="left">region4</td>
+<td align="right">0.745</td>
+<td align="right">0.496</td>
+<td align="right">0.995</td>
+<td align="right">4</td>
+<td align="right">0.58</td>
+</tr>
+<tr class="odd">
+<td align="left">region5</td>
+<td align="right">0.566</td>
+<td align="right">0.343</td>
+<td align="right">0.789</td>
+<td align="right">5</td>
+<td align="right">0.58</td>
+</tr>
+<tr class="even">
+<td align="left">region6</td>
+<td align="right">0.706</td>
+<td align="right">0.562</td>
+<td align="right">0.850</td>
+<td align="right">12</td>
+<td align="right">0.58</td>
+</tr>
+<tr class="odd">
+<td align="left">region7</td>
+<td align="right">0.446</td>
+<td align="right">0.158</td>
+<td align="right">0.734</td>
+<td align="right">3</td>
+<td align="right">0.58</td>
+</tr>
+<tr class="even">
+<td align="left">region8</td>
+<td align="right">0.474</td>
+<td align="right">0.330</td>
+<td align="right">0.618</td>
+<td align="right">12</td>
+<td align="right">0.58</td>
+</tr>
+<tr class="odd">
+<td align="left">region9</td>
+<td align="right">0.915</td>
+<td align="right">0.749</td>
+<td align="right">1.082</td>
+<td align="right">9</td>
+<td align="right">0.92</td>
+</tr>
+<tr class="even">
+<td align="left">region10</td>
+<td align="right">0.609</td>
+<td align="right">0.465</td>
+<td align="right">0.753</td>
+<td align="right">12</td>
+<td align="right">0.58</td>
+</tr>
+<tr class="odd">
+<td align="left">region11</td>
+<td align="right">0.120</td>
+<td align="right">0.025</td>
+<td align="right">0.214</td>
+<td align="right">28</td>
+<td align="right">0.12</td>
+</tr>
+<tr class="even">
+<td align="left">region12</td>
+<td align="right">0.405</td>
+<td align="right">0.117</td>
+<td align="right">0.694</td>
+<td align="right">3</td>
+<td align="right">0.58</td>
+</tr>
+<tr class="odd">
+<td align="left">region13</td>
+<td align="right">0.494</td>
+<td align="right">0.206</td>
+<td align="right">0.782</td>
+<td align="right">3</td>
+<td align="right">0.58</td>
+</tr>
+<tr class="even">
+<td align="left">region14</td>
+<td align="right">0.098</td>
+<td align="right">-0.400</td>
+<td align="right">0.597</td>
+<td align="right">1</td>
+<td align="right">0.58</td>
+</tr>
+</tbody>
+</table>
+<p>From <span class="math inline">\(U\)</span>, 14 regions are selected,
+more than the three true levels; for example, 4 regions lie entirely in
+the background. Each estimate is the mean of <span class="math inline">\(V\)</span> over a region, and the column
+<code>true_mean</code> gives its target, the mean of the true intensity
+over the same region; 14 of the 14 intervals contain it. A region of a
+single pixel has a standard error equal to <span class="math inline">\(\sigma_V = \sigma\sqrt{2} = 0.255\)</span>, and
+the standard error of a region with <span class="math inline">\(m\)</span> pixels is <span class="math inline">\(\sigma_V/\sqrt{m}\)</span>.</p>
+<p><code>split_contrast()</code> gives intervals for contrasts of region
+means, provided the contrast is chosen from <span class="math inline">\(U\)</span> or fixed in advance. Compare the region
+that contains the central pixel (row 6, column 6) with the region that
+contains a background pixel (row 2, column 2); the target is <span class="math inline">\(0.92 - 0.12 = 0.80\)</span> when, as here, each of
+the two regions lies within one true level.</p>
+<div class="sourceCode" id="cb9"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a>center <span class="ot">&lt;-</span> region[<span class="fu">pixel</span>(<span class="dv">6</span>, <span class="dv">6</span>)]</span>
+<span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a>background <span class="ot">&lt;-</span> region[<span class="fu">pixel</span>(<span class="dv">2</span>, <span class="dv">2</span>)]</span>
+<span id="cb9-3"><a href="#cb9-3" tabindex="-1"></a><span class="cf">if</span> (center <span class="sc">!=</span> background) {</span>
+<span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a>  L <span class="ot">&lt;-</span> <span class="fu">numeric</span>(<span class="fu">max</span>(region))</span>
+<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a>  L[center] <span class="ot">&lt;-</span> <span class="dv">1</span></span>
+<span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a>  L[background] <span class="ot">&lt;-</span> <span class="sc">-</span><span class="dv">1</span></span>
+<span id="cb9-7"><a href="#cb9-7" tabindex="-1"></a>  ct <span class="ot">&lt;-</span> <span class="fu">split_contrast</span>(res_img, L)</span>
+<span id="cb9-8"><a href="#cb9-8" tabindex="-1"></a>  ct</span>
+<span id="cb9-9"><a href="#cb9-9" tabindex="-1"></a>}</span>
+<span id="cb9-10"><a href="#cb9-10" tabindex="-1"></a><span class="co">#&gt;        term  estimate  std.error statistic      p.value  conf.low conf.high</span></span>
+<span id="cb9-11"><a href="#cb9-11" tabindex="-1"></a><span class="co">#&gt; 1 contrast1 0.8169921 0.09844952  8.298589 1.053555e-16 0.6240345   1.00995</span></span></code></pre></div>
+<p>The contrast interval contains 0.80. If both pixels belonged to the
+same region selected from <span class="math inline">\(U\)</span>, the
+contrast would be zero by construction, and the code above reports no
+test. The intervals describe the mean intensity in regions chosen from
+<span class="math inline">\(U\)</span>; they do not measure uncertainty
+in the positions of the boundaries themselves.</p>
+</div>
+<div id="models-with-structured-terms" class="section level2">
+<h2>Models with structured terms</h2>
+<p>In a model with terms such as <code>fuse()</code>,
+<code>group()</code> and <code>hierarchy()</code>, the selection
+determines which coefficients are equal, which are zero and, for a
+linear trend, at which points the slope changes. These conditions are
+linear in the coefficients, so the coefficients that satisfy them can be
+written as <span class="math inline">\(\beta = N\theta\)</span>, where
+the matrix <span class="math inline">\(N\)</span> depends on the data
+only through the selection copy <span class="math inline">\(U\)</span>.
+For example, let a factor have the levels a, b, c and d, with
+coefficients <span class="math inline">\(\beta_b\)</span>, <span class="math inline">\(\beta_c\)</span> and <span class="math inline">\(\beta_d\)</span> relative to the reference level
+a. If the selected sets of levels are <span class="math inline">\(\{a,
+b\}\)</span> and <span class="math inline">\(\{c, d\}\)</span>, then
+<span class="math display">\[
+\begin{pmatrix} \beta_b \\ \beta_c \\ \beta_d \end{pmatrix} =
+\begin{pmatrix} 0 \\ 1 \\ 1 \end{pmatrix} \theta ,
+\]</span> and <span class="math inline">\(\theta\)</span> is the
+difference between the two sets. The inference copy <span class="math inline">\(V\)</span> is regressed on an intercept and the
+columns of <span class="math inline">\(XN\)</span> by least squares.
+Because <span class="math inline">\(V\)</span> is independent of <span class="math inline">\(U\)</span> when <span class="math inline">\(\sigma\)</span> is known, this is an ordinary
+regression with a fixed design given <span class="math inline">\(U\)</span>. The intervals for <span class="math inline">\(\theta\)</span>, and the chi-squared tests for
+several entries of <span class="math inline">\(\theta\)</span>, are
+therefore exact for the regression of the mean <span class="math inline">\(\mu\)</span> on these columns, whether or not the
+selected structure is the true one. If <code>sigma</code> is not
+supplied, it is estimated from the least squares fit on all columns when
+there are enough observations, and the result is approximate as
+above.</p>
+<p>In the following data, the mean changes between the third and the
+fourth of six age groups, the effect of a dose is constant up to 6 and
+increases afterwards, and one of four predictors has an effect.</p>
+<div class="sourceCode" id="cb10"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">20261226</span>)</span>
+<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a>n <span class="ot">&lt;-</span> <span class="dv">1000</span></span>
+<span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a>d <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(<span class="at">age =</span> <span class="fu">factor</span>(<span class="fu">sample</span>(<span class="fu">c</span>(<span class="st">&quot;20s&quot;</span>, <span class="st">&quot;30s&quot;</span>, <span class="st">&quot;40s&quot;</span>, <span class="st">&quot;50s&quot;</span>, <span class="st">&quot;60s&quot;</span>, <span class="st">&quot;70s&quot;</span>), n, <span class="cn">TRUE</span>), <span class="at">ordered =</span> <span class="cn">TRUE</span>),</span>
+<span id="cb10-4"><a href="#cb10-4" tabindex="-1"></a>                <span class="at">dose =</span> <span class="fu">sample</span>(<span class="dv">1</span><span class="sc">:</span><span class="dv">12</span>, n, <span class="cn">TRUE</span>), <span class="fu">matrix</span>(<span class="fu">rnorm</span>(<span class="dv">4</span> <span class="sc">*</span> n), n, <span class="at">dimnames =</span> <span class="fu">list</span>(<span class="cn">NULL</span>, <span class="fu">paste0</span>(<span class="st">&quot;x&quot;</span>, <span class="dv">1</span><span class="sc">:</span><span class="dv">4</span>))))</span>
+<span id="cb10-5"><a href="#cb10-5" tabindex="-1"></a>d<span class="sc">$</span>y <span class="ot">&lt;-</span> (d<span class="sc">$</span>age <span class="sc">&gt;=</span> <span class="st">&quot;50s&quot;</span>) <span class="sc">+</span> <span class="fl">0.4</span> <span class="sc">*</span> <span class="fu">pmax</span>(d<span class="sc">$</span>dose <span class="sc">-</span> <span class="dv">6</span>, <span class="dv">0</span>) <span class="sc">+</span> <span class="fl">0.5</span> <span class="sc">*</span> d<span class="sc">$</span>x1 <span class="sc">+</span> <span class="fu">rnorm</span>(n)</span>
+<span id="cb10-6"><a href="#cb10-6" tabindex="-1"></a>cv_terms <span class="ot">&lt;-</span> <span class="fu">cv.sparsenal</span>(y <span class="sc">~</span> <span class="fu">fuse</span>(age) <span class="sc">+</span> <span class="fu">fuse</span>(dose, <span class="at">order =</span> <span class="dv">2</span>) <span class="sc">+</span> x1 <span class="sc">+</span> x2 <span class="sc">+</span> x3 <span class="sc">+</span> x4, <span class="at">data =</span> d, <span class="at">penalty =</span> <span class="st">&quot;mcp&quot;</span>)</span>
+<span id="cb10-7"><a href="#cb10-7" tabindex="-1"></a><span class="co">#&gt; 4 column(s) in no term, penalized one at a time: x1, x2, x3, x4</span></span>
+<span id="cb10-8"><a href="#cb10-8" tabindex="-1"></a>res_terms <span class="ot">&lt;-</span> <span class="fu">infer</span>(cv_terms, <span class="at">data =</span> d, <span class="at">s =</span> <span class="st">&quot;lambda.1se&quot;</span>, <span class="at">seed =</span> <span class="dv">2</span>)</span>
+<span id="cb10-9"><a href="#cb10-9" tabindex="-1"></a>res_terms</span>
+<span id="cb10-10"><a href="#cb10-10" tabindex="-1"></a><span class="co">#&gt; Inference after selection for a model with terms</span></span>
+<span id="cb10-11"><a href="#cb10-11" tabindex="-1"></a><span class="co">#&gt; Structure selected again on a randomized copy of the response (noise ratio 1),</span></span>
+<span id="cb10-12"><a href="#cb10-12" tabindex="-1"></a><span class="co">#&gt; lambda.1se = 0.2447; estimates from the other copy.</span></span>
+<span id="cb10-13"><a href="#cb10-13" tabindex="-1"></a><span class="co">#&gt; Intervals have level 95%.</span></span>
+<span id="cb10-14"><a href="#cb10-14" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb10-15"><a href="#cb10-15" tabindex="-1"></a><span class="co">#&gt; fuse(age): joint test p &lt; 0.001 (1 df)</span></span>
+<span id="cb10-16"><a href="#cb10-16" tabindex="-1"></a><span class="co">#&gt;    estimate      low     high        p  </span></span>
+<span id="cb10-17"><a href="#cb10-17" tabindex="-1"></a><span class="co">#&gt;           0                             20s, 30s, 40s</span></span>
+<span id="cb10-18"><a href="#cb10-18" tabindex="-1"></a><span class="co">#&gt;       0.976    0.798     1.15   &lt;0.001  50s, 60s, 70s</span></span>
+<span id="cb10-19"><a href="#cb10-19" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb10-20"><a href="#cb10-20" tabindex="-1"></a><span class="co">#&gt; fuse(dose, order = 2): joint test p &lt; 0.001 (2 df)</span></span>
+<span id="cb10-21"><a href="#cb10-21" tabindex="-1"></a><span class="co">#&gt;    estimate      low     high        p  </span></span>
+<span id="cb10-22"><a href="#cb10-22" tabindex="-1"></a><span class="co">#&gt;       0.038   -0.013    0.090    0.144  slope from 1 to 7</span></span>
+<span id="cb10-23"><a href="#cb10-23" tabindex="-1"></a><span class="co">#&gt;       0.494    0.429    0.558   &lt;0.001  slope from 7 to 12</span></span>
+<span id="cb10-24"><a href="#cb10-24" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb10-25"><a href="#cb10-25" tabindex="-1"></a><span class="co">#&gt; Columns in no term</span></span>
+<span id="cb10-26"><a href="#cb10-26" tabindex="-1"></a><span class="co">#&gt;    estimate      low     high        p  </span></span>
+<span id="cb10-27"><a href="#cb10-27" tabindex="-1"></a><span class="co">#&gt;       0.481    0.392    0.570   &lt;0.001  x1</span></span></code></pre></div>
+<p>The table of a <code>fuse()</code> term has one row for each set of
+merged levels, relative to the set with the reference level, and a trend
+has one row for the slope of each segment. The joint test of a
+<code>fuse()</code> term refers to the hypothesis that all its
+coefficients are zero, so that its levels do not differ.
+<code>split_contrast()</code> also applies to these results, for example
+to compare two sets of which neither contains the reference level.
+Models for binary responses and counts use the splits of the next
+section with the same columns.</p>
+</div>
+<div id="binomial-poisson-and-gamma-responses" class="section level2">
+<h2>Binomial, Poisson and Gamma responses</h2>
+<p>For non-Gaussian responses, <code>split_infer()</code> uses a
+different split for each family, and the refit of the inference copy is
+an ordinary generalized linear model fit with large-sample Wald
+intervals. Each construction is restricted to one link, and fits with
+other links, observation weights or offsets stop with an error.</p>
+<p><em>Poisson (log link).</em> Each count is split by drawing <span class="math inline">\(U_i\)</span> from a binomial distribution with
+<span class="math inline">\(y_i\)</span> trials and success probability
+<span class="math inline">\(\pi\)</span> (argument
+<code>thin_frac</code>, default 0.5), and setting <span class="math inline">\(V_i = y_i - U_i\)</span>. When <span class="math inline">\(y_i\)</span> is Poisson with mean <span class="math inline">\(\mu_i\)</span>, <span class="math inline">\(U_i\)</span> and <span class="math inline">\(V_i\)</span> are independent Poisson variables
+with means <span class="math inline">\(\pi\mu_i\)</span> and <span class="math inline">\((1 - \pi)\mu_i\)</span> (<a href="https://doi.org/10.1080/01621459.2023.2270748">Leiner et al.,
+2025</a>). Under the log link, the factor <span class="math inline">\(1
+- \pi\)</span> changes only the intercept, so the Poisson regression of
+<span class="math inline">\(V\)</span> on the selected predictors has
+the same slope target as a regression of <span class="math inline">\(y\)</span>. This construction has no nuisance
+parameter, but the independence requires Poisson counts; with
+overdispersed counts, such as negative binomial counts, the two parts
+are dependent.</p>
+<p><em>Gamma (log link).</em> Each response is split as <span class="math inline">\(U_i = B_i y_i\)</span> and <span class="math inline">\(V_i = (1 - B_i) y_i\)</span>, with <span class="math inline">\(B_i\)</span> drawn from a beta distribution whose
+parameters are <span class="math inline">\(\pi\)</span> and <span class="math inline">\(1 - \pi\)</span> times the shape parameter of the
+Gamma distribution. The two parts are independent Gamma variables only
+when the shape used in the split equals the true shape, and either an
+overestimate or an underestimate leaves them dependent. When
+<code>shape</code> is not supplied, it is estimated from a
+cross-validated fit to <span class="math inline">\(y\)</span> and the
+result is labeled <code>&quot;approximate plug-in&quot;</code>.</p>
+<p><em>Binomial (logit link).</em> A single binary outcome cannot be
+written as the sum of two independent nonconstant parts (<a href="https://doi.org/10.1080/01621459.2024.2353948">Dharamshi et al.,
+2025</a>), so the binomial construction uses dependent parts (<a href="https://doi.org/10.1080/01621459.2024.2421998">Neufeld et al.,
+2025</a>). The selection copy <span class="math inline">\(U_i\)</span>
+equals <span class="math inline">\(y_i\)</span> with probability <span class="math inline">\(1 - \pi\)</span> and <span class="math inline">\(1
+- y_i\)</span> with probability <span class="math inline">\(\pi\)</span>, independently of everything else,
+and the inference copy is <span class="math inline">\(y\)</span> itself.
+Given <span class="math inline">\(U_i\)</span>, <span class="math inline">\(y_i\)</span> follows a logistic model with the
+same linear predictor <span class="math inline">\(\eta_i\)</span> plus a
+known offset, <span class="math inline">\(\log\{(1 - \pi)/\pi\}\)</span>
+when <span class="math inline">\(U_i = 1\)</span> and <span class="math inline">\(\log\{\pi/(1 - \pi)\}\)</span> when <span class="math inline">\(U_i = 0\)</span>. The refit is a logistic
+regression of <span class="math inline">\(y\)</span> on the selected
+predictors with this offset, and its target is the coefficient vector of
+the logistic model on the selected predictors, which equals the original
+coefficients when that model is correct. At <span class="math inline">\(\pi = 0.5\)</span>, <span class="math inline">\(U\)</span> is independent of <span class="math inline">\(y\)</span> and contains no information about the
+coefficients, so <code>thin_frac</code> defaults to 0.8 for this family;
+values near 0 or 1 make <span class="math inline">\(U\)</span> nearly a
+copy, or a reversed copy, of <span class="math inline">\(y\)</span>,
+which improves the selection and leaves less information for
+inference.</p>
+<p>Simulate a logistic regression with two nonzero coefficients among 20
+and pass a cross-validated fit to <code>infer()</code>.</p>
+<div class="sourceCode" id="cb11"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb11-1"><a href="#cb11-1" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">20261102</span>)</span>
+<span id="cb11-2"><a href="#cb11-2" tabindex="-1"></a>xb <span class="ot">&lt;-</span> <span class="fu">matrix</span>(<span class="fu">rnorm</span>(<span class="dv">300</span> <span class="sc">*</span> <span class="dv">20</span>), <span class="dv">300</span>, <span class="dv">20</span>)</span>
+<span id="cb11-3"><a href="#cb11-3" tabindex="-1"></a>yb <span class="ot">&lt;-</span> <span class="fu">rbinom</span>(<span class="dv">300</span>, <span class="dv">1</span>, <span class="fu">plogis</span>(<span class="fu">as.numeric</span>(xb <span class="sc">%*%</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="sc">-</span><span class="dv">1</span>, <span class="fu">rep</span>(<span class="dv">0</span>, <span class="dv">18</span>)))))</span>
+<span id="cb11-4"><a href="#cb11-4" tabindex="-1"></a>cv_b <span class="ot">&lt;-</span> <span class="fu">cv.sparsenal</span>(xb, yb, <span class="at">family =</span> <span class="st">&quot;binomial&quot;</span>, <span class="at">nfolds =</span> <span class="dv">5</span>)</span>
+<span id="cb11-5"><a href="#cb11-5" tabindex="-1"></a>res_b <span class="ot">&lt;-</span> <span class="fu">infer</span>(cv_b, xb, yb, <span class="at">nfolds =</span> <span class="dv">5</span>, <span class="at">seed =</span> <span class="dv">3</span>)</span>
+<span id="cb11-6"><a href="#cb11-6" tabindex="-1"></a>res_b</span>
+<span id="cb11-7"><a href="#cb11-7" tabindex="-1"></a><span class="co">#&gt; Post-selection inference by randomized splitting</span></span>
+<span id="cb11-8"><a href="#cb11-8" tabindex="-1"></a><span class="co">#&gt; Selection: repeated on a randomly flipped copy of y (flip probability 0.8); lambda.min = 0.02608 on that copy</span></span>
+<span id="cb11-9"><a href="#cb11-9" tabindex="-1"></a><span class="co">#&gt; Estimates: unpenalized logistic refit of y, with an offset for the flipped copy</span></span>
+<span id="cb11-10"><a href="#cb11-10" tabindex="-1"></a><span class="co">#&gt; Selected (7): V1, V2, V6, V9, V10, V12, V19</span></span>
+<span id="cb11-11"><a href="#cb11-11" tabindex="-1"></a><span class="co">#&gt; The fit&#39;s own set from all of y (V1, V2, V10) is shown for comparison only and is not tested.</span></span>
+<span id="cb11-12"><a href="#cb11-12" tabindex="-1"></a><span class="co">#&gt; Validity: asymptotic Wald</span></span>
+<span id="cb11-13"><a href="#cb11-13" tabindex="-1"></a><span class="co">#&gt;         term estimate std.error statistic p.value conf.low conf.high</span></span>
+<span id="cb11-14"><a href="#cb11-14" tabindex="-1"></a><span class="co">#&gt;  (Intercept)  -0.0573    0.1655   -0.3464  0.7291  -0.3818    0.2671</span></span>
+<span id="cb11-15"><a href="#cb11-15" tabindex="-1"></a><span class="co">#&gt;           V1   1.1889    0.1949    6.0985  0.0000   0.8068    1.5709</span></span>
+<span id="cb11-16"><a href="#cb11-16" tabindex="-1"></a><span class="co">#&gt;           V2  -0.7710    0.1824   -4.2263  0.0000  -1.1286   -0.4135</span></span>
+<span id="cb11-17"><a href="#cb11-17" tabindex="-1"></a><span class="co">#&gt;           V6   0.0799    0.1733    0.4610  0.6448  -0.2598    0.4196</span></span>
+<span id="cb11-18"><a href="#cb11-18" tabindex="-1"></a><span class="co">#&gt;           V9  -0.1091    0.1554   -0.7024  0.4825  -0.4136    0.1954</span></span>
+<span id="cb11-19"><a href="#cb11-19" tabindex="-1"></a><span class="co">#&gt;          V10  -0.1085    0.1751   -0.6197  0.5354  -0.4516    0.2346</span></span>
+<span id="cb11-20"><a href="#cb11-20" tabindex="-1"></a><span class="co">#&gt;          V12  -0.0914    0.1675   -0.5455  0.5854  -0.4196    0.2369</span></span>
+<span id="cb11-21"><a href="#cb11-21" tabindex="-1"></a><span class="co">#&gt;          V19   0.1230    0.1631    0.7538  0.4510  -0.1967    0.4426</span></span></code></pre></div>
+<p>Both nonzero coefficients are selected, with intervals that exclude
+zero. The binomial result is labeled <code>&quot;asymptotic Wald&quot;</code>
+because the logistic refit relies on large-sample approximations. The
+binomial split has no nuisance parameter, so it requires no estimate of
+<span class="math inline">\(\sigma\)</span> or shape.</p>
+<p>No inference method is available for several kinds of fit.
+<code>infer()</code> stops with an error for Poisson denoising fits
+tuned by Poisson thinning, for Huber fits from
+<code>fit_robust()</code>, for fits with observation weights, for
+regression fits with offsets, for the inverse Gaussian, negative
+binomial and Tweedie families, for Cox models and for multi-response
+Gaussian models. For sparse additive models, <code>infer()</code> on a
+<code>fit_additive()</code> result reports tests from a Gaussian refit
+on an independent set of rows reserved during fitting, which the <a href="https://jaredhuling.github.io/sparsenal/articles/spirometry.html">lung
+function study</a> illustrates.</p>
+</div>
+<div id="type-i-error-under-a-global-null" class="section level2">
+<h2>Type I error under a global null</h2>
+<p>This simulation compares ordinary and selective tests under a global
+null, in which no predictor is associated with the response. The
+response is pure noise, <span class="math inline">\(y \sim N(0,
+I_n)\)</span> with <span class="math inline">\(n = 100\)</span> and
+<span class="math inline">\(p = 20\)</span> independent standard normal
+predictors, so <span class="math inline">\(\mu\)</span> is constant and
+<span class="math inline">\(\beta^{\mathcal{A}} = 0\)</span> for every
+selected set. A valid procedure should therefore reject the hypothesis
+<span class="math inline">\(\beta^{\mathcal{A}}_j = 0\)</span> at level
+0.05 in about 5 percent of replicates. We compare four procedures, each
+with the known <span class="math inline">\(\sigma = 1\)</span>: least
+squares on the set selected by cross-validation
+(<code>lambda.min</code>), randomized splitting, least squares on the
+set selected by the lasso at the fixed value <span class="math inline">\(\lambda = 0.5\sqrt{2\log(p)/n}\)</span>, and
+polyhedral inference at that value. The factor 0.5 lowers <span class="math inline">\(\lambda\)</span> below the value given by the
+earlier formula so that at least one predictor is selected in most
+replicates, as the polyhedral test requires. In each replicate in which
+at least one predictor is selected, we test the selected predictor with
+the smallest index, a choice that depends only on the selected set and
+is therefore valid for both selective procedures.</p>
+<div class="sourceCode" id="cb12"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a>null_pvalue <span class="ot">&lt;-</span> <span class="cf">function</span>(seed) {</span>
+<span id="cb12-2"><a href="#cb12-2" tabindex="-1"></a>  <span class="fu">set.seed</span>(seed)</span>
+<span id="cb12-3"><a href="#cb12-3" tabindex="-1"></a>  n <span class="ot">&lt;-</span> <span class="dv">100</span>; p <span class="ot">&lt;-</span> <span class="dv">20</span></span>
+<span id="cb12-4"><a href="#cb12-4" tabindex="-1"></a>  x <span class="ot">&lt;-</span> <span class="fu">matrix</span>(<span class="fu">rnorm</span>(n <span class="sc">*</span> p), n, p)</span>
+<span id="cb12-5"><a href="#cb12-5" tabindex="-1"></a>  y <span class="ot">&lt;-</span> <span class="fu">rnorm</span>(n)</span>
+<span id="cb12-6"><a href="#cb12-6" tabindex="-1"></a>  ols_p <span class="ot">&lt;-</span> <span class="cf">function</span>(A) {  <span class="co"># z-test with sigma = 1 for the first selected predictor</span></span>
+<span id="cb12-7"><a href="#cb12-7" tabindex="-1"></a>    <span class="cf">if</span> (<span class="sc">!</span><span class="fu">length</span>(A)) <span class="fu">return</span>(<span class="cn">NA</span>)</span>
+<span id="cb12-8"><a href="#cb12-8" tabindex="-1"></a>    fit <span class="ot">&lt;-</span> <span class="fu">lm</span>(y <span class="sc">~</span> x[, A, <span class="at">drop =</span> <span class="cn">FALSE</span>])</span>
+<span id="cb12-9"><a href="#cb12-9" tabindex="-1"></a>    se <span class="ot">&lt;-</span> <span class="fu">sqrt</span>(<span class="fu">vcov</span>(fit)[<span class="dv">2</span>, <span class="dv">2</span>]) <span class="sc">/</span> <span class="fu">summary</span>(fit)<span class="sc">$</span>sigma</span>
+<span id="cb12-10"><a href="#cb12-10" tabindex="-1"></a>    <span class="dv">2</span> <span class="sc">*</span> <span class="fu">pnorm</span>(<span class="sc">-</span><span class="fu">abs</span>(<span class="fu">unname</span>(<span class="fu">coef</span>(fit)[<span class="dv">2</span>]) <span class="sc">/</span> se))</span>
+<span id="cb12-11"><a href="#cb12-11" tabindex="-1"></a>  }</span>
+<span id="cb12-12"><a href="#cb12-12" tabindex="-1"></a>  cv <span class="ot">&lt;-</span> <span class="fu">cv.sparsenal</span>(x, y, <span class="at">nfolds =</span> <span class="dv">5</span>)</span>
+<span id="cb12-13"><a href="#cb12-13" tabindex="-1"></a>  spl <span class="ot">&lt;-</span> <span class="fu">split_infer</span>(x, y, <span class="at">sigma =</span> <span class="dv">1</span>, <span class="at">nfolds =</span> <span class="dv">5</span>, <span class="at">seed =</span> seed <span class="sc">+</span> <span class="fl">1e6</span>)  <span class="co"># differs from the data seed, so W is not a copy of x[, 1]</span></span>
+<span id="cb12-14"><a href="#cb12-14" tabindex="-1"></a>  pol <span class="ot">&lt;-</span> <span class="fu">lasso_infer</span>(x, y, <span class="at">lambda =</span> <span class="fl">0.5</span> <span class="sc">*</span> <span class="fu">sqrt</span>(<span class="dv">2</span> <span class="sc">*</span> <span class="fu">log</span>(p) <span class="sc">/</span> n), <span class="at">sigma =</span> <span class="dv">1</span>)</span>
+<span id="cb12-15"><a href="#cb12-15" tabindex="-1"></a>  <span class="fu">c</span>(<span class="at">cv_ols =</span> <span class="fu">ols_p</span>(<span class="fu">which</span>(<span class="fu">as.numeric</span>(<span class="fu">coef</span>(cv, <span class="at">s =</span> <span class="st">&quot;lambda.min&quot;</span>))[<span class="sc">-</span><span class="dv">1</span>] <span class="sc">!=</span> <span class="dv">0</span>)),</span>
+<span id="cb12-16"><a href="#cb12-16" tabindex="-1"></a>    <span class="at">cv_split =</span> <span class="cf">if</span> (<span class="fu">length</span>(spl<span class="sc">$</span>active)) spl<span class="sc">$</span>table<span class="sc">$</span>p.value[<span class="dv">2</span>] <span class="cf">else</span> <span class="cn">NA</span>,</span>
+<span id="cb12-17"><a href="#cb12-17" tabindex="-1"></a>    <span class="at">fixed_ols =</span> <span class="fu">ols_p</span>(pol<span class="sc">$</span>active),</span>
+<span id="cb12-18"><a href="#cb12-18" tabindex="-1"></a>    <span class="at">fixed_polyhedral =</span> <span class="cf">if</span> (<span class="fu">length</span>(pol<span class="sc">$</span>active)) pol<span class="sc">$</span>table<span class="sc">$</span>p.value[<span class="dv">1</span>] <span class="cf">else</span> <span class="cn">NA</span>)</span>
+<span id="cb12-19"><a href="#cb12-19" tabindex="-1"></a>}</span>
+<span id="cb12-20"><a href="#cb12-20" tabindex="-1"></a>t_null <span class="ot">&lt;-</span> <span class="fu">system.time</span>(pv <span class="ot">&lt;-</span> <span class="fu">t</span>(<span class="fu">sapply</span>(<span class="dv">20261110</span> <span class="sc">+</span> <span class="dv">1</span><span class="sc">:</span><span class="dv">1000</span>, null_pvalue)))[[<span class="st">&quot;elapsed&quot;</span>]]</span>
+<span id="cb12-21"><a href="#cb12-21" tabindex="-1"></a>reject <span class="ot">&lt;-</span> <span class="fu">colMeans</span>(pv <span class="sc">&lt;</span> <span class="fl">0.05</span>, <span class="at">na.rm =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb12-22"><a href="#cb12-22" tabindex="-1"></a>used <span class="ot">&lt;-</span> <span class="fu">colSums</span>(<span class="sc">!</span><span class="fu">is.na</span>(pv))</span>
+<span id="cb12-23"><a href="#cb12-23" tabindex="-1"></a>knitr<span class="sc">::</span><span class="fu">kable</span>(<span class="fu">data.frame</span>(</span>
+<span id="cb12-24"><a href="#cb12-24" tabindex="-1"></a>  <span class="at">selection =</span> <span class="fu">c</span>(<span class="st">&quot;Cross-validation&quot;</span>, <span class="st">&quot;Cross-validation on U&quot;</span>, <span class="st">&quot;Fixed lambda&quot;</span>, <span class="st">&quot;Fixed lambda&quot;</span>),</span>
+<span id="cb12-25"><a href="#cb12-25" tabindex="-1"></a>  <span class="at">inference =</span> <span class="fu">c</span>(<span class="st">&quot;Ordinary least squares&quot;</span>, <span class="st">&quot;Randomized splitting&quot;</span>, <span class="st">&quot;Ordinary least squares&quot;</span>, <span class="st">&quot;Polyhedral&quot;</span>),</span>
+<span id="cb12-26"><a href="#cb12-26" tabindex="-1"></a>  <span class="at">replicates_with_selection =</span> used, <span class="at">rejection_rate =</span> reject,</span>
+<span id="cb12-27"><a href="#cb12-27" tabindex="-1"></a>  <span class="at">monte_carlo_se =</span> <span class="fu">sqrt</span>(reject <span class="sc">*</span> (<span class="dv">1</span> <span class="sc">-</span> reject) <span class="sc">/</span> used)),</span>
+<span id="cb12-28"><a href="#cb12-28" tabindex="-1"></a>  <span class="at">digits =</span> <span class="dv">3</span>, <span class="at">row.names =</span> <span class="cn">FALSE</span>)</span></code></pre></div>
+<table>
+<colgroup>
+<col width="21%" />
+<col width="22%" />
+<col width="25%" />
+<col width="14%" />
+<col width="14%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th align="left">selection</th>
+<th align="left">inference</th>
+<th align="right">replicates_with_selection</th>
+<th align="right">rejection_rate</th>
+<th align="right">monte_carlo_se</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td align="left">Cross-validation</td>
+<td align="left">Ordinary least squares</td>
+<td align="right">373</td>
+<td align="right">0.601</td>
+<td align="right">0.025</td>
+</tr>
+<tr class="even">
+<td align="left">Cross-validation on U</td>
+<td align="left">Randomized splitting</td>
+<td align="right">362</td>
+<td align="right">0.033</td>
+<td align="right">0.009</td>
+</tr>
+<tr class="odd">
+<td align="left">Fixed lambda</td>
+<td align="left">Ordinary least squares</td>
+<td align="right">989</td>
+<td align="right">0.216</td>
+<td align="right">0.013</td>
+</tr>
+<tr class="even">
+<td align="left">Fixed lambda</td>
+<td align="left">Polyhedral</td>
+<td align="right">989</td>
+<td align="right">0.056</td>
+<td align="right">0.007</td>
+</tr>
+</tbody>
+</table>
+<p>The ordinary least squares tests reject in 60 percent of replicates
+after cross-validation and 22 percent after selection at the fixed <span class="math inline">\(\lambda\)</span>, about 12 and 4 times the nominal
+5 percent, because the tested predictor was selected for its apparent
+association with <span class="math inline">\(y\)</span>. Randomized
+splitting and polyhedral inference reject in 3.3 and 5.6 percent of the
+replicates in which they test a predictor, within two Monte Carlo
+standard errors of 5 percent. Under a global null, cross-validation
+leads to no selected predictor in many replicates, so the
+cross-validated rows are based on fewer replicates. The 1,000 replicates
+took 29 seconds on the machine that built this document. This simulation
+checks one design with a known <span class="math inline">\(\sigma\)</span>; it does not establish coverage
+for other designs, for estimated <span class="math inline">\(\sigma\)</span>, or for the non-Gaussian families,
+whose Wald intervals rely on large samples.</p>
+</div>
+<div id="references" class="section level2">
+<h2>References</h2>
+<p>Dharamshi, A., Neufeld, A., Motwani, K., Gao, L. L., Witten, D. and
+Bien, J. (2025). Generalized data thinning using sufficient statistics.
+<em>Journal of the American Statistical Association</em>, 120(549), 511
+to 523. <a href="https://doi.org/10.1080/01621459.2024.2353948">doi:10.1080/01621459.2024.2353948</a>.</p>
+<p>Kivaranovic, D. and Leeb, H. (2021). On the length of
+post-model-selection confidence intervals conditional on polyhedral
+constraints. <em>Journal of the American Statistical Association</em>,
+116(534), 845 to 857. <a href="https://doi.org/10.1080/01621459.2020.1732989">doi:10.1080/01621459.2020.1732989</a>.</p>
+<p>Lee, J. D., Sun, D. L., Sun, Y. and Taylor, J. E. (2016). Exact
+post-selection inference, with application to the lasso. <em>The Annals
+of Statistics</em>, 44(3), 907 to 927. <a href="https://doi.org/10.1214/15-AOS1371">doi:10.1214/15-AOS1371</a>.</p>
+<p>Leiner, J., Duan, B., Wasserman, L. and Ramdas, A. (2025). Data
+fission: splitting a single data point. <em>Journal of the American
+Statistical Association</em>, 120(549), 135 to 146. <a href="https://doi.org/10.1080/01621459.2023.2270748">doi:10.1080/01621459.2023.2270748</a>.</p>
+<p>Neufeld, A., Dharamshi, A., Gao, L. L., Witten, D. and Bien, J.
+(2025). Discussion of “Data fission: splitting a single data point”.
+<em>Journal of the American Statistical Association</em>, 120(549), 151
+to 157. <a href="https://doi.org/10.1080/01621459.2024.2421998">doi:10.1080/01621459.2024.2421998</a>.</p>
+<p>Rasines, D. G. and Young, G. A. (2023). Splitting strategies for
+post-selection inference. <em>Biometrika</em>, 110(3), 597 to 614. <a href="https://doi.org/10.1093/biomet/asac070">doi:10.1093/biomet/asac070</a>.</p>
+</div>
+
+
+
+<!-- code folding -->
+
+
+<!-- dynamically load mathjax for compatibility with self-contained -->
+<script>
+  (function () {
+    var script = document.createElement("script");
+    script.type = "text/javascript";
+    script.src  = "https://mathjax.rstudio.com/latest/MathJax.js?config=TeX-AMS-MML_HTMLorMML";
+    document.getElementsByTagName("head")[0].appendChild(script);
+  })();
+</script>
+
+</body>
+</html>

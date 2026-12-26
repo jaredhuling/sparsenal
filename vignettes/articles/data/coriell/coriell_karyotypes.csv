@@ -1,0 +1,16 @@
+line,iscn,source,gains,losses,mosaic_note,glad_statut,agreement
+GM00143,"47,XX,+18[19]/46,XX,[3]",Coriell catalog,whole chr18,,trisomy in 19 of 22 cells,gain chr18,agree
+GM01524,"46,XY,der(5)(5pter>5q33::6q15>6q25::5q33>5qter)mat",Coriell catalog,6q15-q25 (insertion),,,gain chr6,agree
+GM01535,"46,XX,der(12)t(5;12)(q33;q24)mat.arr 5q34q35.3(161989095-180652396)x3,12q24.33(131397450-132287718)x1",Coriell catalog,5q34-q35.3,12q24.33 (about 0.9 Mb),,gain chr5; loss chr12 (1 clone),agree
+GM01750,"47,XY,+der(14)t(9;14)(p21;q12)mat.arr 9p24.3p21.3(206123-24496137)x3,14q11.2q12(19502640-29729826)x3",Coriell catalog,9p24.3-p21.3; 14q11.2-q12,,,gain chr9 and chr14,agree
+GM02948,"47,XY,+13[18]",Coriell catalog,whole chr13,,,gain chr13,agree
+GM03134,"46,XY,del(8)(q21q22).arr 8q21.11q22.1(75018300-98185746)x1,12p13.33(2522540-2702660)x3",Coriell catalog,12p13.33 (about 0.18 Mb),8q21.11-q22.1,,loss chr8,agree except the 0.18 Mb 12p gain (below array resolution)
+GM03563,"46,XY,der(9)t(3;9)(q12;p24)mat.arr 3q12.1q29(100223417-199330304)x3,9p24.3(36586-1846893)x1",Coriell catalog,3q12.1-q29,9p24.3 (about 1.8 Mb),,gain chr3; loss chr9 (2 clones),agree
+GM03576,"trisomic for chromosomes 2 and 21",Snijders et al. 2001 Fig. 1a (not in Coriell catalog),whole chr2; whole chr21,,,gain chr2 and chr21,agree
+GM04435,"48,XY,+16,+21[23].arr(16)x3,(21)x3",Coriell catalog,whole chr16; whole chr21,,,gain chr16 and chr21,agree
+GM05296,"46,XX,der(11)(11pter>11p13::10q21>10q24::11p13>11qter)mat",Coriell catalog,10q21-q24 (insertion),,,gain chr10; loss chr11 (15 clones),agree: the chr11 loss is a known alteration from spectral karyotyping (Olshen et al. 2004 Table 1 and Fig. 1); the Coriell ISCN string does not record it
+GM07081,"46,XY,der(15)t(7;15)(q11.2;q11.2)mat.arr 7p22.3p11.19(71785-57836791)x3,15q11.2(19123065-19252286)x1",Coriell catalog,7p22.3-p11.19,15q11.2 (about 0.13 Mb),,gain chr7,agree except the 0.13 Mb 15q loss (undetectable by array CGH; Hupé et al. 2004)
+GM07408,"47,XX,+20",Coriell catalog,whole chr20,,,gain chr20,agree
+GM10315,"47,XX,+22",Coriell catalog,whole chr22,,8% of cells show random chromosome loss,gain chr22,agree
+GM13031,"46,XY,del(17)(pter>q21.3::q23>qter)[32]/46,XY[18]",Coriell catalog,,17q21.3-q23,deletion in 32 of 50 cells,loss chr17,agree
+GM13330,"46,XY,der(4)(t1;4)(q24.2;q34.3)mat.arr 1q24.2q44(165703505-247190999)x3,4q34.3q35.2(180883736-191254119)x1",Coriell catalog,1q24.2-q44,4q34.3-q35.2,,gain chr1; loss chr4,agree

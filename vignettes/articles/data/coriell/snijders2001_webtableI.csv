@@ -1,0 +1,24 @@
+line,karyotype,aberration,chromosome,region,prox_flank_clone,prox_incl_clone,dist_incl_clone,dist_flank_clone,detected
+GM03563,"46,XY,-9,+der(9)t(3;9)(9qter>9p24::3q12>3qter)mat",gain,3,3q12-3qter,RP11-146e16,CTD-2014B13,GS1-56H22,,yes
+GM03563,"46,XY,-9,+der(9)t(3;9)(9qter>9p24::3q12>3qter)mat",loss,9,9pter-9p24,,CTB-41L13,RP11-28N06,RP11-122A20,yes
+GM00143,"47,XX,+18",gain,18,18,,GS1-74G18,RP11-507p3,,yes
+GM05296,"46,XX,-11,+der(11)inv ins(11;10)(11pter>11p13::10q21>10q24::11p13>11qter)mat",gain,10,10q21-10q24,RP11-237j07,RP11-33o02,RP11-128h11,RP11-46g13,yes
+GM05296,"46,XX,-11,+der(11)inv ins(11;10)(11pter>11p13::10q21>10q24::11p13>11qter)mat",loss,11,11p12-11p13,CTD-2208j5,RP11-127K23,RP11-72A10,RP11-18B09,yes
+GM07408,"47,XX,+20",gain,20,20,,RP1-82O2,RP1-81F12,,yes
+GM01750,"47,XY,+der(14)t(9;14)(14pter>14q21::9p24>9pter)mat",gain,9,9pter-9p24,,CTB-41L13,RP11-33O15,RP11-85J05,yes
+GM01750,"47,XY,+der(14)t(9;14)(14pter>14q21::9p24>9pter)mat",gain,14,14pter-14q21,,RP11-14o20,RP11-125A05,RP11-48L01,yes
+GM03134,"46,XY,del(8)(pter>q13:q22>qter)",loss,8,8q13-8q22,RP11-117N14,RP11-33D07,RP11-27I15,RP11-102K07,yes
+GM13330,"46,XY,-4,+der(4)t(1;4)(4pter> 4q35::1q25>1qter)mat",gain,1,1q25-1qter,RP11-234m03,RP11-28d10,GS1-167K11,,yes
+GM13330,"46,XY,-4,+der(4)t(1;4)(4pter> 4q35::1q25>1qter)mat",loss,4,4q35-4qter,RP11-272O03,RP11-244K02,GS1-31J3,,yes
+GM03576,"48,XY,+2,+21",gain,2,2,,GS1-8L3,CTB-172I13,,yes
+GM03576,"48,XY,+2,+21",gain,21,21,,RP11-31b06,RP11-135b17,,yes
+GM01535,"46,XX,-12,+der(12)t(5;12)(12pter> 12q24::5q33>5qter)mat",gain,5,5q33-5qter,RP11-210k16,RP11-88j19,RP1-240g13,,yes
+GM01535,"46,XX,-12,+der(12)t(5;12)(12pter> 12q24::5q33>5qter)mat",loss,12,12q24-12qter,RP11-81g12,RP1-221K18,RP1-221K18,,yes
+GM07081,"46,XY,-15,+der(7)t(7;15)(7pter>7q11.2::15q11.2>15qter)mat",gain,7,7pter-7q11.2,,RP1-164D18,RP11-251I15,RP11-90O18,yes
+GM07081,"46,XY,-15,+der(7)t(7;15)(7pter>7q11.2::15q11.2>15qter)mat",loss,15,15pter-15q11.2,,,,,no
+GM02948,"47,XY,+13",gain,13,13,,RP11-8c15,RP1-01L16,,yes
+GM04435,"48,XY,+16,+21",gain,16,16,,CTD-2371a5,PAC 191p24,,yes
+GM04435,"48,XY,+16,+21",gain,21,21,,RP11-31b06,RP11-135b17,,yes
+GM10315,"47,XX,+22",gain,22,22,,RP1-15j16,CTA-799f10,,yes
+GM13031,"46,XY,del(17)(pter>q21.3::q23>qter)",loss,17,17q21.3-17q23,RP5-1071i14,RP11-481c4,RP11-670E13,RP11-50F16,yes
+GM01524,"46,XY,-5,+der(5)ins(5;6)(5pter>5q33::6q15>6q25::5q33>5qter)mat",gain,6,6q15-6q25,CTD-2009c06,RP11-2m09,RP11-107m03,RP11-139o22,yes

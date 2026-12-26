@@ -1,0 +1,139 @@
+---
+title: "Uninsured rates by state"
+description: "A regression for 3,121 U.S. counties in which most states share the coefficient of a predictor, and some states have their own."
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7.6, fig.height = 5, dpi = 120, message = FALSE, warning = FALSE)
+source("../_style.R")
+source("../../analysis/_common.R")
+source("_article.R")
+library(sparsenal)
+result <- read_results("stratified", "summary")
+```
+
+Counties with more low-income adults have more adults without health insurance. Is this association the same in every state, and which states differ? A regression with one coefficient for all states cannot answer this question, and separate regressions for `r nrow(result$estimate$lambda.1se)` states are too variable, since some states have only `r min(result$counties)` counties. We fit one regression with a penalty on the differences between the coefficients of any two states. Most states then have equal coefficients, and the states that differ are identified by the fit.
+
+| Section | Content |
+|:-----------------|:-------------------------------------------------|
+| [States that differ](#states) | Coefficients of six predictors, and their stability |
+| [Data and model](#model) | Variables, penalty and formula |
+| [Prediction](#prediction) | Comparison with common, separate and random coefficients |
+| [Limitations](#limitations) | Interpretation of the coefficients and groups |
+
+The call that fits the model is shown in the text, and the remaining code is in the dropdowns.
+
+```{r button, echo=FALSE}
+article_button()
+```
+
+## States that differ {#states}
+
+```{r figure, fold="Code for the figure", eval=has_pkg("ggplot2"), fig.cap="Estimated coefficients in percentage points of uninsured adults per standard deviation of the predictor. Gray: the coefficient shared by the largest number of states, with this number. Red: states with another coefficient. Large red points with labels are states that also differ from the largest set in at least 75 percent of the random splits."}
+library(ggplot2)
+labels <- c(low_income = "Low-income adults", no_hs = "No high school diploma", unemp = "Unemployment rate",
+            rural = "Nonmetropolitan county", bachelor = "Bachelor's degree", log_income = "Median household income (log)")
+B <- result$estimate$lambda.1se
+points <- do.call(rbind, lapply(names(labels), function(v) {
+  b <- round(B[, v], 8)
+  shared <- as.numeric(names(which.max(table(b))))
+  sets <- split(names(b), b)
+  data.frame(variable = labels[[v]], slope = as.numeric(names(sets)), shared = as.numeric(names(sets)) == shared,
+             states = vapply(sets, function(s) if (length(s) > 8) paste(length(s), "states") else
+               paste(s[result$outside$lambda.1se[s, v] >= 0.75], collapse = ", "), ""),
+             stable = vapply(sets, function(s) max(result$outside$lambda.1se[s, v]) >= 0.75, NA))
+}))
+points$variable <- factor(points$variable, rev(labels))
+points$stable <- points$stable & !points$shared
+red <- "#B3261E"
+ggplot(points, aes(slope, as.integer(variable))) +
+  geom_vline(xintercept = 0, color = "grey80", linewidth = 0.4) +
+  geom_point(aes(color = shared, size = ifelse(shared, 3, ifelse(stable, 2, 1)))) +
+  geom_text(data = subset(points, shared | stable), aes(label = states, y = as.integer(variable) + ifelse(shared, -0.32, 0.3)), size = 3.5, color = "grey20") +
+  scale_color_manual(values = c(`TRUE` = "grey55", `FALSE` = red), guide = "none") + scale_size_continuous(range = c(1.4, 4.2), guide = "none") +
+  scale_y_continuous(breaks = seq_along(labels), labels = rev(labels), limits = c(0.5, 6.5)) +
+  labs(x = "Coefficient (percentage points per standard deviation)", y = NULL) + theme_sn(13) + theme(panel.grid.minor = element_blank())
+```
+
+```{r checks, include=FALSE}
+common <- function(v) as.numeric(names(which.max(table(round(B[, v], 8)))))
+size <- function(v) max(table(round(B[, v], 8)))
+freq <- result$outside$lambda.1se
+pc <- function(p) round(100 * p)
+often <- which(freq >= 0.75 & round(B, 8) != rep(sapply(colnames(B), common), each = nrow(B)), arr.ind = TRUE)
+stable <- paste(rownames(B)[often[, 1]], colnames(B)[often[, 2]])
+differ <- sum(round(B, 8) != rep(sapply(colnames(B), common), each = nrow(B)))
+stopifnot(freq["TX", "low_income"] == 1, freq["KY", "no_hs"] == 1, B["TX", "low_income"] > 2 * common("low_income"), B["KY", "no_hs"] < 0.6 * common("no_hs"),
+          setequal(stable, c("TX low_income", "KY no_hs", "LA no_hs", "VA no_hs", "VA rural")), B["LA", "no_hs"] < common("no_hs"), B["VA", "no_hs"] < common("no_hs"),
+          result$excluded_full == 0)
+```
+
+For each predictor, between `r min(sapply(colnames(B), size))` and `r max(sapply(colnames(B), size))` of the `r nrow(B)` states share one coefficient. Texas has the most distinct one. An increase of one standard deviation (`r round(result$sds[["low_income"]], 1)` percentage points) in the share of low-income adults is associated with `r one(B["TX", "low_income"])` more percentage points of uninsured adults in Texas and with `r one(common("low_income"))` in most other states. In Kentucky, and to a smaller degree in Louisiana and Virginia, the share of adults without a high school diploma has a weaker association with the uninsured rate, `r one(B["KY", "no_hs"])` percentage points in Kentucky compared with `r one(common("no_hs"))` in the largest set of states.
+
+To assess the stability of these sets, the model was fitted again to `r nrow(result$errors)` random samples of two thirds of the counties in each state. Texas and Kentucky differ from the largest set in each of these fits, and Louisiana and Virginia in `r pc(freq["LA", "no_hs"])` percent. The coefficient for nonmetropolitan counties, which is `r one(B["VA", "rural"])` in Virginia and `r one(common("rural"))` in most other states, differs in `r pc(freq["VA", "rural"])` percent. The other `r differ - 5` differences in the figure are found in fewer of the samples, and they should not be interpreted for single states.
+
+## Data and model {#model}
+
+The response is the percentage of adults aged 18 to 64 without health insurance in 2023, from the [Small Area Health Insurance Estimates](https://www.census.gov/programs-surveys/sahie.html) of the U.S. Census Bureau, for `r format(result$n, big.mark = ",")` counties of the states with at least ten counties. The share of adults with an income of at most 138 percent of the poverty level is from the same source. The other predictors are from the [county files](https://www.ers.usda.gov/data-products/county-level-data-sets/) of the U.S. Department of Agriculture. All predictors are standardized.
+
+For county $i$ in state $s(i)$, the model is $y_i = \alpha_{s(i)} + \sum_j x_{ij}\beta_{s(i)j} + \varepsilon_i$, with one intercept for each state and a coefficient $\beta_{sj}$ for each state and predictor. We minimize
+$$\frac{1}{2n}\sum_i \Big(y_i - \alpha_{s(i)} - \sum_j x_{ij}\beta_{s(i)j}\Big)^2 + \lambda\sum_j\sum_{s<t} w_{stj}\lvert\beta_{sj}-\beta_{tj}\rvert .$$
+There is one term for each pair of states and each predictor, and most of these differences are estimated as exactly zero. The weights $w_{stj}$ are larger for pairs of states with more information about their difference (see `?penalty_terms`). In the formula, `fuse(z, by = state)` gives `z` one coefficient in each state and penalizes their differences. The intercepts are not penalized.
+
+```{r data, fold="Code for the data and the folds"}
+counties <- read.csv("data/stratified/county_uninsured.csv")
+predictors <- c("low_income", "log_income", "unemp", "bachelor", "no_hs", "rural")
+counties[predictors] <- scale(counties[predictors])
+counties$state <- factor(counties$state)
+set.seed(784935340)
+counties$fold <- ave(seq_len(nrow(counties)), counties$state, FUN = function(i) sample(rep_len(1:5, length(i))))
+```
+
+```{r fit}
+fit <- cv.sparsenal(
+  y ~ lasso(state, multiplier = 0) + fuse(low_income, by = state) + fuse(log_income, by = state) +
+    fuse(unemp, by = state) + fuse(bachelor, by = state) + fuse(no_hs, by = state) + fuse(rural, by = state),
+  data = counties, foldid = fold, nlambda = 40, lambda.min.ratio = 0.001)
+low_income <- summary(fit, s = "lambda.1se")$tables[[2]]      # the coefficient of low_income in each state
+with(low_income, data.frame(states = tapply(level, round(coefficient, 2), paste, collapse = " ")))
+```
+
+```{r fit-checks, include=FALSE}
+now <- as.matrix(coef(fit, s = "lambda.1se"))[, 1]
+stopifnot(all.equal(fit$lambda.1se, result$chosen[["lambda.1se"]], tolerance = 1e-6),
+          all.equal(sort(unname(now[grep("low_income", names(now))])), sort(unname(B[, "low_income"])), tolerance = 1e-5))
+```
+
+If the penalty should compare only states with a common border, the pairs are given by the argument `neighbors`.
+
+## Prediction {#prediction}
+
+In each of the random splits, the remaining third of the counties was predicted by the penalized regression, by regressions with common or with separate coefficients, and by a mixed model with random coefficients fitted by [lme4](https://cran.r-project.org/package=lme4).
+
+```{r table, fold="Code for the table"}
+e <- result$errors
+rows <- c(common = "Common coefficients", separate = "Separate coefficients", mixed = "Random coefficients (lme4)",
+          lasso.min = "Penalized differences, lambda.min", lasso.1se = "Penalized differences, lambda.1se")
+better <- sapply(names(rows), function(m) if (m == "mixed") "" else sum(e[, m] < e[, "mixed"]))
+knitr::kable(data.frame(rows, sprintf("%.2f", apply(e[, names(rows)], 2, median)), better), row.names = FALSE, align = "lrr",
+             col.names = c("Model", "Median error", "Splits with a smaller error than lme4"),
+             caption = paste("Mean squared prediction error over", nrow(e), "random splits."))
+```
+
+```{r table-checks, include=FALSE}
+m <- apply(e, 2, median)
+stopifnot(abs(m[["lasso.min"]] / m[["mixed"]] - 1) < 0.02, m[["lasso.1se"]] > m[["mixed"]], m[["lasso.1se"]] < m[["common"]], m[["separate"]] > m[["common"]],
+          all(e[, "common"] > e[, "lasso.min"]), abs(median(e[, "mcp.min"]) / m[["lasso.min"]] - 1) < 0.02)
+```
+
+At `lambda.min` the penalized regression predicts about as well as the mixed model, and both have a smaller error than the common coefficients. The mixed model gives each state its own coefficient. The penalized model describes the same data with a few distinct values, and at `lambda.1se`, where the sets are largest, its error is `r round(100 * (m[["lasso.1se"]] / m[["mixed"]] - 1))` percent larger than that of the mixed model. The errors with the MCP in place of the absolute value differ from those in the table by less than 2 percent. The cross-validation takes about `r round(result$seconds_full)` seconds for the `r format(ncol(combn(nrow(B), 2)) * ncol(B), big.mark = ",")` penalized differences.
+
+## Limitations {#limitations}
+
+The coefficients describe associations between counties of a state. They do not measure the effect of a policy or the difference in coverage between low-income and other persons. In 2023 Texas was among the states that had not expanded Medicaid, but most other states of this group have the shared coefficient of low income, so the expansion alone does not explain the estimate for Texas.
+
+The predictors are correlated, in particular the share of low-income adults and the median household income, and each coefficient is adjusted for the others. The county values of the uninsured rate are themselves estimates from a statistical model of the Census Bureau, and their errors are correlated within states. Counties near each other are similar, so the errors for randomly selected counties are likely to be smaller than those for a new region.
+
+```{r scripts, echo=FALSE}
+article_script()
+```

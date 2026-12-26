@@ -1,0 +1,383 @@
+---
+title: "Cox regression"
+description: "Penalized Cox proportional hazards regression of survival in the Mayo Clinic primary biliary cholangitis trial with the lasso, MCP, TWIN, group lasso, sparse group lasso and group MCP: the objective, solution paths, cross-validation by deviance and by Harrell's C, predictions, certificates, strata and offsets."
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
+                      fig.height = 4.5, dpi = 120)
+source("../_style.R")
+library(sparsenal)
+library(survival)
+gg <- has_pkg("ggplot2") && has_pkg("patchwork")
+sci <- function(v) {                       # a small number as m x 10^e for the text
+  e <- floor(log10(v)); m <- signif(v / 10^e, 2)
+  sprintf("$%g \\times 10^{%d}$", m, e)
+}
+if (gg) suppressWarnings(library(ggplot2))
+options(width = 100)
+```
+
+This article describes how sparsenal fits the Cox proportional hazards model to censored survival times and demonstrates each penalty available for it on a clinical trial of 276 patients. The Cox model differs in structure from the other response families in the package: its loss is a partial likelihood built from risk sets, it has no intercept, tied event times need a convention, and strata replace a single baseline hazard by several. We assume familiarity with the Cox model and with [Getting started](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html), whose [glossary](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#glossary) defines terms such as certificate and solution path.
+
+## The model and its objective
+
+For observation $i$ we observe a time $t_i > 0$ and an event indicator $\delta_i$, equal to 1 when the event was observed at $t_i$ and 0 when the observation was censored, that is, known only to be event free up to $t_i$. The Cox model specifies the hazard of the event at time $t$ as
+$$
+h(t \mid x_i) = h_{0s}(t)\exp(\eta_i), \qquad \eta_i = o_i + x_i^\top\beta,
+$$
+where $s = s(i)$ is the stratum of observation $i$, $h_{0s}$ is an unspecified baseline hazard for that stratum, and $o_i$ is a known offset (zero by default). A constant added to every $\eta_i$ in a stratum can be absorbed into $h_{0s}$, so the model has no intercept. The coefficient $\beta_j$ is a log hazard ratio: a unit increase in predictor $j$, with the others held fixed, multiplies the hazard by $e^{\beta_j}$ at every time.
+
+The baseline hazards are removed by conditioning on the times at which events occur. Let $R_s(t) = \{k : s(k) = s,\ t_k \ge t\}$ be the risk set of stratum $s$ at time $t$, the observations of that stratum still under observation just before $t$, and let $w_i \ge 0$ be observation weights (argument `weights`, all equal to one by default), rescaled to sum to $n$. Without tied event times the negative log partial likelihood is
+$$
+\ell(\beta) = -\sum_{i=1}^n w_i\delta_i\Big[\eta_i - \log\sum_{k \in R_{s(i)}(t_i)} w_k e^{\eta_k}\Big].
+$$
+Because this sum runs over risk sets within strata, observations in different strata are never compared, and stratification is appropriate for a factor whose effect on the hazard may not be proportional over time.
+
+Times are often recorded in days or months, and several events can then have the same time. Let $D_m$ be the $d_m$ events at the $m$th distinct event time within a stratum, $W_m$ their total weight, and $R_m$ the risk set at that time. Had these events occurred one after another, each risk set would exclude the events before it. Their order is unknown, and the method of Efron (1977, equation 6.7) approximates the average over the possible orders by reducing the contribution of each of them to the risk set by the same fraction. The events at this time then contribute
+$$
+-\sum_{i \in D_m} w_i\eta_i + \frac{W_m}{d_m}\sum_{r=0}^{d_m-1}\log\Big[\sum_{k \in R_m} w_k e^{\eta_k} - \frac{r}{d_m}\sum_{k \in D_m} w_k e^{\eta_k}\Big]
+$$
+to $\ell$. This is the default in sparsenal, as in `survival::coxph()`. With `ties = "breslow"`, all events at the same time have the full risk set (Breslow, 1974), which removes the second sum in the brackets. The two methods agree without ties and are close when ties are few. With many ties, Breslow's method tends to shrink the coefficients toward zero.
+
+The partial likelihood has a lower bound that is needed to express the deviance. The bracket for the index $r$ is at least $(1 - r/d_m)\sum_{k \in D_m} w_k e^{\eta_k}$, and by Jensen's inequality
+$$
+-\sum_{i \in D_m} w_i\eta_i + W_m\log\sum_{i \in D_m} w_i e^{\eta_i} = W_m\Big[\log W_m + \log\sum_{i \in D_m}\tfrac{w_i}{W_m}e^{\eta_i} - \sum_{i \in D_m}\tfrac{w_i}{W_m}\eta_i\Big] \ge W_m\log W_m .
+$$
+The terms of $\ell$ at this time are therefore at least $W_m\{\log W_m + \log(d_m!)/d_m - \log d_m\}$, and at least $W_m\log W_m$ with Breslow's method. The sum $c_{\mathrm{sat}}$ of these bounds plays the role of the saturated log-likelihood (it is zero with unit weights and no ties), and the package minimizes
+$$
+\frac{1}{n}\big\{\ell(\beta) - c_{\mathrm{sat}}\big\} + P_\lambda(\tilde\beta), \qquad \tilde\beta_j = s_j\beta_j ,
+$$
+where $s_j$ is the weighted standard deviation of column $j$ of $X$ and $P_\lambda$ is the chosen penalty. This is the objective that glmnet minimizes for `family = "cox"` with the same method for ties, so $\lambda$ values are on the same scale. The penalty acts on the standardized coefficients $\tilde\beta$ by default (`standardize = TRUE`), so that it does not depend on the units of the predictors; coefficients are reported in the original units. The columns are also centered, which leaves $\ell$ unchanged because a constant shift of $\eta$ within a stratum cancels between the two terms. The deviance reported by a fit is $2\{\ell(\beta) - c_{\mathrm{sat}}\}$ on the scale of the supplied weights, and the fraction of deviance explained compares it with the deviance at $\beta = 0$.
+
+The path starts at $\lambda_{\max}$, the smallest $\lambda$ at which $\beta = 0$ is optimal; for the lasso it is the largest absolute gradient of $\ell/n$ at zero with respect to the standardized coefficients. Each value of $\lambda$ is solved by Newton steps with the exact Hessian of $\ell$, as described in [Mathematical details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#cox-newton). The response is a `survival::Surv` object with right censoring (or a two-column matrix of time and status), `x` must be a dense numeric matrix, and `weights`, `offset` and `strata` are passed to `sparsenal()` and `cv.sparsenal()` by name. The penalties available for the Cox model are listed by `sparsenal_capabilities()`.
+
+```{r capabilities}
+cap <- sparsenal_capabilities(family = "cox", engine = "cpp", design = "dense")
+cap[cap$fit, c("penalty", "residual_type", "penalty_factor", "cv", "alo", "split")]
+```
+
+The `"sgl"` row covers the group lasso as well (`penalty = "group"` is the sparse group lasso with $\alpha = 0$). Approximate leave-one-out (`alo`) and inference after selection (`split`) are not available for the Cox model.
+
+## Primary biliary cholangitis trial
+
+The data are from the Mayo Clinic trial of D-penicillamine in primary biliary cholangitis (PBC), a chronic autoimmune disease of the bile ducts of the liver, conducted between 1974 and 1984 and distributed as `pbc` in the survival package. Of the 312 randomized patients we use the `r sum(complete.cases(pbc[1:312, ]))` with every laboratory measurement recorded. The event is death; patients who received a liver transplant or were alive at the end of follow-up are treated as censored, which is a simplification, because a transplant is not independent of the patient's prognosis. Following common practice for these data, bilirubin, cholesterol, copper, alkaline phosphatase, aspartate aminotransferase (AST), triglycerides and prothrombin time are used on the log scale. Edema has three levels (none, present without diuretics, present despite diuretics) and histologic stage four, and each is coded by indicator columns, which gives `r 20` predictors.
+
+```{r data}
+d <- pbc[1:312, ]
+d <- d[complete.cases(d), ]
+x <- with(d, cbind(
+  treatment = as.numeric(trt == 1), age = age, male = as.numeric(sex == "m"),
+  ascites = ascites, hepatomegaly = hepato, spiders = spiders,
+  edema_untreated = as.numeric(edema == 0.5), edema_resistant = as.numeric(edema == 1),
+  log_bilirubin = log(bili), log_cholesterol = log(chol), albumin = albumin,
+  log_copper = log(copper), log_alk_phos = log(alk.phos), log_ast = log(ast),
+  log_triglycerides = log(trig), platelets = platelet, log_protime = log(protime),
+  stage2 = as.numeric(stage == 2), stage3 = as.numeric(stage == 3),
+  stage4 = as.numeric(stage == 4)))
+y <- Surv(d$time, d$status == 2)       # time in days; event = death
+c(n = nrow(x), p = ncol(x), events = sum(d$status == 2))
+```
+
+```{r data-checks, include = FALSE}
+stopifnot(nrow(x) == 276, ncol(x) == 20, sum(d$status == 2) == 111)
+n <- nrow(x); p <- ncol(x); events <- sum(d$status == 2)
+```
+
+## Lasso path
+
+The lasso penalty $\lambda\sum_j\lvert\tilde\beta_j\rvert$ sets some coefficients exactly to zero, so that a subset of the predictors is selected. Fit the path with the default settings.
+
+```{r lasso-path, fig.height = 5, fig.cap = "Lasso coefficient paths for the PBC data. Each line is one log hazard ratio, per unit of its predictor."}
+fit <- sparsenal(x, y, family = "cox")
+plot(fit)
+```
+
+The path has `r length(fit$lambda)` values of $\lambda$; it ends before its smallest planned value once a further decrease changes the fraction of deviance explained by less than $10^{-5}$ of its value. At the end of the path, the fraction of deviance explained is `r round(100 * max(fit$dev.ratio), 1)` percent. As $\lambda$ decreases to zero, the penalized objective becomes the unpenalized partial likelihood, so at $\lambda = 0$ the coefficients should agree with those of `coxph()`, which has the same default for ties.
+
+```{r coxph-check}
+cph <- coxph(y ~ x)
+fit0 <- sparsenal(x, y, family = "cox", lambda = 0)
+c(largest_difference = max(abs(coef(fit0)[, 1] - coef(cph))), certified = fit0$certified)
+```
+
+```{r coxph-guard, include = FALSE}
+stopifnot(max(abs(coef(fit0)[, 1] - coef(cph))) < 1e-6, all(fit$certified), fit0$certified)
+```
+
+The coefficients agree with those of `coxph()` to within $10^{-6}$.
+
+## Choosing lambda by cross-validation
+
+`cv.sparsenal()` with `family = "cox"` assigns the observations to folds so that each fold receives a share of the events (within each stratum when there are strata), fits the path to the data without each fold, and scores the held-out fold along the path. Three measures are available through `type.measure`.
+
+- `"deviance"` (the default) is a cross-validated partial likelihood deviance, following Verweij and van Houwelingen (1993): for each fold, the deviance of the full data minus the deviance of the training data, both evaluated at the coefficients fitted to the training data, per unit of held-out weight. A held-out fold is too small to form its own risk sets reliably, and this difference measures the contribution of the held-out observations within the full risk sets.
+- `"C"` is Harrell's concordance index (Harrell et al., 1982) of the held-out linear predictor: among the pairs of held-out observations in which the order of the event times is known, the proportion in which the observation with the shorter time has the larger linear predictor. Its expected value is 0.5 for a predictor unrelated to survival, and larger values are better.
+- `"deviance.lp"` assembles the held-out linear predictors of all folds and evaluates the deviance of the full data at them (Dai and Breheny, 2024).
+
+Run ten-fold cross-validation with the deviance, and with the C index on the same folds.
+
+```{r cv, fig.height = 6.5, fig.cap = "Ten-fold cross-validation of the lasso path, by partial likelihood deviance (top) and by Harrell's C index (bottom), with one standard error bars. Solid and dashed vertical lines mark lambda.min and lambda.1se."}
+set.seed(20261121)
+cv_dev <- cv.sparsenal(x, y, family = "cox")
+cv_c <- cv.sparsenal(x, y, family = "cox", type.measure = "C", foldid = cv_dev$foldid)
+if (gg) {
+  patchwork::wrap_plots(plot(cv_dev, main = NULL, ylab = "Deviance"),
+                        plot(cv_c, main = NULL, ylab = "C index"), ncol = 1)
+}
+cv_dev
+cv_c
+```
+
+With the deviance, `r cv_dev$nzero[cv_dev$index["min"]]` predictors are selected at `lambda.min` and `r cv_dev$nzero[cv_dev$index["1se"]]` at `lambda.1se`; with the C index, `r cv_c$nzero[cv_c$index["min"]]` are selected at `lambda.min`, where its cross-validated value is `r round(cv_c$cvm[cv_c$index["min"]], 3)`. The C index depends on the fitted linear predictor only through the order of its values, so it changes little over a wide range of $\lambda$ and tends to have a flat maximum, while the deviance also measures how well the sizes of the hazard ratios are calibrated. We use the deviance and the `lambda.1se` model below.
+
+## Coefficients and predictions
+
+The coefficients are log hazard ratios per unit of each predictor, and `coef()` returns no intercept row. Because the predictors are measured on different scales, the table also gives the hazard ratio for an increase of one standard deviation, $e^{s_j\hat\beta_j}$.
+
+```{r coef}
+b <- coef(cv_dev, s = "lambda.1se")[, 1]
+sel <- names(b)[b != 0]
+sdx <- apply(x, 2, function(v) sqrt(mean((v - mean(v))^2)))
+knitr::kable(data.frame(predictor = sel, coefficient = signif(b[sel], 3),
+                        `hazard ratio per SD` = round(exp(b[sel] * sdx[sel]), 2),
+                        check.names = FALSE, row.names = NULL))
+```
+
+```{r coef-guard, include = FALSE}
+stopifnot(all(c("log_bilirubin", "albumin") %in% sel), b["log_bilirubin"] > 0, b["albumin"] < 0)
+```
+
+Higher bilirubin and lower albumin are associated with a higher hazard of death, as in the published prognostic models for PBC. These are associations among patients in a trial and adjust for the other selected predictors; they do not establish that changing a measurement would change survival.
+
+`predict()` with `type = "link"` returns the linear predictor $x^\top\hat\beta$ (plus any offset), and `type = "response"` returns the relative risk $e^{x^\top\hat\beta}$. The linear predictor is not centered, so the relative risk compares a patient with a hypothetical patient whose predictors are all zero, which is not a meaningful reference here; ratios of relative risks between patients do not depend on the reference. The relative risk of three patients compared with the patient at the median linear predictor is computed below.
+
+```{r predict}
+eta <- drop(predict(cv_dev, newx = x, s = "lambda.1se", type = "link"))
+rr <- drop(predict(cv_dev, newx = x[1:3, ], s = "lambda.1se", type = "response"))
+data.frame(linear_predictor = round(eta[1:3], 2), relative_risk = signif(rr, 3),
+           relative_to_median_patient = round(rr / exp(median(eta)), 2))
+```
+
+The fitted model does not estimate the baseline hazard, so absolute survival probabilities require an additional estimate, for example the Breslow estimate of the cumulative baseline hazard at the fitted linear predictors.
+
+## Other penalties
+
+### MCP and TWIN
+
+The minimax concave penalty (MCP) and the TWIN penalty reduce the shrinkage of large coefficients while still setting small ones to zero; [Getting started](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#mcp-ssl-and-twin) describes their shapes. Their objectives are not convex, so a fit is certified as a stationary point, not as the global minimizer (see [the section on certificates](#certificates)). Only the `"twin.b"` shape is offered for the Cox model.
+
+```{r mcp}
+fit_mcp <- sparsenal(x, y, family = "cox", penalty = "mcp", gamma = 3)
+cv_mcp <- cv.sparsenal(x, y, family = "cox", penalty = "mcp", gamma = 3, type.measure = "C",
+                       foldid = cv_dev$foldid)
+```
+
+```{r mcp-guard, include = FALSE}
+stopifnot(all(fit_mcp$certified), length(fit_mcp$lambda) == 100)
+```
+
+The default MCP path is computed at every value of the grid, `r length(fit_mcp$lambda)` values of $\lambda$. For the nonconvex penalties the deviance rule that ends the lasso path applies only when `fdev` is supplied, because beyond the knot consecutive values of $\lambda$ can give the same fit while further predictors are still to be selected.
+
+The TWIN shape parameter $\tau$ is the size of a standardized coefficient at which the penalty is largest, and cross-validation holds it fixed. Compare three values by the cross-validated C index on the same folds.
+
+```{r twin-tau}
+tau_grid <- c(0.15, 0.25, 0.5)
+cv_tw <- lapply(tau_grid, function(tau)
+  cv.sparsenal(x, y, family = "cox", penalty = "twin.b", tau = tau, type.measure = "C",
+               foldid = cv_dev$foldid))
+c_tw <- sapply(cv_tw, function(z) z$cvm[z$index["min"]])
+se_tw <- sapply(cv_tw, function(z) z$cvsd[z$index["min"]])
+knitr::kable(data.frame(
+  tau = tau_grid,
+  `path points` = sapply(cv_tw, function(z) length(z$lambda)),
+  `certified points` = sapply(cv_tw, function(z) sum(z$sparsenal.fit$certified)),
+  `CV C at lambda.min` = sprintf("%.3f (%.3f)", c_tw, se_tw),
+  `selected at lambda.min` = sapply(cv_tw, function(z) z$nzero[z$index["min"]]),
+  check.names = FALSE))
+best <- which.max(c_tw)
+tau_twin <- tau_grid[best]
+cv_twin <- cv_tw[[best]]
+fit_twin <- cv_twin$sparsenal.fit
+lab_twin <- sprintf("TWIN (tau = %s)", tau_twin)
+```
+
+```{r twin-guard, include = FALSE}
+stopifnot(all(sapply(cv_tw, function(z) all(z$sparsenal.fit$certified))),
+          diff(range(c_tw)) < min(se_tw))
+```
+
+Each of the three paths is certified at every point. The cross-validated C index at `lambda.min` is largest with $\tau =$ `r tau_twin`, but the three values differ by at most `r round(diff(range(c_tw)), 3)`, much less than one standard error, so these data do not distinguish among the three values of $\tau$. We use $\tau =$ `r tau_twin` below.
+
+### Group lasso and sparse group lasso
+
+The indicator columns of edema and of histologic stage each describe one factor, and under the group lasso they are selected or removed together. Every other predictor forms its own group. The group lasso penalty is $\lambda\sum_g w_g\lVert\tilde\beta_g\rVert_2$ with $w_g$ the square root of the group size, and the sparse group lasso adds a lasso term, $\lambda[\alpha\lVert\tilde\beta\rVert_1 + (1 - \alpha)\sum_g w_g\lVert\tilde\beta_g\rVert_2]$, so that a selected factor can still have some levels at zero. For the Cox model the groups must not overlap, and `penalty.factor` is replaced by `group.weights`.
+
+```{r groups}
+groups <- c(1:6, 7, 7, 8:16, 17, 17, 17)    # edema: 2 columns, stage: 3 columns
+split(colnames(x), groups)[c(7, 17)]
+fit_grp <- sparsenal(x, y, family = "cox", penalty = "group", groups = groups)
+fit_sgl <- sparsenal(x, y, family = "cox", penalty = "sgl", groups = groups, alpha = 0.5)
+cv_grp <- cv.sparsenal(x, y, family = "cox", penalty = "group", groups = groups,
+                       type.measure = "C", foldid = cv_dev$foldid)
+cv_sgl <- cv.sparsenal(x, y, family = "cox", penalty = "sgl", groups = groups, alpha = 0.5,
+                       type.measure = "C", foldid = cv_dev$foldid)
+```
+
+### Group MCP
+
+Group MCP (`penalty = "groupmcp"`) applies the MCP to the Euclidean norm of each group, $\sum_g \mathrm{MCP}(\lVert\tilde\beta_g\rVert_2; \lambda w_g, \gamma)$, with the same groups and weights as the group lasso. The group lasso penalty increases at the constant rate $\lambda w_g$ in the norm of each group, whereas the rate of the group MCP decreases from $\lambda w_g$ to zero at $\lVert\tilde\beta_g\rVert_2 = \gamma\lambda w_g$, so groups with large coefficients are shrunk less, and not at all beyond that point. As for MCP, the objective is not convex. Fit it with the default $\gamma = 3$.
+
+```{r groupmcp}
+fit_gmcp <- sparsenal(x, y, family = "cox", penalty = "groupmcp", groups = groups)
+cv_gmcp <- cv.sparsenal(x, y, family = "cox", penalty = "groupmcp", groups = groups,
+                        type.measure = "C", foldid = cv_dev$foldid)
+```
+
+```{r groupmcp-guard, include = FALSE}
+stg <- c("stage2", "stage3", "stage4")
+st_gmcp <- coef(cv_gmcp, s = "lambda.min")[stg, 1] * sdx[stg]
+st_grp <- coef(cv_grp, s = "lambda.min")[stg, 1] * sdx[stg]
+stopifnot(all(fit_gmcp$certified), fit_gmcp$gamma == 3, min(st_gmcp) > max(st_grp))
+```
+
+The difference from the group lasso is clearest for histologic stage. At the `lambda.min` of each C-index cross-validation, the standardized coefficients of the three stage indicators range from `r round(min(st_gmcp), 2)` to `r round(max(st_gmcp), 2)` under group MCP and from `r round(min(st_grp), 2)` to `r round(max(st_grp), 2)` under the group lasso. Because the three indicators nearly sum to one, as noted in the comparison with `coxph()`, the size of these less shrunken coefficients is determined imprecisely.
+
+### Solution paths
+
+```{r other-paths, eval = gg, fig.height = 11, fig.cap = paste0("Coefficient paths for MCP (gamma = 3), TWIN (twin.b, tau = ", tau_twin, "), the group lasso, the sparse group lasso (alpha = 0.5) and group MCP (gamma = 3). Each line is one log hazard ratio per unit of its predictor.")}
+patchwork::wrap_plots(
+  plot(fit_mcp, main = "MCP", sub = NULL, xlab = "log(lambda)", ylab = "Coefficient"),
+  plot(fit_twin, main = "TWIN", sub = NULL, xlab = "log(lambda)", ylab = "Coefficient"),
+  plot(fit_grp, main = "Group lasso", sub = NULL, xlab = "log(lambda)", ylab = "Coefficient"),
+  plot(fit_sgl, main = "Sparse group lasso", sub = NULL, xlab = "log(lambda)", ylab = "Coefficient"),
+  plot(fit_gmcp, main = "Group MCP", sub = NULL, xlab = "log(lambda)", ylab = "Coefficient"),
+  ncol = 2)
+```
+
+Along the MCP and TWIN paths, coefficients become nonzero abruptly and at larger magnitudes than along the lasso path, and at small $\lambda$ they are nearly constant, close to the unpenalized estimates, which reflects the smaller shrinkage of large coefficients. Along the MCP path some coefficients also move abruptly between neighboring values of $\lambda$: the objective is not convex, and as $\lambda$ decreases the path can pass from one stationary point to another. Along the group lasso path the indicators of one factor become nonzero at the same $\lambda$, whereas the sparse group lasso can also set an individual level to zero within a selected factor. The group MCP path combines the two behaviors: the indicators of one factor become nonzero at the same $\lambda$, as for the group lasso, and the coefficients change abruptly and are nearly constant at small $\lambda$, as for MCP.
+
+## Comparison of the penalties
+
+The table compares the fits at the values of $\lambda$ chosen by the cross-validated C index, all on the same ten folds. The lasso row uses the C-index cross-validation from the section on choosing $\lambda$.
+
+```{r compare}
+cvs <- setNames(list(cv_c, cv_mcp, cv_twin, cv_grp, cv_sgl, cv_gmcp),
+                c("Lasso", "MCP", lab_twin, "Group lasso", "Sparse group lasso (alpha = 0.5)", "Group MCP"))
+nsel <- function(cv, s) sum(coef(cv, s = s)[, 1] != 0)
+cmp <- data.frame(
+  penalty = names(cvs), n = n, p = p, events = events,
+  `selected, lambda.min` = sapply(cvs, nsel, s = "lambda.min"),
+  `selected, lambda.1se` = sapply(cvs, nsel, s = "lambda.1se"),
+  `CV C at lambda.min` = sapply(cvs, function(z) sprintf("%.3f (%.3f)", z$cvm[z$index["min"]],
+                                                         z$cvsd[z$index["min"]])),
+  check.names = FALSE, row.names = NULL)
+knitr::kable(cmp, align = "lrrrrrr")
+```
+
+```{r compare-guard, include = FALSE}
+cmin <- sapply(cvs, function(z) z$cvm[z$index["min"]])
+csd <- sapply(cvs, function(z) z$cvsd[z$index["min"]])
+stopifnot(max(cmin) - min(cmin) < min(csd), all(sapply(cvs, function(z) all(z$sparsenal.fit$certified))))
+```
+
+The cross-validated C indices at `lambda.min` range from `r round(min(cmin), 3)` to `r round(max(cmin), 3)`, and the differences are smaller than one standard error, so the penalties predict the ordering of survival times about equally well in these data. They differ in which predictors they select and in how much they shrink the selected coefficients. The figure shows the standardized coefficients $s_j\hat\beta_j$ of each fit at its `lambda.min`.
+
+```{r compare-plot, eval = gg, fig.height = 6, fig.cap = "Standardized coefficients (log hazard ratio per standard deviation of the predictor) of each penalized Cox fit at the lambda.min of its C-index cross-validation. Predictors not selected by any fit are omitted; a missing point means the coefficient is zero."}
+keys <- setNames(c("lasso", "mcp", "twin", "group_lasso", "sparse_group_lasso", "group_mcp"), names(cvs))
+B <- sapply(cvs, function(z) coef(z, s = "lambda.min")[, 1] * sdx)
+B <- B[rowSums(B != 0) > 0, , drop = FALSE]
+cd <- data.frame(predictor = factor(rep(rownames(B), ncol(B)), levels = rev(rownames(B))),
+                 key = rep(unname(keys[colnames(B)]), each = nrow(B)), estimate = as.vector(B))
+cd <- cd[cd$estimate != 0, ]
+ggplot(cd, aes(estimate, predictor, colour = key, shape = key)) +
+  geom_vline(xintercept = 0, colour = "grey70", linewidth = 0.3) +
+  geom_point(size = 2.2, position = position_dodge(width = 0.6)) +
+  sn_scale_color(unname(keys)) + sn_scale_shape(unname(keys)) +
+  labs(x = "Log hazard ratio per standard deviation", y = NULL) +
+  guides(colour = guide_legend(nrow = 2), shape = guide_legend(nrow = 2)) +
+  theme_sn()
+```
+
+## Certificates {#certificates}
+
+Each point of a path has a numerical certificate, recorded in `certified`, with the relative violation of the optimality conditions in `kkt`. What a passed certificate establishes depends on the penalty.
+
+- For the lasso, the group lasso and the sparse group lasso the objective is convex, because $\ell$ is convex in $\eta$ and $\eta$ is linear in $\beta$. A certified point satisfies the optimality conditions to the tolerance `tol` ($10^{-6}$ by default), and its duality gap, recorded in `gap` relative to the objective, bounds how far its objective can be above the minimum.
+- For MCP, group MCP and TWIN the objective is not convex. A certified point is a stationary point, and its `local_gap` bounds the decrease that one exact majorize-minimize step from it can achieve on a convex model that lies above the objective and touches it at the point. For TWIN with fewer predictors than events, the certificate also checks, on the true partial likelihood, single-coordinate moves of the zero coefficients nearest their thresholds. Neither establishes that the point is the global minimizer, and a different path or starting point can reach a different stationary point.
+
+```{r certificates}
+fits <- setNames(list(fit, fit_mcp, fit_twin, fit_grp, fit_sgl, fit_gmcp), names(cvs))
+knitr::kable(data.frame(
+  penalty = names(fits), n = n, p = p, events = events,
+  `path points` = sapply(fits, function(f) length(f$lambda)),
+  certified = sapply(fits, function(f) sum(f$certified)),
+  `largest KKT residual` = sapply(fits, function(f) signif(max(f$kkt), 2)),
+  `largest relative gap` = sapply(fits, function(f) signif(max(c(f$gap, f$local_gap)), 2)),
+  `gap type` = sapply(fits, function(f) if (is.null(f$gap)) "local model" else "duality"),
+  check.names = FALSE, row.names = NULL))
+```
+
+In cross-validation the fold fits are certified in the same way; `print()` of a cross-validated fit reports the number of fold path points that did not pass, and the field `fold_uncertified` counts them by fold.
+
+## Strata and offsets
+
+### Separate baseline hazards for women and men
+
+Suppose that the baseline hazard of death may differ between women and men in a way that is not proportional over time. Stratifying by sex fits a separate baseline hazard $h_{0s}$ for each, and the coefficients of the other predictors are shared. Sex itself is then not a predictor, since its effect is contained in the baseline hazards.
+
+```{r strata}
+xs <- x[, colnames(x) != "male"]
+cv_strata <- cv.sparsenal(xs, y, family = "cox", strata = d$sex, foldid = cv_dev$foldid)
+cv_strata
+```
+
+```{r strata-guard, include = FALSE}
+stopifnot(isTRUE(cv_strata$sparsenal.fit$strata), all(cv_strata$sparsenal.fit$certified))
+```
+
+The data contain `r sum(d$sex == "m")` men and `r sum(d$sex == "f")` women. In the stratified fit, `r cv_strata$nzero[cv_strata$index["1se"]]` predictors are selected at `lambda.1se`. When `foldid` is not supplied, the folds are balanced on event status within each stratum.
+
+### A known risk score as an offset
+
+The Mayo model for PBC predicts survival from five measurements: age, bilirubin, albumin, prothrombin time and edema (Dickson et al., 1989). To ask whether the remaining measurements add to these five, we fit a Cox model with them to the `r sum(complete.cases(pbc[313:418, c("age", "bili", "albumin", "protime", "edema")]))` patients of the `pbc` data who were not in the trial, and use its linear predictor in the trial patients as an offset, so that its coefficients are held fixed. Because $\ell$ is unchanged by a constant shift of $\eta$, the offset is centered, which keeps the relative risks on a readable scale.
+
+```{r offset}
+ext <- pbc[313:418, ]
+ext <- ext[complete.cases(ext[, c("age", "bili", "albumin", "protime", "edema")]), ]
+mayo <- coxph(Surv(time, status == 2) ~ age + log(bili) + log(albumin) + log(protime) + edema,
+              data = ext)
+off <- predict(mayo, newdata = d, type = "lp")
+off <- off - mean(off)
+others <- setdiff(colnames(x), c("age", "log_bilirubin", "albumin", "log_protime",
+                                 "edema_untreated", "edema_resistant"))
+cv_off <- cv.sparsenal(x[, others], y, family = "cox", offset = off, foldid = cv_dev$foldid)
+cv_off
+```
+
+```{r offset-guard, include = FALSE}
+stopifnot(isTRUE(cv_off$sparsenal.fit$offset), all(cv_off$sparsenal.fit$certified))
+k_off <- cv_off$nzero[cv_off$index["min"]]
+```
+
+`r if (k_off == 0) "The cross-validated deviance is smallest at the top of the path, where no further predictor is selected, so in these data the remaining measurements add nothing to the five-variable score that cross-validation can detect." else sprintf("At lambda.min, %d further predictors are selected.", k_off)` The external sample is small (`r nrow(ext)` patients, `r sum(ext$status == 2)` deaths), so the fixed coefficients are themselves imprecise. Predictions from a fit with an offset need the offset of the new observations, supplied as `newoffset`.
+
+```{r offset-predict}
+predict(cv_off, newx = x[1:3, others], newoffset = off[1:3], s = "lambda.min", type = "response")
+```
+
+## References
+
+Breslow, N. (1974). Covariance analysis of censored survival data. *Biometrics*, 30(1), 89 to 99.
+
+Cox, D. R. (1972). Regression models and life-tables. *Journal of the Royal Statistical Society: Series B (Methodological)*, 34(2), 187 to 220.
+
+Dai, B. and Breheny, P. (2024). Cross-validation approaches for penalized Cox regression. *Statistical Methods in Medical Research*, 33(4), 702 to 715.
+
+Dickson, E. R., Grambsch, P. M., Fleming, T. R., Fisher, L. D. and Langworthy, A. (1989). Prognosis in primary biliary cirrhosis: model for decision making. *Hepatology*, 10(1), 1 to 7.
+
+Efron, B. (1977). The efficiency of Cox's likelihood function for censored data. *Journal of the American Statistical Association*, 72(359), 557 to 565.
+
+Harrell, F. E., Califf, R. M., Pryor, D. B., Lee, K. L. and Rosati, R. A. (1982). Evaluating the yield of medical tests. *Journal of the American Medical Association*, 247(18), 2543 to 2546.
+
+Verweij, P. J. M. and van Houwelingen, H. C. (1993). Cross-validation in survival analysis. *Statistics in Medicine*, 12(24), 2305 to 2314.

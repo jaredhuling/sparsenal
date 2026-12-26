@@ -1,0 +1,111 @@
+---
+title: "Coal-mining disasters"
+description: "Yearly rate of coal-mining disasters from 1852 to 1961, estimated as a step function and as a piecewise linear curve with penalties for Poisson counts."
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7.2, fig.height = 4.2, dpi = 120, message = FALSE, warning = FALSE)
+source("../_style.R")
+source("../../analysis/_common.R")
+source("_article.R")
+library(sparsenal)
+res <- read_results("coal", "summary")
+fused <- res$full$fused
+trend <- res$full$trend
+```
+
+The number of explosions in British coal mines that killed ten or more people fell from about three per year in the middle of the nineteenth century to about one per year in the twentieth. Was this a sudden change or a gradual decline? We estimate the yearly rate with two penalties for Poisson counts. The fused lasso gives a rate with a few jumps, and trend filtering gives a rate that changes by a constant percentage per year between a few changes of slope.
+
+| Section | Content |
+|:-----------------|:-------------------------------------------------|
+| [Estimated rates](#rates) | Step function, piecewise linear curve and a single change point |
+| [Model and code](#model) | Poisson likelihood with penalized differences |
+| [Prediction](#prediction) | Errors for events that were not used in the fit |
+| [Details](#details) | Choice of $\lambda$ and computation |
+
+```{r button, echo=FALSE}
+article_button()
+```
+
+## Estimated rates {#rates}
+
+```{r figure, fold="Code for the figure", eval=has_pkg("ggplot2"), fig.cap="Number of disasters in each year (points) and three estimates of the yearly rate."}
+library(ggplot2)
+coal <- read.csv("data/coal/coal_annual.csv")
+keys <- c("fused_lasso", "trend_filtering", "changepoint")
+rates <- data.frame(year = rep(coal$year, 3), method = factor(rep(keys, each = nrow(coal)), levels = keys),
+                    rate = c(fused$rate_min, trend$rate_min, res$changepoint$rate))
+ggplot(rates, aes(year, rate, color = method, linetype = method, linewidth = method)) +
+  geom_point(aes(year, disasters), data = coal, inherit.aes = FALSE, size = 1.3, color = "grey72") +
+  geom_step(data = subset(rates, method != "trend_filtering")) +
+  geom_line(data = subset(rates, method == "trend_filtering")) +
+  sn_scale_color(keys) + sn_scale_linetype(keys) + sn_scale_linewidth(keys) +
+  labs(x = NULL, y = "Disasters per year") + theme_sn(13)
+```
+
+```{r checks, include=FALSE}
+year <- coal$year
+early <- fused$jumps[fused$jumps > 1880 & fused$jumps < 1900]
+at <- function(fit, y) fit$rate_min[year == y]
+peak <- which.max(trend$rate_min[year < 1900])
+low <- peak - 1 + which.min(trend$rate_min[peak:which(year == 1940)])
+stopifnot(length(res$changepoint$years) == 1, length(early) == 4, min(early) < 1887, max(early) > 1890,
+          at(fused, 1935) > at(fused, 1925), at(trend, 1940) > at(trend, 1925), at(fused, 1955) < at(fused, 1940), at(trend, 1955) < at(trend, 1940),
+          all(diff(trend$rate_min[peak:low]) < 0))
+```
+
+The decline extends over more than a decade in both penalized fits. The step function decreases in four steps from `r min(early)` to `r max(early)`, from `r one(at(fused, min(early) - 1))` to `r one(at(fused, max(early)))` disasters per year. In the piecewise linear fit the rate is highest in `r year[peak]`, at `r one(trend$rate_min[peak])` per year, and it then falls to `r one(trend$rate_min[low])` in `r year[low]`. For comparison, the package [changepoint](https://doi.org/10.18637/jss.v058.i03) estimates a single change, in `r res$changepoint$years`, from `r one(res$changepoint$rate[1])` to `r one(tail(res$changepoint$rate, 1))` disasters per year. The penalized fits also have a higher rate from the 1930s to the 1940s, which a single change cannot represent.
+
+The Coal Mines Regulation Act of 1887 is often marked on these data. The decline began before that year and continued after it, so the counts do not identify an effect of the Act. The number of miners is not available, and safer mines can therefore not be distinguished from less mining.
+
+## Model and code {#model}
+
+The data are the `r nrow(read.csv("data/coal/coal_dates.csv"))` dates in the data set `coal` of the R package [boot](https://CRAN.R-project.org/package=boot), compiled by [Jarrett (1979)](https://doi.org/10.1093/biomet/66.1.191). We count the events in the `r res$meta$p` complete years from `r res$meta$years[1]` to `r res$meta$years[2]`. The count $y_i$ of year $i$ has the Poisson mean $\mu_i = \exp(\beta_0 + \beta_i)$, and we minimize
+$$\sum_{i}\{\mu_i - y_i\log\mu_i\} + \lambda\sum_i\lvert\beta_{i+1}-\beta_i\rvert \qquad\text{or}\qquad \sum_{i}\{\mu_i - y_i\log\mu_i\} + \lambda\sum_i\lvert\beta_{i+2}-2\beta_{i+1}+\beta_i\rvert .$$
+With the first penalty, the fused lasso, most differences between adjacent years are zero and the log rate is a step function. With the second one, trend filtering ([Kim et al., 2009](https://doi.org/10.1137/070690274); [Tibshirani, 2014](https://doi.org/10.1214/13-AOS1189)), most second differences are zero and the log rate is piecewise linear.
+
+```{r fit, eval=FALSE}
+step <- cv.sparsenal(NULL, coal$disasters, family = "poisson", penalty = "genlasso",
+                     D = fusion_matrix_1d(nrow(coal)))
+line <- cv.sparsenal(NULL, coal$disasters, family = "poisson", penalty = "genlasso",
+                     D = trendfilter_matrix(nrow(coal), k = 2))
+```
+
+Here `x = NULL` indicates that there are no predictors, and each row of `D` forms one of the penalized differences. Any other matrix of differences can be used in the same way, for example that of a map or an image.
+
+## Prediction {#prediction}
+
+To compare the estimates, each recorded event is assigned at random to a training set, with probability `r res$meta$train_frac`, or to a test set. Under the Poisson model the two sets of counts are independent. The rates are estimated from the training counts and compared with the test counts by the Poisson deviance, over `r res$meta$n_split` random splits.
+
+```{r table, fold="Code for the table"}
+w <- reshape(res$splits[c("split", "method", "deviance")], idvar = "split", timevar = "method", direction = "wide")
+names(w) <- sub("deviance.", "", names(w), fixed = TRUE)
+rows <- c(fused = "Fused lasso", trend = "Trend filtering", changepoint = "Single change point (changepoint)", constant = "Constant rate")
+knitr::kable(data.frame(rows, sapply(names(rows), function(m) one(median(w[[m]]))),
+                        sapply(names(rows), function(m) if (m == "fused") "" else sum(w[[m]] > w$fused))),
+             row.names = FALSE, align = "lrr", col.names = c("Estimate", "Median deviance", "Splits with a larger deviance than the fused lasso"),
+             caption = paste("Poisson deviance for the test events over", nrow(w), "random splits. Smaller values are better."))
+```
+
+```{r table-checks, include=FALSE}
+larger <- sapply(w[names(rows)], function(v) sum(v > w$fused))
+stopifnot(larger[["trend"]] > 15, larger[["trend"]] < 35, larger[["changepoint"]] > 35, larger[["constant"]] > 40, res$tuning$all_certified,
+          fused$certified == fused$nlambda, trend$certified == trend$nlambda, median(w$fused) < median(w$changepoint))
+```
+
+The fused lasso and trend filtering predict about equally well, so these data do not distinguish a few jumps from a gradual decline. Both predict better than a constant rate and, in most splits, better than a single change point. The comparison is for the years in the data and does not concern forecasts of later years.
+
+## Details {#details}
+
+<details>
+<summary>Choice of $\lambda$ and computation</summary>
+
+With one count in each year, years cannot be left out in the usual way. Each count is instead divided at random into five parts, which are independent under the Poisson model, and each part is predicted from the other four ([Hyperparameter tuning](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html)). In the random splits, the deviance at the selected $\lambda$ exceeds the smallest one on the path by a median of `r one(100 * (median(with(subset(res$tuning, method == "fused"), dev_min / dev_best)) - 1))` percent for the fused lasso and `r one(100 * (median(with(subset(res$tuning, method == "trend"), dev_min / dev_best)) - 1))` percent for trend filtering. The independence of the parts does not hold if the counts vary more than the Poisson model allows.
+
+Both problems are strictly convex, so the fitted rates are unique, and each fit satisfies the optimality conditions within a tolerance of $10^{-6}$. The two analyses, including the choice of $\lambda$, take less than `r ceiling(max(res$timing$seconds[1:2]))` second each. In `r sum(!is.finite(w$changepoint))` of the splits the changepoint fit has a segment with a rate of zero, and its deviance is infinite.
+
+</details>
+
+```{r scripts, echo=FALSE}
+article_script()
+```

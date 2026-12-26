@@ -1,0 +1,231 @@
+---
+title: "County Medicaid borders"
+description: "Regions of constant change in the county uninsured rate, estimated over a map of 3,108 U.S. counties, and the agreement of their boundaries with the borders between states that did and did not expand Medicaid."
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
+                      fig.height = 4.5, dpi = 150, out.width = "100%")
+source("../_style.R")
+source("../../analysis/_common.R")
+source("../../analysis/county/map.R")
+library(sparsenal)
+if (has_pkg("ggplot2")) library(ggplot2)
+res <- read_results("county", "summary")
+nc <- read_results("county", "nonconvex")
+f <- res$fits; bd <- res$border
+d <- read.csv("data/county/county_change.csv", colClasses = c(fips = "character"))
+polys <- readRDS("data/county/map_polygons.rds")
+pct <- function(x) round(100 * x)
+big <- function(x) format(x, big.mark = ",")
+one <- function(x) sprintf("%.1f", x)
+sci <- function(x) {                     # a small number as m x 10^e for the text
+  e <- floor(log10(x)); m <- signif(x / 10^e, 1)
+  if (m == 1) sprintf("$10^{%d}$", e) else sprintf("$%g \\times 10^{%d}$", m, e)
+}
+# A chunk with the option `fold` shows its code in a dropdown with this title
+show_source <- knitr::knit_hooks$get("source")
+knitr::knit_hooks$set(source = function(x, options) {
+  out <- show_source(x, options)
+  if (is.null(options$fold)) return(out)
+  paste0("\n\n<details class=\"code\">\n<summary>", options$fold, "</summary>\n\n", out, "\n\n</details>\n\n")
+})
+```
+
+```{css, echo=FALSE, file="js/demo.css"}
+```
+
+In 2014, some U.S. states expanded eligibility for Medicaid, the public health insurance program for people with low incomes, and others did not. Did the uninsured rate then change abruptly at the borders between the two groups of states? We estimate the change in every county with a penalty that joins neighboring counties into regions of equal change. The penalty is given the map of counties and no information about states, so any agreement between the estimated regions and the state borders comes from the data.
+
+| Section | Content |
+|:-----------------|:-------------------------------------------------|
+| [Estimated regions](#regions) | Maps of the data and of the fit, and jumps at state borders |
+| [Data](#data) | Uninsured rates and the three kinds of border |
+| [Penalties](#penalties) | Fusion of neighboring counties, and the code of the fits |
+| [Jumps at state borders](#jumps) | Comparison of policy and same-policy borders |
+| [Fused lasso and generalized MCP](#comparison) | Maps of both fits and errors for held-out counties |
+| [Interpretation](#interpretation) | Limits of the comparison between states |
+| [Accuracy and computation](#computation) | Comparison with genlasso, tuning and sensitivity analyses |
+
+The calls that fit the models are shown in the text, and the code for the figures and the table is in the dropdowns.
+
+```{=html}
+<p><button type="button" id="all-code" class="all-code" aria-expanded="false">Show all code</button></p>
+```
+
+## Estimated regions {#regions}
+
+```{r fig-main, fold = "Code for the maps", eval = has_pkg("ggplot2"), fig.height = 8, fig.cap = "Change in the percentage of adults without health insurance, 2013 to 2016. Top: the county data. Bottom: the generalized MCP fit. Black lines are borders between states that did and did not expand Medicaid; white lines are the other state borders."}
+county_map_gg(list("County data" = d$change, "Fitted regions" = res$theta$genmcp), d$fips, polys)
+```
+
+```{r answer-checks, include = FALSE}
+# statements in the text; stop if a rerun changes them
+stopifnot(all(sapply(bd, function(b) b$mean_abs[1] > b$mean_abs[2] && b$mean_abs[2] > b$mean_abs[3])),
+          bd$genmcp$frac_jump[1] > 0.75, bd$genmcp$frac_jump[3] < 0.25, bd$raw$frac_jump[3] > 0.95,
+          all(res$perm$p_value <= 0.001), f$genmcp$regions < 250)
+```
+
+The `r big(res$meta$p)` counties are reduced to `r f$genmcp$regions` regions, and many of their boundaries follow the borders between expansion and non-expansion states. Two neighboring counties on opposite sides of such a border are in different regions in `r pct(bd$genmcp$frac_jump[1])` percent of cases, compared with `r pct(bd$genmcp$frac_jump[2])` percent at borders between states with the same policy and `r pct(bd$genmcp$frac_jump[3])` percent within a state. The average jump at the policy borders is `r one(bd$genmcp$mean_abs[1])` percentage points, about three times that at the other state borders (`r one(bd$genmcp$mean_abs[2])`).
+
+## Data {#data}
+
+The data are the Small Area Health Insurance Estimates of the U.S. Census Bureau. The response $y_i$ is the change from 2013 to 2016 in the percentage of adults aged 18 to 64 without health insurance in county $i$, for the 48 contiguous states and the District of Columbia. The rate fell almost everywhere, by a median of `r one(-median(d$change[d$expansion == "Y"]))` points in counties of expansion states and `r one(-median(d$change[d$expansion == "N"]))` elsewhere.
+
+Two counties are neighbors when they share a boundary, which gives `r big(res$meta$edges)` pairs of neighbors. We compare three kinds of pairs: `r res$meta$edge_types[["policy"]]` across a *policy border*, between a state that had expanded Medicaid by January 2016 and one that had not ([Barnett and Berchick, 2017](https://www.census.gov/content/dam/Census/library/publications/2017/demo/p60-260.pdf), Table 6); `r res$meta$edge_types[["placebo"]]` across a *same-policy border*; and `r big(res$meta$edge_types[["within"]])` *within a state*. The same-policy borders are the reference, because they show how much neighboring states differ when their expansion status is the same.
+
+## A fusion penalty on a map {#penalties}
+
+The differences between neighboring counties in the data are a poor guide to where the change was abrupt, since nearly all of them are nonzero and the error in a difference (a standard deviation of about `r one(sqrt(2) * median(d$se_change))` points) is as large as the typical difference within a state. A fusion penalty addresses this by estimating a mean $\beta_i$ for each county while penalizing the difference between each pair of neighbors:
+$$
+\min_{\beta} \; \tfrac12 \sum_{i=1}^{n} (y_i - \beta_i)^2 + \sum_{\text{neighbors } i,\, j} P_\lambda(|\beta_i - \beta_j|), \qquad n = `r big(res$meta$p)`.
+$$
+Many of the estimated differences are exactly zero, so the counties form regions with a common change. The number of regions and their shapes follow from the data and from $\lambda$, which is chosen by a form of cross-validation. We use two penalties.
+
+- The **graph fused lasso**, $P_\lambda(t) = \lambda t$, is convex and has a unique solution. Every difference is penalized at the same rate $\lambda$, however large it is, so large jumps are underestimated and tend to be split into several smaller ones.
+- **Generalized MCP** has the same slope $\lambda$ at zero, but the slope decreases to zero at $t = 3\lambda$, so large jumps are not shrunk. This suits a policy that may produce a few large jumps on a map that is otherwise nearly constant.
+
+In sparsenal, the map enters through a matrix $D$ with one row for each pair of neighbors, and `x = NULL` indicates that there are no predictors.
+
+```{r fit, eval = FALSE}
+counties  <- read.csv("data/county/county_change.csv", colClasses = c(fips = "character"))
+neighbors <- read.csv("data/county/county_edges.csv", colClasses = "character")
+pairs <- cbind(match(neighbors$from, counties$fips), match(neighbors$to, counties$fips))
+D <- graph_diff_matrix(pairs, nrow(counties))
+
+cv_fused  <- cv.sparsenal(NULL, counties$change, penalty = "genlasso", D = D)
+cv_genmcp <- cv.sparsenal(NULL, counties$change, penalty = "genmcp",   D = D)
+
+change <- coef(cv_genmcp, s = "lambda.min")   # the fitted change in each county
+```
+
+The same call applies to any graph, such as the pixels of an image or the sites of a network. With the fused lasso, the response can also be a count or binary variable, through the `family` argument.
+
+## Jumps at state borders {#jumps}
+
+```{r borders, fold = "Code for the table"}
+lab <- c(raw = "County data", fused = "Graph fused lasso", genmcp = "Generalized MCP")
+tab <- do.call(rbind, lapply(names(lab), function(k) {
+  b <- bd[[k]]
+  data.frame(lab[[k]], if (k == "raw") big(res$meta$p) else big(f[[k]]$regions),
+             one(b$mean_abs[1]), one(b$mean_abs[2]), one(b$mean_abs[3]),
+             pct(b$frac_jump[1]), pct(b$frac_jump[2]), pct(b$frac_jump[3]))
+}))
+knitr::kable(tab, row.names = FALSE, align = "lrrrrrrr",
+  col.names = c("", "Regions", "Mean jump: policy", "same-policy", "within state",
+                "Percent nonzero: policy", "same-policy", "within state"),
+  caption = "Absolute difference in the change between neighboring counties (percentage points), and the percentage of pairs of neighbors with a nonzero difference, by type of border.")
+```
+
+In the county data, the mean difference across policy borders is about twice that across same-policy borders. The fusion penalties increase this ratio to about three. They remove most of the variation within states, where the mean difference falls from `r one(bd$raw$mean_abs[3])` to `r one(bd$genmcp$mean_abs[3])` points, and preserve most of the difference at policy borders.
+
+```{r ratio-checks, include = FALSE}
+rt <- sapply(bd, function(b) b$mean_abs[1] / b$mean_abs[2])
+stopifnot(abs(rt[["raw"]] - 2) < 0.1, rt[["fused"]] > 2.7, rt[["genmcp"]] > 2.7, rt[["fused"]] < 3.2, rt[["genmcp"]] < 3.2)
+pp <- res$pairs$fused
+stopifnot(pp$label[pp$type == "placebo"][1] == "AZ-NM")
+```
+
+A contrast of this size is unlikely to arise from an arbitrary grouping of the states. When the expansion labels are permuted at random among the states `r big(res$meta$n_perm)` times, a difference between the two kinds of border as large as the observed one is rare (p = `r format(max(res$perm$p_value[res$perm$values %in% names(lab)]), scientific = FALSE)` or less for each row of the table).
+
+## Fused lasso and generalized MCP {#comparison}
+
+The next figure shows the two fits in the part of the country around Arkansas, Kentucky and West Virginia, three expansion states that border several non-expansion states.
+
+```{r jump-checks, include = FALSE}
+nb <- read.csv("data/county/county_edges.csv", colClasses = "character")
+ei <- match(nb$from, d$fips); ej <- match(nb$to, d$fips); pol <- d$expansion[ei] != d$expansion[ej]
+st <- function(s) pol & (d$state[ei] == s | d$state[ej] == s)
+gap <- sapply(c("KY", "AR", "WV"), function(s) { k <- st(s); inside <- d$state[ei[k]] == s
+  abs(mean(ifelse(inside, d$change[ei[k]] - d$change[ej[k]], d$change[ej[k]] - d$change[ei[k]]))) })
+fj <- sapply(names(gap), function(s) sapply(c("fused", "genmcp"), function(k) mean(abs(res$theta[[k]][ei] - res$theta[[k]][ej])[st(s)])))
+# statements in the text; stop if a rerun changes them
+stopifnot(all(gap > 6.5), all(gap < 9.5), all(fj > 5))
+```
+
+```{r fig-regions, fold = "Code for the regional maps", eval = has_pkg("ggplot2"), fig.width = 9, fig.height = 3.9, fig.cap = "The two fits around Arkansas, Kentucky and West Virginia. White lines separate regions with different fitted changes. Thick black lines are the policy borders and thin black lines the other state borders."}
+county_regions_gg(list("Graph fused lasso" = res$theta$fused, "Generalized MCP" = res$theta$genmcp), d$fips, polys, states = c("05", "21", "47", "54"))
+```
+
+Both fits have large jumps along most of the policy borders of the three states, where the average change in the data differs by seven to nine points between the two sides. The fits differ away from these borders. The fused lasso divides most states into many small regions whose fitted changes are nearly equal, whereas generalized MCP gives a few large regions, several of which extend over more than one state. Over the whole country, the fused lasso fit has `r big(f$fused$regions)` regions and the generalized MCP fit has `r f$genmcp$regions`.
+
+To compare the fits quantitatively, we assess how well the change in a county is predicted when that county is left out of the fit. The counties are divided at random into ten folds, and the change in the counties of each fold is predicted from a fit to the other nine.
+
+```{r holdout, include = FALSE}
+h <- read_results("county", "holdout"); cu <- h$curve
+near <- function(pen, lam) { z <- cu[cu$penalty == pen, ]; z[which.min(abs(log(z$lambda / lam))), ] }
+sel <- rbind(near("genlasso", f$fused$lambda.min), near("genmcp", f$genmcp$lambda.min))
+best <- do.call(rbind, lapply(c("genlasso", "genmcp"), function(k) { z <- cu[cu$penalty == k, ]; z[which.min(z$rmse), ] }))
+at50 <- sapply(c("genlasso", "genmcp"), function(k) { z <- cu[cu$penalty == k, ]; z$rmse[which.min(abs(z$regions - 50))] })
+hb <- setNames(h$base$rmse, h$base$prediction)
+same <- { z <- cu[cu$penalty == "genlasso", ]; z$regions[which(z$rmse <= best$rmse[2])[1]] }   # fused lasso regions at the best error of generalized MCP
+# statements in the text; stop if a rerun changes them
+stopifnot(all(cu$certified == h$folds), best$rmse[1] < best$rmse[2], best$rmse[2] - best$rmse[1] < 0.15, best$regions[1] > 1000,
+          best$regions[2] < 100, at50[1] - at50[2] > 0.4, same > 2.5 * best$regions[2], hb[["state"]] < min(best$rmse),
+          all(sel$rmse - best$rmse < 0.05), hb[["neighbors"]] > best$rmse[1], hb[["neighbors"]] < best$rmse[2])
+```
+
+```{r fig-holdout, fold = "Code for the figure", eval = has_pkg("ggplot2"), fig.height = 4, fig.cap = "Root mean squared error for held-out counties (percentage points) against the number of regions, along the path of each penalty. Circles: graph fused lasso; triangles: generalized MCP. Large open symbols mark the values of the tuning parameter used in the maps. Dashed lines are two predictions without a penalty."}
+nm <- c(genlasso = "Graph fused lasso", genmcp = "Generalized MCP")
+cl <- setNames(c(sn_color("fused_lasso")[[1]], sn_color("generalized_mcp")[[1]]), names(nm))
+ggplot(cu, aes(regions, rmse, color = penalty)) +
+  geom_hline(yintercept = h$base$rmse, linetype = 2, color = "grey55", linewidth = 0.4) +
+  annotate("text", x = 1, y = hb[c("neighbors", "state")], label = c("mean of the neighboring counties", "mean of the state (uses the state labels)"),
+           hjust = 0, vjust = -0.5, size = 3.6, color = "grey35") +
+  geom_line(linewidth = 0.7) + geom_point(aes(shape = penalty), size = 2) +
+  geom_point(data = sel, size = 4, shape = c(21, 24), fill = "white", stroke = 1.3) +
+  scale_shape_manual(values = c(genlasso = 16, genmcp = 17), guide = "none") +
+  annotate("text", x = c(95, 14), y = c(2.95, 2.62), label = nm, color = cl, hjust = c(0, 1), size = 4.1) +
+  scale_color_manual(values = cl, guide = "none") +
+  scale_x_log10(breaks = c(1, 3, 10, 30, 100, 300, 1000)) + scale_y_continuous(limits = c(1.75, 3.45)) +
+  labs(x = "Number of regions (log scale)", y = "Error for held-out counties (points)") + theme_sn(12)
+```
+
+With the same number of regions, generalized MCP predicts better over most of the range. With about 50 regions its error is `r one(at50[2])` points, compared with `r one(at50[1])` for the fused lasso, whose large jumps are shrunk when $\lambda$ is large enough to give so few regions. Its smallest error, `r sprintf("%.2f", best$rmse[2])` points, is reached with about `r signif(best$regions[2], 1)` regions, and the fused lasso needs about `r signif(same, 1)` for the same error. With more than a thousand regions, the fused lasso attains the smaller error of the two, `r sprintf("%.2f", best$rmse[1])` points. The choice between them thus depends on the purpose: the fused lasso predicts slightly better, and generalized MCP describes the map almost as well with far fewer regions.
+
+The mean of the state predicts better than either fit (`r sprintf("%.2f", hb[["state"]])` points). It uses the state labels, which the penalties do not, and its accuracy is further evidence that much of the change took place at the level of the state.
+
+## Interpretation {#interpretation}
+
+The jumps show where the change in coverage was abrupt, and they are not estimates of the effect of Medicaid expansion. States decided whether to expand, and those that did had lower uninsured rates to begin with (a county median of `r one(median(d$pctui_2013[d$expansion == "Y"]))` percent in 2013, against `r one(median(d$pctui_2013[d$expansion == "N"]))`). State borders also matter for reasons other than Medicaid: some same-policy borders have large jumps, the largest between Arizona and New Mexico, and the Census Bureau adjusts the county estimates to agree with state totals, which by itself can produce a jump at any state border. For this reason, the comparison with same-policy borders is more informative than the jumps at the policy borders alone.
+
+## Accuracy and computation {#computation}
+
+```{r cost-checks, include = FALSE}
+a <- res$accuracy
+tm <- setNames(res$timing$seconds, c("path", "path_min", "one", "cv", "cvxr", "genlasso"))
+stopifnot(abs(a$sparsenal / a$reference - 1) < 1e-10, abs(a$genlasso / a$reference - 1) < 1e-10,
+          res$genlasso$max_abs_diff_sn < 1e-10, tm[["genlasso"]] > 10 * tm[["path_min"]],
+          f$fused$certified == f$fused$nlambda, f$genmcp$certified == f$genmcp$nlambda,
+          f$fused$fold_certified == f$fused$fold_points, f$genmcp$fold_certified == f$genmcp$fold_points)
+```
+
+Each fit is returned with a check of the optimality conditions, and every fit on both paths passes it to within $10^{-6}$. For the fused lasso this establishes that the solution is optimal. For generalized MCP, which is not convex, it establishes a stationary point.
+
+The R package [genlasso](https://CRAN.R-project.org/package=genlasso) solves the same fused lasso problem by following the exact solution path, and the two solutions agree to within `r sci(max(res$genlasso$max_abs_diff_sn, 1e-16))` points in every county. Reaching the selected $\lambda$ takes genlasso `r round(tm[["genlasso"]])` seconds and sparsenal `r one(tm[["path_min"]])` seconds. genlasso computes the solution at each of the `r big(res$genlasso$steps)` steps of its path, and sparsenal at `r f$fused$index[["min"]]` values of $\lambda$. The complete fused lasso analysis, including the choice of $\lambda$, takes `r round(tm[["cv"]])` seconds in sparsenal.
+
+<details>
+<summary>Tuning, sensitivity analyses and software</summary>
+
+```{r detail-checks, include = FALSE}
+g <- nc[nc$method == "genmcp", ]
+stopifnot(nc$cold_certified, nc$path_certified, g$relative_gap > 0, g$relative_gap < 0.01,
+          f$weighted$certified == f$weighted$nlambda,
+          all(sapply(names(bd), function(k) abs(res$border_no_la[[k]]$mean_abs[1] - bd[[k]]$mean_abs[1]) < 0.15)))
+```
+
+**Choice of $\lambda$.** With one observation in each county, counties cannot be held out in the usual way. The response is instead split, with added noise, into `r res$meta$K` parts that are independent when the errors are Gaussian, and each part is predicted from the others ([Hyperparameter tuning](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html)). The noise standard deviation is estimated from the differences between neighbors (`r round(f$fused$sigma, 2)` points, close to the median published standard error of `r round(median(d$se_change), 2)`). Errors that are correlated between counties tend to make the selected $\lambda$ too small, which may explain part of the many small steps in the fused lasso fit.
+
+**Held-out counties.** In each fold, the held-out counties are given a weight of $10^{-6}$ (weights must be positive), so that their fitted values are determined by the rest of the map. Both penalties are fit at the same `r length(unique(cu$lambda))` values of $\lambda$, and every fit passes the check of the optimality conditions. The number of regions is the average over the ten folds. This analysis assesses the fits and was not used to choose $\lambda$.
+
+**Other fits.** The same ordering of the three kinds of border holds for the fused lasso with $\lambda$ selected by Stein's unbiased risk estimate, for a fused lasso weighted by the published standard errors, and for the generalized TWIN penalty. Louisiana expanded Medicaid during 2016 and is coded as not expanded; excluding its borders changes the mean jump at policy borders by at most `r sprintf("%.2f", max(sapply(names(bd), function(k) abs(res$border_no_la[[k]]$mean_abs[1] - bd[[k]]$mean_abs[1]))))` points.
+
+**Stationary points.** The generalized MCP fit is reached by decreasing $\lambda$ from the fit with a single region. Starting instead from zero at the selected $\lambda$ gives a different stationary point, with an objective `r round(100 * g$relative_gap, 2)` percent lower, so the fit shown is not a global minimizer.
+
+**Software.** Times are from one core of an `r res$meta$cpu` with `r res$meta$R`, sparsenal `r res$meta$versions[["sparsenal"]]` and genlasso `r res$meta$versions[["genlasso"]]`. The analysis code is in `analysis/county/`.
+
+</details>
+
+```{r scripts, echo=FALSE, results="asis"}
+cat("```{=html}", "<script>", readLines("js/slider.js"), "</script>", "```", sep = "\n")
+```

@@ -1,0 +1,40 @@
+Concrete Compressive Strength: source and preparation
+
+Creator: I-Cheng Yeh.
+Source: UCI Machine Learning Repository, dataset 165.
+Dataset citation: Yeh, I. (1998). Concrete Compressive Strength [Dataset].
+https://doi.org/10.24432/C5PK67
+Source page: https://archive.ics.uci.edu/dataset/165/concrete+compressive+strength
+Archive: https://archive.ics.uci.edu/static/public/165/concrete+compressive+strength.zip
+Retrieved October 22, 2026 (America/Chicago).
+Archive SHA-256: dad85d14de8aee4e07479daa774e6b569a313715b71a3b92c95a07cf91c2c9a7
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0),
+https://creativecommons.org/licenses/by/4.0/
+This dataset retains its CC BY 4.0 license; the package's software license
+does not replace it. The original donor notice and documentation are retained
+in concrete-strength-original-readme.txt. Credit Prof. I-Cheng Yeh and:
+Yeh, I.-C. (1998). Modeling of strength of high-performance concrete using
+artificial neural networks. Cement and Concrete Research, 28(12), 1797-1808.
+https://doi.org/10.1016/S0008-8846(98)00165-3
+
+The source describes laboratory-measured strength. Seven ingredient amounts
+are in kg/m^3 of mixture, age is in days, and compressive strength is in MPa.
+The present UCI archive contains 1030 records. The paper describes a 727-record
+analysis after its filtering; the package does not claim those rows are
+identical to the current UCI archive.
+
+Changes: column names shortened; 25 exact duplicate records removed, leaving
+1005 records; original row_id retained. No scaling or outcome transformation.
+recipe identifies each exact seven-ingredient vector, excluding age. There
+are 428 such formulations. Metadata columns role and fold encode the frozen
+illustrative split, generated with set.seed(2026102201): 604 selection rows
+from 256 recipes, one inference row from each of 86 other recipes, and 207
+test rows from 86 other recipes. The 108 unused records from reserved inference
+recipes are marked inference_unused and never recycled into fitting or testing.
+Three selection folds keep recipes together. Source/laboratory IDs are absent.
+Equal recipe vectors identify formulation repeats, not laboratory provenance.
+
+Preparation: vignettes/assets/prepare-concrete.R downloads the raw source and
+reconstructs this CSV using readxl. The compiled vignette reads the bundled
+CSV and requires no network access.

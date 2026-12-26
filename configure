@@ -1,0 +1,136 @@
+#!/bin/sh
+
+# Rcpp::stop() uses C++ exceptions. On macOS an extension built with
+# libstdc++ cannot safely cross the Rcpp boundary if the installed Rcpp
+# extension uses libc++ (and vice versa). Check the active compiler's C++
+# standard-library headers against Rcpp's linked runtime before compiling the
+# package. This is intentionally a macOS-only guard; Rcpp and R handle the
+# compiler/runtime choice on other platforms. Only a confirmed mismatch stops
+# the install; when either runtime cannot be identified, the check warns and
+# lets the build continue.
+
+set -eu
+
+if [ "$(uname -s 2>/dev/null || true)" != Darwin ]; then
+  exit 0
+fi
+
+if [ -n "${R_HOME:-}" ] && [ -x "$R_HOME/bin/R" ] && [ -x "$R_HOME/bin/Rscript" ]; then
+  R_BIN=$R_HOME/bin/R
+  R_SCRIPT=$R_HOME/bin/Rscript
+else
+  R_BIN=${R:-R}
+  R_SCRIPT=${RSCRIPT:-Rscript}
+fi
+
+config_value() {
+  (unset R_HOME; "$R_BIN" CMD config "$1") 2>/dev/null
+}
+
+run_rscript() {
+  (unset R_HOME; "$R_SCRIPT" "$@")
+}
+
+skip_check() {
+  echo "configure: warning: $1" >&2
+  echo "configure: warning: skipping the macOS C++ runtime check for Rcpp." >&2
+  exit 0
+}
+
+cxx17=$(config_value CXX17 || true)
+cxx17std=$(config_value CXX17STD || true)
+cxx17flags=$(config_value CXX17FLAGS || true)
+if [ -z "$cxx17" ]; then
+  skip_check "could not read the active CXX17 from R CMD config"
+fi
+
+# Ask the selected compiler which C++ standard-library headers it actually
+# uses. In particular, do not infer the runtime from the executable's name:
+# a compiler named g++ may be an alias for clang++.
+compiler_macros=$(printf '#include <string>\n' | {
+  set -f
+  set -- $cxx17 $cxx17std $cxx17flags -dM -E -x c++ -
+  "$@"
+} 2>/dev/null) || {
+  skip_check "unable to identify the C++ runtime selected by CXX17"
+}
+
+compiler_libcxx=no
+compiler_libstdcxx=no
+if printf '%s\n' "$compiler_macros" | grep -q '_LIBCPP_VERSION'; then
+  compiler_libcxx=yes
+fi
+if printf '%s\n' "$compiler_macros" | grep -q '__GLIBCXX__'; then
+  compiler_libstdcxx=yes
+fi
+
+if [ "$compiler_libcxx" = yes ] && [ "$compiler_libstdcxx" = no ]; then
+  compiler_runtime=libc++
+elif [ "$compiler_libstdcxx" = yes ] && [ "$compiler_libcxx" = no ]; then
+  compiler_runtime=libstdc++
+else
+  skip_check "CXX17 ($cxx17 $cxx17std $cxx17flags) uses an unknown or ambiguous C++ standard library"
+fi
+
+rcpp_so=$(run_rscript --vanilla -e \
+  'cat(system.file("libs", paste0("Rcpp", .Platform$dynlib.ext), package="Rcpp"))' \
+  2>/dev/null || true)
+if [ -z "$rcpp_so" ] || [ ! -f "$rcpp_so" ]; then
+  skip_check "could not locate the installed Rcpp shared library"
+fi
+if ! command -v otool >/dev/null 2>&1; then
+  skip_check "otool is not available to inspect Rcpp's C++ runtime"
+fi
+rcpp_links=$(otool -L "$rcpp_so" 2>/dev/null || true)
+rcpp_libcxx=no
+rcpp_libstdcxx=no
+if printf '%s\n' "$rcpp_links" | grep -Eq 'libc\+\+(\.1)?\.dylib'; then
+  rcpp_libcxx=yes
+fi
+if printf '%s\n' "$rcpp_links" | grep -Eq 'libstdc\+\+(\.6)?\.dylib'; then
+  rcpp_libstdcxx=yes
+fi
+
+if [ "$rcpp_libcxx" = yes ] && [ "$rcpp_libstdcxx" = no ]; then
+  rcpp_runtime=libc++
+elif [ "$rcpp_libstdcxx" = yes ] && [ "$rcpp_libcxx" = no ]; then
+  rcpp_runtime=libstdc++
+else
+  skip_check "could not identify one C++ runtime linked by Rcpp ($rcpp_so)"
+fi
+
+if [ "$compiler_runtime" != "$rcpp_runtime" ]; then
+  sed 's/^  //' >&2 <<EOF
+configure: error: incompatible macOS C++ runtimes for Rcpp native exceptions.
+  Active CXX17 uses: $compiler_runtime
+  Installed Rcpp links: $rcpp_runtime
+  CXX17: $cxx17 $cxx17std $cxx17flags
+
+An Rcpp::stop() call can abort the R process with this mismatch. Use a
+one-command Makevars override that selects the same runtime as Rcpp. For the
+common Apple R/Rcpp libc++ setup, from the package source directory run:
+
+  cat > /tmp/sparsenal-compatible-Makevars <<'MAKEVARS'
+  CXX = /usr/bin/clang++
+  CXX11 = /usr/bin/clang++
+  CXX14 = /usr/bin/clang++
+  CXX17 = /usr/bin/clang++
+  CXX20 = /usr/bin/clang++
+  CXXFLAGS = -O2 -g -Wall
+  CXX11FLAGS = -O2 -g -Wall
+  CXX14FLAGS = -O2 -g -Wall
+  CXX17FLAGS = -O2 -g -Wall
+  CXX20FLAGS = -O2 -g -Wall
+  LDFLAGS =
+  MAKEVARS
+  R_MAKEVARS_USER=/tmp/sparsenal-compatible-Makevars R CMD INSTALL --preclean .
+
+Use an equivalent compiler/runtime pairing if your Rcpp installation uses
+libstdc++. This package does not require OpenMP, so the override omits the
+incompatible global OpenMP flags. No global compiler settings need to change.
+EOF
+  exit 1
+fi
+
+echo "configure: CXX17 and Rcpp both use $rcpp_runtime; native exception ABI check passed."
+exit 0

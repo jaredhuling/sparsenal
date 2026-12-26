@@ -1,0 +1,124 @@
+---
+title: "House prices and unusual sales"
+description: "A regression for 2,930 house sales in Ames, Iowa, with Huber loss, which limits the influence of sales that do not reflect the market value."
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7.4, fig.height = 5, dpi = 130, message = FALSE, warning = FALSE)
+source("../_style.R")
+source("../../analysis/_common.R")
+source("_article.R")
+library(sparsenal)
+result <- read_results("ames", "summary")
+```
+
+The price of a house can usually be predicted from its size, age, location and condition. Some houses, however, are sold for much less or more than their market value, for example after a foreclosure, between members of a family, or before they are completed. With squared-error loss, a few such sales can change the predictions for all other houses. Huber loss is quadratic for small residuals and linear for large ones, so that the influence of each sale is limited. We fit both to the `r format(result$n, big.mark = ",")` sales in Ames, Iowa, from 2006 to 2010, and use the recorded circumstances of each sale only to evaluate the results.
+
+| Section | Content |
+|:-----------------|:-------------------------------------------------|
+| [Unusual sales](#sales) | Sales with a large residual, and their recorded circumstances |
+| [Model and code](#model) | Huber loss with a group penalty |
+| [Prediction](#prediction) | Errors for normal sales, compared with squared-error loss |
+| [Limitations](#limitations) | Interpretation of large residuals |
+
+```{r button, echo=FALSE}
+article_button()
+```
+
+## Unusual sales {#sales}
+
+```{r figure, fold="Code for the figure", eval=has_pkg("ggplot2"), fig.cap="Price and prediction with Huber loss for each sale. Red triangles: sales recorded as not normal. Gray circles: the other sales. Dashed lines: three robust standard deviations of the residuals above and below the prediction. Labeled: three sales that are described as outliers in the publication of the data."}
+library(ggplot2)
+houses <- read.csv("data/ames/ames.csv.gz")
+sales <- data.frame(price = houses$Sale_Price / 1000, area = houses$Gr_Liv_Area, usual = houses$Sale_Condition == "Normal")
+sales$predicted <- exp(log(houses$Sale_Price) - result$residual[, "huber"]) / 1000
+band <- exp(3 * result$scale[["huber"]])
+named <- subset(sales, area > 4000 & houses$Sale_Condition == "Partial" & price < 200)
+red <- "#B3261E"
+ggplot(sales[order(!sales$usual), ], aes(predicted, price)) +
+  geom_abline(linewidth = 0.5, color = "grey40") +
+  geom_abline(intercept = c(-1, 1) * log10(band), linetype = 2, linewidth = 0.4, color = "grey40") +
+  geom_point(data = subset(sales, usual), color = "grey70", size = 0.8) +
+  geom_point(data = subset(sales, !usual), color = red, size = 1.4, shape = 2, stroke = 0.6) +
+  geom_text(data = named, aes(label = paste0(format(area, big.mark = ","), " sq ft")), vjust = c(-1, 2, -1)[rank(named$predicted)], size = 3.6, color = "grey15") +
+  scale_x_log10(breaks = c(50, 100, 200, 400, 800), expand = expansion(mult = c(0.03, 0.08))) +
+  scale_y_log10(breaks = c(12.5, 25, 50, 100, 200, 400, 800), labels = function(v) format(v, drop0trailing = TRUE, trim = TRUE)) +
+  labs(x = "Predicted price (thousands of dollars)", y = "Price (thousands of dollars)") + theme_sn(13)
+```
+
+```{r checks, include=FALSE}
+z <- abs(result$residual[, "huber"]) / result$scale[["huber"]]
+flagged <- z > 3
+usual <- result$condition == "Normal"
+rank_of_named <- sort(rank(-z)[as.integer(rownames(named))])
+pc <- function(v) round(100 * v)
+held <- result$held_out
+share <- function(k, m = "huber") held[k, m] / held[k, "n"]
+stopifnot(nrow(named) == 3, max(rank_of_named) <= 5, mean(!usual[flagged]) > 0.5, mean(!usual) < 0.2, sum(result$large) == 5,
+          share("Abnorml") > 0.22, share("Normal") < 0.035, share("Abnorml") > share("Abnorml", "squared"),
+          mean(result$residual[flagged & result$condition == "Abnorml", "huber"] < 0) > 0.8)
+```
+
+A residual is called large if it exceeds three robust standard deviations of the residuals. There are `r sum(flagged)` such sales. The records describe `r pc(mean(!usual[flagged]))` percent of them as not normal, compared with `r pc(mean(!usual))` percent of all sales. The three labeled houses were partial sales, whose prices do not reflect the market value according to the publication of the data ([De Cock, 2011](https://doi.org/10.1080/10691898.2011.11889627)). They are among the five largest residuals.
+
+The next table is based on sales that were not used in the fit, from `r nrow(result$rmse)` random splits of the data.
+
+```{r shares, fold="Code for the table"}
+kinds <- c(Normal = "Normal", Abnorml = "Abnormal: foreclosure, short sale or trade", Partial = "Partial: not completed at the last assessment",
+           Family = "Between members of a family", Alloca = "Two linked properties", AdjLand = "Purchase of adjoining land")
+knitr::kable(data.frame(kinds, as.integer(table(result$condition)[names(kinds)]), sprintf("%.0f%%", 100 * held[names(kinds), "huber"] / held[names(kinds), "n"])),
+             row.names = FALSE, align = "lrr", col.names = c("Recorded condition of the sale", "Sales", "Large residuals"),
+             caption = "Percentage of held-out sales with a large residual, by the recorded condition of the sale.")
+```
+
+About one in four abnormal sales has a large residual, and in most of them the price is lower than predicted. Among normal sales, `r pc(share("Normal"))` percent have one.
+
+## Model and code {#model}
+
+Let $y_i$ be the logarithm of the price of sale $i$, and let $\beta_g$ be the coefficients of characteristic $g$ of the house. We minimize
+$$\sum_i H_\delta\Big(y_i-\alpha-\sum_g x_{ig}^\top\beta_g\Big) + \lambda\sum_g \sqrt{p_g}\,\lVert\beta_g\rVert_2,\qquad
+H_\delta(r)=\begin{cases} r^2/2, & \lvert r\rvert\le\delta,\\ \delta\lvert r\rvert-\delta^2/2, & \lvert r\rvert>\delta.\end{cases}$$
+The derivative of $H_\delta$ is at most $\delta$ in absolute value, which limits the influence of a sale. The threshold $\delta$ is `r 1.345` times a robust estimate of the standard deviation of the errors. There are `r result$characteristics` characteristics. A categorical one, such as the neighborhood, has $p_g$ indicator variables, which the group penalty removes from the model or includes together. In total there are `r result$columns` columns, with levels of fewer than 30 sales combined.
+
+```{r code, eval=FALSE}
+houses <- read.csv("data/ames/ames.csv.gz")
+design <- house_design(houses)        # columns x and the characteristic to which each column belongs
+fit <- cv_robust(design$x, log(houses$Sale_Price), penalty = "group", groups = design$group)
+
+residual <- log(houses$Sale_Price) - predict(fit, design$x)
+large <- abs(residual) > 3 * mad(residual)
+```
+
+```{r design, fold="Code for the columns", eval=FALSE, code=readLines("../../analysis/ames/design.R")}
+```
+
+The function `cv_robust()` standardizes the columns, estimates $\delta$ and chooses $\lambda$ by cross-validation. The recorded condition and type of the sale are not among the characteristics. The analysis takes about `r ceiling(result$seconds_full[["huber"]])` seconds.
+
+## Prediction {#prediction}
+
+We predict the prices of normal sales, for which the price is close to the market value. In each random split, two thirds of all sales are used for the fit. For comparison, squared-error loss is also fitted after two kinds of preparation that use additional knowledge. In the first one, the five houses with more than 4,000 square feet are removed, as recommended in the publication of the data. In the second one, only sales recorded as normal are used.
+
+```{r table, fold="Code for the table"}
+rows <- c(huber = "Huber loss, all sales", squared = "Squared-error loss, all sales", no_large = "Squared-error loss, without five large houses",
+          normal_only = "Squared-error loss, normal sales only")
+better <- sapply(names(rows), function(m) if (m == "huber") "" else paste(sum(result$rmse[, "huber"] < result$rmse[, m]), "of", nrow(result$rmse)))
+knitr::kable(data.frame(rows, sprintf("%.1f%%", 100 * colMeans(result$rmse[, names(rows)])), sprintf("%.1f%%", 100 * colMeans(result$mae[, names(rows)])), better),
+             row.names = FALSE, align = "lrrr", col.names = c("Fit", "Root mean squared error", "Mean absolute error", "Splits with a smaller error for Huber loss"),
+             caption = "Errors for the logarithm of the price of held-out normal sales, times 100, which are approximately errors in percent of the price.")
+```
+
+```{r table-checks, include=FALSE}
+m <- colMeans(result$rmse); n <- nrow(result$rmse)
+stopifnot(sum(result$rmse[, "huber"] < result$rmse[, "squared"]) >= 0.9 * n, m[["huber"]] < m[["no_large"]], abs(m[["huber"]] / m[["normal_only"]] - 1) < 0.03,
+          m[["huber_mcp"]] < m[["squared_mcp"]])
+```
+
+Huber loss has a smaller error than squared-error loss in nearly all splits, and also when the five large houses are removed first. Its error is close to that of a fit for which the unusual sales are known and removed. With the group MCP in place of the group lasso, the error is `r one(100 * m[["huber_mcp"]])` percent with Huber loss and `r one(100 * m[["squared_mcp"]])` percent with squared-error loss.
+
+## Limitations {#limitations}
+
+A large residual does not show that a sale was unusual, since the characteristics do not describe a house completely. Conversely, most of the sales recorded as abnormal have a price close to the prediction. Huber loss limits the influence of an unusual price. It does not protect in the same way against unusual characteristics, and a house with extreme values of these can still have a large influence on the coefficients. The penalty has a small role in this example, because the number of sales is much larger than the number of columns, and `r result$groups_full[["huber"]]` of the `r result$characteristics` characteristics are selected. There are no intervals for coefficients with Huber loss in the package.
+
+```{r scripts, echo=FALSE}
+article_script()
+```

@@ -1,0 +1,108 @@
+---
+title: "Lung function in NHANES"
+description: "Selection among 55 candidate predictors of lung function in 6,365 female participants of NHANES, with nonlinear effects and intervals from an independent sample."
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7.6, fig.height = 5.4, dpi = 120, message = FALSE, warning = FALSE)
+source("../_style.R")
+source("../../analysis/_common.R")
+source("_article.R")
+library(sparsenal)
+result <- read_results("spirometry", "summary")
+meta <- result$meta
+people <- read.csv("data/spirometry/spirometry.csv")
+```
+
+The volume of air that a person can exhale in one second (FEV1) depends on age and height, and possibly on many other characteristics. Which of `r meta$p` measurements are associated with it, and which of the associations are nonlinear? We use `r format(meta$n, big.mark = ",")` female participants of the National Health and Nutrition Examination Survey (NHANES), aged 12 to 79. Each measurement has a smooth effect, represented by a small group of coefficients, and a group penalty removes the entire effects of most measurements.
+
+| Section | Content |
+|:-----------------|:-------------------------------------------------|
+| [Estimated effects](#effects) | Four largest effects with simultaneous bands |
+| [Model and code](#model) | Splines, group penalties and samples |
+| [Selection](#selection) | Permuted predictors, repeated splits and prediction |
+| [Limitations](#limitations) | Interpretation of the effects and bands |
+
+```{r button, echo=FALSE}
+article_button()
+```
+
+## Estimated effects {#effects}
+
+```{r figure, fold="Code for the figure", eval=has_pkg("ggplot2"), fig.cap="Effects on log FEV1 of the four predictors with the largest effects, estimated in the inference sample. The bands have a simultaneous level of 95 percent for all selected effects. A difference of 0.1 is about 10 percent of FEV1."}
+library(ggplot2)
+labels <- c(RIDAGEYR = "Age (years)", BMXHT = "Standing height (cm)", log10_cotinine = "Serum cotinine (log10 ng/mL)", LBXGH = "Glycohemoglobin (%)")
+curves <- subset(result$bands$curve, term %in% names(labels))
+curves$panel <- factor(labels[curves$term], labels)
+ggplot(curves, aes(x)) +
+  geom_hline(yintercept = 0, color = "grey75", linewidth = 0.4) +
+  geom_ribbon(aes(ymin = sim_lower, ymax = sim_upper), fill = sn_tint("group_mcp", 0.25)) +
+  geom_line(aes(y = estimate), color = sn_color("group_mcp"), linewidth = 0.9) +
+  facet_wrap(~panel, scales = "free", strip.position = "bottom") +
+  labs(x = NULL, y = "Effect on log FEV1") + theme_sn(13)
+```
+
+```{r checks, include=FALSE}
+mcp <- result$fits$group_mcp
+tests <- result$inference$group_mcp
+p_of <- function(t) tests$tests$p_holm[tests$tests$test == t]
+age <- subset(curves, term == "RIDAGEYR"); at <- function(a) approx(age$x, age$estimate, a)$y
+peak <- age$x[which.max(age$estimate)]
+smoke <- subset(curves, term == "log10_cotinine")
+stopifnot(length(mcp$kept) == 16, setequal(tests$nonlinear_holm, c("RIDAGEYR", "BMXBMI", "LBXGH")), length(tests$whole_holm) == 10,
+          peak > 18, peak < 30, at(79) < at(60), all(diff(subset(curves, term == "BMXHT")$estimate) > 0),
+          p_of("BMXHT:nonlinear") > 0.5, p_of("log10_cotinine:nonlinear") > 0.5, all(names(labels) %in% tests$whole_holm))
+```
+
+The model selects `r length(mcp$kept)` of the `r meta$p` measurements. FEV1 is highest at an age of about `r round(peak)` years and decreases by about `r round(100 * (1 - exp((at(75) - at(35)) / 40)), 1)` percent per year between 35 and 75. It increases with height, and it is lower for participants with a high concentration of cotinine, a marker of exposure to tobacco smoke, and of glycohemoglobin, a measure of average blood glucose. In the inference sample, `r length(tests$whole_holm)` of the `r length(mcp$kept)` effects differ from zero after adjustment for multiple tests. Three of them are nonlinear, those of age, body mass index and glycohemoglobin. The effect of height on the logarithm of FEV1 is close to linear, which agrees with the reference equations used in clinical practice ([Quanjer et al., 2012](https://doi.org/10.1183/09031936.00080312)).
+
+## Model and code {#model}
+
+The model for the logarithm of FEV1 is $y_i = \alpha + \sum_g f_g(x_{ig}) + \varepsilon_i$, where $f_g(x)=\Phi_g(x)^\top\beta_g$ is a natural cubic spline of measurement $g$, scaled so that $\lVert\beta_g\rVert_2$ is the standard deviation of the effect. We minimize
+$$\frac{1}{2n}\sum_i\Big(y_i-\alpha-\sum_g f_g(x_{ig})\Big)^2 + \sum_g p(\lVert\beta_g\rVert_2;\lambda),$$
+with the group minimax concave penalty $p$, for which large effects are not shrunk. If $\beta_g=0$, measurement $g$ is not in the model. The function `fit_additive()` constructs the splines and chooses $\lambda$ and the number of knots by cross-validation.
+
+```{r fit, eval=FALSE}
+people <- read.csv("data/spirometry/spirometry.csv")
+candidates <- read.csv("data/spirometry/spirometry-codebook.csv")$variable
+training <- subset(people, role != "test")
+fit <- fit_additive(reformulate(candidates, response = "log_fev1"), training, penalty = "mcp",
+                    selection_rows = which(training$role == "selection"), foldid = training$fold[training$role == "selection"],
+                    interior = c(3, 7, 15), lambda_fraction = exp(seq(0, log(0.01), length.out = 12)))
+infer(fit)         # tests from the other rows, which were not used for the selection
+```
+
+The data are from the survey cycles 2007 to 2012 ([National Center for Health Statistics](https://wwwn.cdc.gov/nchs/nhanes/)), restricted to measurements of FEV1 of high quality. The participants were divided at random into three samples. The predictors were selected with `r format(meta$n_selection, big.mark = ",")` participants, the effects in the figure and their tests were computed with another `r format(meta$n_inference, big.mark = ",")`, and the remaining `r format(meta$n_test, big.mark = ",")` were used for the errors of prediction. The tests are therefore not affected by the selection.
+
+## Selection {#selection}
+
+A comparison of penalties is of interest because most of the candidate measurements are correlated, and it is not known which of them have an effect. We added randomly permuted copies of `r meta$n_placebo_cols` measurements to the data, `r meta$n_placebo` times. The permuted copies have no effect, and a method should not select them.
+
+```{r table, fold="Code for the table"}
+rows <- c(group_mcp = "Group MCP", group_lasso = "Group lasso", linear_lasso = "Lasso with linear effects", mgcv = "Smooth effects without selection (mgcv)")
+permuted <- sapply(names(rows), function(m) { v <- result$placebo$placebo_retained[result$placebo$method == m]; if (length(v)) sprintf("%.0f%%", 100 * mean(v) / meta$n_placebo_cols) else "" })
+again <- sapply(names(rows), function(m) { v <- result$stability$kept[result$stability$method == m]; if (length(v)) paste(range(v), collapse = " to ") else "" })
+scores <- result$scores[match(names(rows), result$scores$method), ]
+knitr::kable(data.frame(rows, scores$kept, again, permuted, sprintf("%.1f", 1000 * scores$mse)), row.names = FALSE, align = "lrrrr",
+             col.names = c("Method", "Selected", "Selected, other splits", "Permuted copies selected", "Error x 1000"),
+             caption = sprintf("Number of selected measurements of %d, its range over %d other random splits, percentage of permuted copies that were selected, and mean squared error for log FEV1 in the test sample.", meta$p, meta$n_stab))
+```
+
+```{r table-checks, include=FALSE}
+share <- function(m) mean(result$placebo$placebo_retained[result$placebo$method == m]) / meta$n_placebo_cols
+mse <- setNames(result$scores$mse, result$scores$method)
+states <- subset(result$stability_states, method == "group_mcp")
+always <- names(which(tapply(states$state != "absent", states$term, mean) == 1))
+stopifnot(share("group_mcp") < 0.06, share("group_lasso") > 0.3, mse[["group_mcp"]] > mse[["group_lasso"]], mse[["group_mcp"]] < mse[["linear_lasso"]],
+          mse[["group_mcp"]] / min(mse) < 1.05, setequal(always, c("RIDAGEYR", "BMXHT", "BMXLEG", "log10_cotinine", "LBXGH", "LBXHGB", "LBXEOPCT", "LBXSC3SI")))
+```
+
+The group MCP selects `r round(100 * share("group_mcp"))` percent of the permuted copies and the group lasso `r round(100 * share("group_lasso"))` percent. Selection by the group lasso is therefore weak evidence of an association, although its error of prediction is `r one(100 * (mse[["group_mcp"]] / mse[["group_lasso"]] - 1))` percent smaller. A linear model has the largest error, because FEV1 increases and then decreases with age. In `r meta$n_stab` other random splits, `r length(always)` measurements were selected by the group MCP each time: age, height, upper leg length, cotinine, glycohemoglobin, hemoglobin, the percentage of eosinophils and bicarbonate. The other measurements vary between splits.
+
+## Limitations {#limitations}
+
+The data are cross-sectional. The effect of age compares participants of different ages and does not describe the change in one person. The survey weights and the clusters of the survey design are not used, so the results describe this sample, and the intervals can be too narrow. Few participants have a glycohemoglobin above 7 percent, and the bands are wide there. The selection depends on the candidate measurements. Race and ethnicity were not included, because their use in equations for lung function is disputed.
+
+```{r scripts, echo=FALSE}
+article_script()
+```

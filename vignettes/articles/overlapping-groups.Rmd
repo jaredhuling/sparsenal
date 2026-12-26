@@ -1,0 +1,743 @@
+---
+title: "Overlapping group penalties"
+description: "Penalties on sets of coefficients that share members: the direct and latent overlapping group lasso and MCP, groups for a given shape, gene sets, interactions, trees, and a comparison with other packages."
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4, dpi = 120, message = FALSE, fig.show = "hold")
+source("../_style.R")
+source("../../analysis/_common.R")
+library(sparsenal)
+options(width = 90)
+rectangle <- read_results("overlapping-groups", "rectangle")
+picture <- read_results("overlapping-groups", "image")
+genes <- read_results("overlapping-groups", "genes")
+concrete <- read_results("overlapping-groups", "concrete")
+speed <- read_results("benchmark", "structured", check_version = FALSE)
+# A chunk with the option `fold` shows its code in a dropdown with this title
+show_source <- knitr::knit_hooks$get("source")
+knitr::knit_hooks$set(source = function(x, options) {
+  out <- show_source(x, options)
+  if (is.null(options$fold)) return(out)
+  paste0("\n\n<details class=\"code\">\n<summary>", options$fold, "</summary>\n\n", out, "\n\n</details>\n\n")
+})
+```
+
+```{css, echo=FALSE, file="js/demo.css"}
+```
+
+The group lasso selects or removes whole sets of predictors, such as the indicators of one factor. In many problems the natural sets share members. A gene can belong to several pathways, a pixel belongs to many patches of an image, and an interaction belongs with each of its two main effects. When groups overlap, a coefficient that is in both a selected and an unselected group can be treated in two ways, and these lead to two penalties with quite different estimates. In one of them the zero coefficients form a union of groups, and in the other the nonzero coefficients do.
+
+This article describes both penalties, how the choice of groups determines the patterns of coefficients that can be selected, and how to fit the models in sparsenal. We assume familiarity with the lasso and with cross-validation. Penalties on differences between coefficients are described in the article on [fusion penalties](fusion.html).
+
+| Section | Content | Example |
+|:-----------------|:-------------------------------------|:---------------------|
+| [Two penalties for overlapping groups](#two-penalties) | Direct and latent penalties; geometry | small vectors |
+| [Groups for a given shape](#shapes) | Relation between groups and patterns | patterns on a grid |
+| [A block of coefficients on a grid](#rectangle) | Comparison of penalties; lasso and MCP | simulated rectangle |
+| [Weights](#weights) | Default weights and the amount of overlap | half-planes of a grid |
+| [Sets of genes](#genes) | Latent groups in a Cox model | simulated survival times |
+| [Main effects and interactions](#interactions) | Selection of interactions with their main effects | strength of concrete |
+| [Trees](#trees) | Nested groups | image denoising |
+| [Choice of a penalty](#choice) | Structures, estimates and limitations of each penalty | |
+| [Other packages](#packages) | Available models and computing times | |
+| [Explicit forms](#forms) | Definition of each penalty | |
+
+The calls that fit the models are shown in the text. The code for the figures, tables and simulated data is in the dropdowns, and the button opens or closes all of them.
+
+```{=html}
+<p><button type="button" id="all-code" class="all-code" aria-expanded="false">Show all code</button></p>
+```
+
+```{r figure-settings, fold="Packages and settings for the figures", eval=has_pkg("ggplot2"), warning=FALSE}
+library(sparsenal)
+library(ggplot2)
+library(patchwork)
+# rectangle, picture, genes, concrete and speed below are saved results of the larger studies,
+# computed by analysis/overlapping-groups/run.R and analysis/benchmark/structured.R in the repository.
+
+colors <- c(lasso = "#0B5394", mcp = "#B3261E")
+navy <- "#0B5394"
+gold <- "#E39A1B"
+plain <- theme_bw(13) +
+  theme(panel.grid.minor = element_blank(), panel.grid.major = element_line(color = "grey93", linewidth = 0.3),
+        panel.border = element_rect(color = "grey75"), strip.background = element_blank(),
+        panel.spacing = unit(14, "pt"), legend.position = "top")
+image <- theme_void(13) +
+  theme(strip.text = element_text(margin = margin(3, 2, 5, 2)), plot.title = element_text(size = 14))
+in_order <- function(x) factor(x, unique(x))
+
+# draws patterns on a grid: `fill` is "nonzero", "zero", "group" or "removed"
+patterns <- function(d) {
+  d$panel <- in_order(d$panel)
+  ggplot(d, aes(column, -row, fill = fill)) +
+    geom_tile(color = "grey80", linewidth = 0.3) + coord_equal() + image +
+    scale_fill_manual(values = c(nonzero = navy, zero = "white", group = gold, removed = "#F3B7B2"), guide = "none")
+}
+```
+
+```{r check-colors, include=FALSE}
+stopifnot(colors["lasso"] == sn_family_colors["lasso"], colors["mcp"] == sn_family_colors["mcp"])
+```
+
+## Two penalties for overlapping groups {#two-penalties}
+
+Let $\beta$ be a vector of coefficients, and let $L(\beta)$ be a loss, for example the residual sum of squares or the negative log-likelihood of a logistic, Poisson or Cox model. Suppose that $G_1, \dots, G_M$ are sets of predictors, and let $\beta_{G}$ denote the coefficients of the predictors in $G$. The *direct* penalty applies the group lasso penalty to these sets as they are,
+
+$$\frac{1}{n}L(\beta) + \lambda\sum_{g=1}^{M} w_g\lVert\beta_{G_g}\rVert_2,$$
+
+with weights $w_g \ge 0$. Because each norm has a corner at zero, some of the vectors $\beta_{G_g}$ are estimated to be exactly zero when $\lambda$ is large enough. A coefficient that belongs to a group with $\beta_{G_g} = 0$ is zero, even if its other groups are important. The coefficients that are zero therefore form a union of groups, apart from zeros that occur by coincidence ([Jenatton, Audibert and Bach, 2011](https://www.jmlr.org/papers/v12/jenatton11b.html)).
+
+The *latent* penalty of [Jacob, Obozinski and Vert (2009)](https://doi.org/10.1145/1553374.1553431) writes $\beta$ as a sum of vectors $v_1, \dots, v_M$, where $v_g$ is zero outside of $G_g$, and penalizes the vectors:
+
+$$\frac{1}{n}L(\beta) + \lambda \min_{v_1 + \dots + v_M = \beta}\ \sum_{g=1}^{M} w_g\lVert v_g\rVert_2.$$
+
+A coefficient that belongs to two groups is divided between them. If one group has $v_g = 0$, the coefficient can still be nonzero through the other group. The nonzero coefficients therefore typically form a union of groups.
+
+The following figure shows the difference for coefficients on a grid. For the direct penalty, the groups are sets of adjacent rows or columns that start at an edge of the grid. For the latent penalty, the groups are patches of size 3 by 3.
+
+```{r two-penalties-figure, fold="Code for the figure", fig.height = 5, fig.cap = "Top: groups that are set to zero by the direct penalty (red) and the remaining coefficients (blue). Bottom: groups that are selected by the latent penalty, one at a time (gold), and the nonzero coefficients (blue)."}
+grid <- expand.grid(row = 1:8, column = 1:8)
+panel <- function(name, fill) data.frame(grid, panel = name, fill = fill)
+top <- grid$row <= 2
+left <- grid$column <= 3
+first <- grid$row %in% 2:4 & grid$column %in% 2:4
+second <- grid$row %in% 5:7 & grid$column %in% 5:7
+direct <- rbind(
+  panel("All coefficients", "nonzero"),
+  panel("Top rows\nset to zero", ifelse(top, "removed", "nonzero")),
+  panel("Left columns\nset to zero", ifelse(left, "removed", ifelse(top, "zero", "nonzero"))),
+  panel("Nonzero\ncoefficients", ifelse(top | left, "zero", "nonzero")))
+latent <- rbind(
+  panel("All coefficients\nequal to zero", "zero"),
+  panel("One patch\nselected", ifelse(first, "group", "zero")),
+  panel("A second patch\nselected", ifelse(second, "group", ifelse(first, "nonzero", "zero"))),
+  panel("Nonzero\ncoefficients", ifelse(first | second, "nonzero", "zero")))
+(patterns(direct) + facet_wrap(~panel, nrow = 1) + labs(title = "Direct penalty")) /
+  (patterns(latent) + facet_wrap(~panel, nrow = 1) + labs(title = "Latent penalty"))
+```
+
+The table evaluates the penalties at $\beta = (0, 0, 3, 4)$ with $w_g = 1$. The coefficient $\beta_3 = 3$ belongs to the groups $\{2,3\}$ and $\{3,4\}$. The direct penalty includes it in both, whereas in the latent penalty the smallest total is attained when all of it is assigned to $\{3,4\}$.
+
+| Penalty | Form | Value at $(0,0,3,4)$ |
+|:---|:---|:---|
+| Lasso | $\lvert\beta_1\rvert+\lvert\beta_2\rvert+\lvert\beta_3\rvert+\lvert\beta_4\rvert$ | $0+0+3+4=7$ |
+| Group lasso, groups $\{1,2\},\{3,4\}$ | $\sqrt{\beta_1^2+\beta_2^2}+\sqrt{\beta_3^2+\beta_4^2}$ | $0+5=5$ |
+| Direct, groups $\{1,2\},\{2,3\},\{3,4\}$ | $\sqrt{\beta_1^2+\beta_2^2}+\sqrt{\beta_2^2+\beta_3^2}+\sqrt{\beta_3^2+\beta_4^2}$ | $0+3+5=8$ |
+| Latent, same groups | $\min\{\lVert v_1\rVert_2+\lVert v_2\rVert_2+\lVert v_3\rVert_2\}$ with $v_1+v_2+v_3=\beta$ | $0+0+5=5$ |
+
+```{r check-values, include=FALSE}
+b <- c(0, 0, 3, 4)
+direct_value <- sum(sapply(list(1:2, 2:3, 3:4), function(g) sqrt(sum(b[g]^2))))
+# v1 = (b1, s), v2 = (b2 - s, t), v3 = (b3 - t, b4)
+latent_value <- optim(c(0.3, 1), function(u) sqrt(b[1]^2 + u[1]^2 + 1e-14) + sqrt((b[2] - u[1])^2 + u[2]^2 + 1e-14) +
+                        sqrt((b[3] - u[2])^2 + b[4]^2), control = list(reltol = 1e-12, maxit = 5000))$value
+stopifnot(direct_value == 8, abs(latent_value - 5) < 1e-4)
+```
+
+### Geometry with three coefficients {#geometry}
+
+The patterns can also be seen from the set of coefficient vectors whose penalty is at most one. When the predictors are orthonormal, the penalized estimate is the point of this set closest to the least squares estimate, up to the relation between the bound and $\lambda$. The closest point is often on an edge or at a corner, and these are the points at which some coefficients are zero.
+
+```{=html}
+<div id="demo-geo"></div>
+```
+
+*Dragging the figure rotates it, and the sliders move the least squares estimate. The shaded sphere is centered at the least squares estimate and touches the region at the penalized estimate, and the dashed line joins the two. The button projects 2,000 least squares estimates with random directions and reports which coefficients are nonzero.*
+
+At the starting position the least squares estimate is $(0.2, 0.3, 1.4)$. The lasso and the direct penalty select only $\beta_3$, whereas the latent penalty selects $\beta_2$ and $\beta_3$, which form a group. The random projections show the possible patterns. With the direct penalty and the groups $\{1,2\}$ and $\{2,3\}$, the projections with zeros have either $\beta_1$ or $\beta_3$ as the only nonzero coefficient, because the zeros must be one of the two groups. With the latent penalty, the projections with zeros have nonzero coefficients in exactly one group.
+
+## Groups for a given shape {#shapes}
+
+The groups can be chosen to allow a particular set of patterns. For coefficients on a grid, [Jenatton, Audibert and Bach (2011, Section 3.5)](https://www.jmlr.org/papers/v12/jenatton11b.html) take as groups all half-planes with horizontal and vertical boundaries. Removing such half-planes leaves a rectangle, so the direct penalty selects rectangles. Half-planes with diagonal boundaries allow shapes with up to eight sides. With the latent penalty, small patches can be combined into regions of many shapes.
+
+```{r shapes-figure, fold="Code for the figure", fig.height = 5.4, fig.width = 7.4, fig.cap = "Examples of groups (gold) and of patterns of nonzero coefficients that they allow (blue). The first two rows use the direct penalty and the third uses the latent penalty. The rows of a grid do not overlap, so in the last row the two penalties are the same."}
+grid <- expand.grid(row = 1:10, column = 1:10)
+i <- grid$column
+j <- grid$row
+octagon <- function(ci, cj, side, corner)
+  abs(i - ci) <= side & abs(j - cj) <= side & abs(i - ci) + abs(j - cj) <= corner
+example <- function(shape, group1, group2, pattern1, pattern2, pattern3)
+  data.frame(grid, shape,
+    panel = rep(c("One\ngroup", "Another\ngroup", "Possible\npattern", "Possible\npattern ", "Possible\npattern  "), each = 100),
+    fill = c(ifelse(c(group1, group2), "group", "zero"),
+             ifelse(c(pattern1, pattern2, pattern3), "nonzero", "zero")))
+shapes <- rbind(
+  example("Half-planes,\ndirect", j <= 3, i >= 8, i %in% 3:8 & j %in% 3:5, i %in% 2:4 & j %in% 2:9, i %in% 5:9 & j %in% 5:9),
+  example("Diagonal half-planes\nadded, direct", i + j <= 6, i - j >= 5, octagon(5, 5, 4, 4), octagon(5, 6, 3, 4),
+          i + j >= 7 & i <= 7 & j <= 7),
+  example("Patches,\nlatent", i %in% 2:4 & j %in% 2:4, i %in% 6:8 & j %in% 5:7,
+          (i %in% 2:4 & j %in% 2:4) | (i %in% 7:9 & j %in% 6:8),
+          (i %in% 3:8 & j %in% 4:6) | (i %in% 6:8 & j %in% 4:9),
+          (i %in% 1:3 & j %in% 7:9) | (i %in% 4:6 & j %in% 4:6) | (i %in% 7:9 & j %in% 1:3)),
+  example("Rows,\neither", j == 3, j == 7, j == 3, j %in% c(2, 7), j %in% c(4, 5, 9)))
+shapes$shape <- in_order(shapes$shape)
+patterns(shapes) + facet_grid(shape ~ panel, switch = "y") +
+  theme(strip.text.y.left = element_text(angle = 0, hjust = 1))
+```
+
+The same groups can give very different patterns under the two penalties. In the following exercise, the groups are the nine rows and the nine columns of a grid. One of the two patterns can arise from the direct penalty, and the other from the latent penalty.
+
+```{r exercise-figure, fold="Code for the figure", fig.height = 2.9, fig.cap = "Left: two of the 18 groups (gold). Middle and right: two patterns of nonzero coefficients (blue)."}
+grid <- expand.grid(row = 1:9, column = 1:9)
+exercise <- rbind(
+  data.frame(grid, panel = "A row and a column", fill = ifelse(grid$row == 3 | grid$column == 6, "group", "zero")),
+  data.frame(grid, panel = "Pattern A", fill = ifelse(grid$row %in% c(3, 7) & grid$column %in% c(2, 5, 6), "nonzero", "zero")),
+  data.frame(grid, panel = "Pattern B", fill = ifelse(grid$row == 3 | grid$column == 6, "nonzero", "zero")))
+patterns(exercise) + facet_wrap(~panel)
+```
+
+<details>
+<summary>Answer</summary>
+<p>Pattern A arises from the direct penalty. When some rows and columns are set to zero, the coefficients at the intersections of the remaining rows and columns are left. Pattern B arises from the latent penalty, with one row and one column selected.</p>
+</details>
+
+## A block of coefficients on a grid {#rectangle}
+
+We first compare the penalties in a simulation in which the pattern is known. There are 144 independent standard normal predictors, whose coefficients are arranged on a 12 by 12 grid. The coefficients equal one inside a rectangle with 5 rows and 7 columns and zero elsewhere, and the standard deviation of the noise is one.
+
+```{r rectangle-data, fold="Code for the simulated data"}
+n <- 200
+grid <- expand.grid(row = 1:12, column = 1:12)
+truth <- as.numeric(grid$row %in% 4:8 & grid$column %in% 3:9)
+set.seed(937841023)
+x <- matrix(rnorm(n * 144), n)
+y <- drop(x %*% truth) + rnorm(n)
+fold <- sample(rep_len(1:5, n))
+```
+
+The groups are lists of column numbers (or names). For the direct penalty we use the 44 half-planes, and for the latent penalty the 100 patches of size 3 by 3.
+
+```{r rectangle-groups}
+half_planes <- c(lapply(1:11, function(i) which(grid$row <= i)),
+                 lapply(2:12, function(i) which(grid$row >= i)),
+                 lapply(1:11, function(i) which(grid$column <= i)),
+                 lapply(2:12, function(i) which(grid$column >= i)))
+corners <- expand.grid(i = 1:10, j = 1:10)
+patches <- lapply(1:100, function(g)
+  which(grid$row %in% (corners$i[g] + 0:2) & grid$column %in% (corners$j[g] + 0:2)))
+```
+
+The argument `overlap` of `group()` selects the penalty, with the latent penalty as the default. The argument `penalty = "mcp"` replaces the norm by the minimax concave penalty (MCP) of the norm, described below.
+
+```{r rectangle-fits}
+direct <- cv.sparsenal(x, y, terms = group(half_planes, weights = rep(1, 44), overlap = "direct"),
+                       foldid = fold)
+direct_mcp <- cv.sparsenal(x, y, terms = group(half_planes, weights = rep(1, 44), overlap = "direct"),
+                           penalty = "mcp", foldid = fold)
+latent <- cv.sparsenal(x, y, terms = group(patches), foldid = fold)
+latent_mcp <- cv.sparsenal(x, y, terms = group(patches), penalty = "mcp", foldid = fold)
+table(selected = coef(direct_mcp)[-1] != 0, truth = truth != 0)
+```
+
+```{r check-rectangle, include=FALSE}
+fits <- list(direct_lasso = direct, direct_mcp = direct_mcp, latent_lasso = latent, latent_mcp = latent_mcp)
+for (m in names(fits))
+  stopifnot(max(abs(as.numeric(coef(fits[[m]], s = "lambda.min"))[-1] - rectangle$example[[m]]$b)) < 1e-4)
+stopifnot(all((coef(direct_mcp, s = "lambda.min")[-1] != 0) == (truth != 0)))
+```
+
+```{r rectangle-json, echo=FALSE, results="asis", eval=has_pkg("jsonlite")}
+thin <- function(e) {
+  s <- unique(sort(c(round(seq(1, length(e$lambda), length.out = min(40, length(e$lambda)))), e$chosen)))
+  B <- e$beta[, s]
+  list(l = signif(e$lambda[s], 3), best = match(e$chosen, s) - 1,
+       b = lapply(seq_along(s), function(j) round(pmax(-1, pmin(1.3, B[, j])), 2)),
+       z = lapply(seq_along(s), function(j) as.integer(B[, j] != 0)))
+}
+shown <- c(Lasso = "lasso_lasso", MCP = "lasso_mcp", `Direct group lasso` = "direct_lasso", `Direct group MCP` = "direct_mcp",
+           `Latent group lasso` = "latent_lasso", `Latent group MCP` = "latent_mcp")
+json <- list(k = rectangle$k, truth = rectangle$truth, m = lapply(shown, function(m) thin(rectangle$example[[m]])))
+cat('```{=html}\n<div id="demo-rect"></div>\n<script type="application/json" id="rect-data">', jsonlite::toJSON(json, digits = 3), "</script>\n```\n", sep = "")
+```
+
+*Estimates along the path for these data. The slider starts at the value of $\lambda$ with the smallest cross-validation error.*
+
+At this value, the direct group MCP selects exactly the coefficients of the rectangle, and so does the MCP without groups for these data. The lasso also selects all coefficients of the rectangle, together with many others. The latent group MCP selects a union of patches that extends beyond the rectangle. The direct group lasso gives nonzero estimates for all 144 coefficients at each value of $\lambda$ at which any are nonzero. Its shrinkage accumulates over the half-planes, which leaves part of the signal in the residuals, and the inner products of the residuals with the remaining predictors are then too large for any half-plane to be removed.
+
+The MCP was introduced to reduce the shrinkage of large coefficients ([Zhang, 2010](https://doi.org/10.1214/09-AOS729)). For the norm $t = \lVert\beta_G\rVert_2$ of a group, it replaces $\lambda w t$ by
+
+$$p(t;\lambda w) = \begin{cases}\lambda w t - t^2/(2\gamma) & \text{if } t \le \gamma\lambda w,\\ \gamma(\lambda w)^2/2 & \text{if } t > \gamma\lambda w,\end{cases}$$
+
+where $\gamma$ is 3 by default. The derivative decreases to zero as $t$ increases, so a group with a large norm is not shrunk, and a value of $\lambda$ large enough to remove the other groups can be used.
+
+The next figure and table summarize the same comparison for `r max(rectangle$reps$rep)` datasets at each of four sample sizes.
+
+```{r rectangle-figure, fold="Code for the figure", fig.height = 3.3, fig.cap = "Median relative error of the estimated coefficients, which is the norm of the estimation error divided by the norm of the true coefficients."}
+d <- rectangle$reps                            # one row per dataset, method and penalty
+groups <- c(lasso = "No groups", latent = "Latent, patches", direct = "Direct, half-planes")
+shown <- d[d$method %in% names(groups), ]
+shown$panel <- factor(groups[shown$method], groups)
+shown$type <- factor(c(lasso = "lasso", mcp = "MCP")[shown$penalty], c("lasso", "MCP"))
+ggplot(aggregate(error ~ n + panel + type, shown, median), aes(n, error, color = type, shape = type, linetype = type)) +
+  geom_line(linewidth = 0.9) + geom_point(size = 2.6) +
+  scale_shape_manual(values = c(16, 17), name = NULL) + scale_linetype_manual(values = c("solid", "42"), name = NULL) +
+  facet_wrap(~panel) + scale_color_manual(values = setNames(colors, c("lasso", "MCP")), name = NULL) +
+  scale_x_continuous(breaks = c(100, 200, 300)) + expand_limits(y = 0) +
+  labs(x = "observations", y = "relative error") + plain + theme(legend.key.width = unit(2.5, "lines"))
+```
+
+```{r rectangle-table, fold="Code for the table"}
+median_of <- function(v, m, p, n) median(d[d$method == m & d$penalty == p & d$n == n, v])
+exact_of <- function(m, p, n) sum(d$exact[d$method == m & d$penalty == p & d$n == n])
+sizes <- sort(unique(d$n))
+rows <- expand.grid(penalty = c("lasso", "mcp"), method = names(groups), stringsAsFactors = FALSE)
+cell <- function(v) sapply(sizes, function(n) mapply(function(m, p) median_of(v, m, p, n), rows$method, rows$penalty))
+false <- cell("false")
+exact <- sapply(sizes, function(n) mapply(exact_of, rows$method, rows$penalty, n))
+knitr::kable(
+  data.frame(groups[rows$method], c(lasso = "lasso", mcp = "MCP")[rows$penalty], round(false), exact),
+  row.names = FALSE, align = "llrrrrrrrr",
+  col.names = c("Groups", "Penalty", paste("False, n =", sizes), paste("Exact, n =", sizes)),
+  caption = paste("False: median number of selected coefficients outside of the rectangle.",
+                  "Exact: number of datasets in which the selected coefficients are exactly the rectangle."))
+```
+
+```{r check-rectangle-study, include=FALSE}
+stopifnot(all(d$certified), all(d$false[d$method == "direct" & d$penalty == "lasso"] == 109),
+          all(colSums(rectangle$example$direct_lasso$beta != 0) %in% c(0, 144)),
+          median_of("error", "lasso", "mcp", 100) > 0.8, median_of("missed", "lasso", "mcp", 100) == 24,
+          median_of("error", "direct", "mcp", 100) < 0.15,
+          abs(median_of("error", "lasso", "mcp", 200) - median_of("error", "direct", "mcp", 200)) < 0.01,
+          median_of("error", "latent", "mcp", 100) < 0.2)
+```
+
+The groups are most useful when there are fewer observations than predictors. With 100 observations, the MCP without groups misses `r median_of("missed", "lasso", "mcp", 100)` of the 35 coefficients of the rectangle in the median dataset. The direct group MCP misses none in the median dataset, and it selects the rectangle exactly in `r exact_of("direct", "mcp", 100)` of the `r max(d$rep)` datasets. With 200 or more observations, the MCP has the same median error with and without the half-planes, because each coefficient can then be distinguished from zero by itself. The patches do not match the shape of the rectangle exactly, but the latent group MCP also has a small error with 100 observations. The lasso versions select many coefficients outside of the rectangle at each sample size, and the direct group lasso selects all 144 in every dataset.
+
+
+## Weights {#weights}
+
+The weights $w_g$ determine how the penalty is divided among the groups. The default is the square root of the number of columns in the group, as is common for the group lasso without overlap. When groups overlap, the number of groups that contain each coefficient matters as well.
+
+For the direct penalty, the derivative with respect to $\beta_j$ is
+
+$$\lambda\,\beta_j\sum_{g:\, j \in G_g} \frac{w_g}{\lVert\beta_{G_g}\rVert_2},$$
+
+when the norms are not zero, so the shrinkage accumulates over the groups that contain $j$. Each coefficient of the 12 by 12 grid is in 22 of the 44 half-planes. In addition, the half-planes range from 12 to 132 coefficients, and with the default weights the largest have a weight more than three times that of the smallest. The largest half-planes contain nearly all coefficients, so these weights add strong shrinkage without helping to locate the boundary. We used weights equal to one above for this reason.
+
+[Jenatton, Audibert and Bach (2011)](https://www.jmlr.org/papers/v12/jenatton11b.html) instead reduce the weights of single coefficients within a group. In their proposal, a coefficient of a half-plane has weight $0.5^{m}$, where $m$ is the number of smaller half-planes on the same side that contain it. Such weights are specified by multiplying the rows of the matrix from `overlap_group_matrix()`.
+
+```{r weights-code, eval=FALSE}
+overlap <- overlap_group_matrix(half_planes, p = 144)
+# m: for each row of overlap$D, the number of smaller half-planes that contain the coefficient
+adjusted <- Matrix::Diagonal(x = 0.5^m) %*% overlap$D
+cv.sparsenal(x, y, penalty = "groupfusedmcp", D = adjusted, d.groups = overlap$d.groups,
+             group.weights = rep(1, 44), foldid = fold)
+```
+
+```{r weights-m, fold="Code for m", eval=FALSE}
+side <- rep(1:4, each = 11)
+size <- lengths(half_planes)
+m <- unlist(lapply(1:44, function(g) {
+  smaller <- half_planes[side == side[g] & size < size[g]]
+  sapply(half_planes[[g]], function(j) sum(vapply(smaller, function(h) j %in% h, TRUE)))
+}))
+```
+
+```{r weights-table, fold="Code for the table"}
+choices <- c(direct = "One", direct_default = "Square root of the size (default)", direct_adjusted = "Reduced within groups")
+rows <- expand.grid(method = names(choices), penalty = c("lasso", "mcp"), stringsAsFactors = FALSE)
+error <- cell("error")
+exact_weights <- sapply(sizes, function(n) mapply(exact_of, rows$method, rows$penalty, n))
+knitr::kable(
+  data.frame(c(lasso = "lasso", mcp = "MCP")[rows$penalty], choices[rows$method],
+             matrix(sprintf("%.2f", error), nrow(error)), exact_weights),
+  row.names = FALSE, align = "llrrrrrrrr",
+  col.names = c("Penalty", "Weights", paste("Error, n =", sizes), paste("Exact, n =", sizes)),
+  caption = "Direct penalty with half-planes: median relative error and number of datasets in which the rectangle was selected exactly.")
+```
+
+```{r check-weights, include=FALSE}
+stopifnot(median_of("error", "direct_default", "mcp", 100) > 0.5, median_of("error", "direct_default", "mcp", 150) > 0.5,
+          exact_of("direct_adjusted", "mcp", 100) > exact_of("direct", "mcp", 100),
+          all(sapply(c(150, 200, 300), function(n) exact_of("direct_adjusted", "mcp", n) < exact_of("direct", "mcp", n))),
+          all(sapply(sizes, function(n) median_of("error", "direct_adjusted", "lasso", n) < median_of("error", "direct", "lasso", n))))
+```
+
+For the group MCP, the default weights give much larger errors than the other two choices with 100 or 150 observations. The reduced weights give a slightly smaller error for the group lasso at each sample size. For the group MCP they are better than equal weights with 100 observations, but they give fewer exact selections with larger samples. We therefore recommend equal weights as a first choice when large groups contain most of the coefficients, as the half-planes do.
+
+For the latent penalty, the relative size of the weights determines which groups can be selected. If one group is contained in another and its weight is not smaller, the smaller group is selected only together with the larger one ([Obozinski, Jacob and Vert, 2011](https://arxiv.org/abs/1110.0413), Lemma 26). The default weights avoid this, because they increase with the size of the group.
+
+
+## Sets of genes {#genes}
+
+The latent penalty is the usual choice when groups of predictors are expected to act together and a predictor can belong to several of them. Genes and pathways are a common example. Here we simulate the expression of 59 genes in eight sets of ten, where neighboring sets share three genes. The genes in sets 3 and 6 increase the hazard of an event, each with a log hazard ratio of 0.4, and there are `r genes$n` patients.
+
+```{r genes-data, fold="Code for the simulated data"}
+sets <- lapply(0:7, function(i) 7 * i + 1:10)
+names(sets) <- paste("set", 1:8)
+effect <- numeric(59)
+effect[unlist(sets[c(3, 6)])] <- 0.4
+set.seed(346029922)
+expression <- matrix(rnorm(200 * 59), 200, dimnames = list(NULL, paste0("g", 1:59)))
+event <- rexp(200, exp(drop(expression %*% effect)))
+censored <- rexp(200, 0.3)
+survival <- cbind(time = pmin(event, censored), status = as.numeric(event <= censored))
+fold <- sample(rep_len(1:5, 200))
+```
+
+```{r genes-fit}
+gene_fit <- cv.sparsenal(expression, survival, family = "cox", terms = group(sets),
+                         penalty = "mcp", foldid = fold)
+summary(gene_fit, s = "lambda.min")
+```
+
+```{r genes-table, fold="Code for the table"}
+s <- genes$reps                                # one row per dataset and penalty
+key <- paste(s$method, s$penalty)
+rows <- c(`lasso lasso` = "Lasso", `lasso mcp` = "MCP", `direct lasso` = "Direct group lasso", `direct mcp` = "Direct group MCP",
+          `latent lasso` = "Latent group lasso", `latent mcp` = "Latent group MCP")
+middle <- function(v) tapply(s[[v]], key, median)[names(rows)]
+exact <- tapply(s$exact, key, sum)[names(rows)]
+knitr::kable(
+  data.frame(rows, sprintf("%.2f", middle("error")), middle("missed"), middle("false"), exact),
+  row.names = FALSE, align = "lrrrr",
+  col.names = c("Penalty", "Relative error", "Missed genes", "False genes", "Both sets selected exactly"),
+  caption = sprintf(paste("Results for %d datasets with lambda chosen by cross-validation: medians, and the number of",
+                          "datasets in which the selected genes are exactly the 20 genes of the two sets. The relative error",
+                          "is the norm of the estimation error divided by the norm of the true coefficients."), max(s$rep)))
+```
+
+```{r check-genes, include=FALSE}
+stopifnot(max(abs(as.numeric(coef(gene_fit, s = "lambda.min")) - genes$example$latent_mcp)) < 1e-4,
+          which.min(middle("error")) == 6, exact["latent mcp"] > 40, max(exact[1:5]) <= 1, middle("false")["latent lasso"] >= 20)
+```
+
+The latent group MCP selected exactly the two active sets in `r exact["latent mcp"]` of the `r max(s$rep)` datasets. The latent group lasso rarely missed an active gene, but it usually selected additional sets. The value of $\lambda$ with the best prediction is too small to remove all inactive sets, because a larger value would shrink the active ones too much. The direct penalty is not suited to this problem. If set 2 is removed, the three genes that it shares with set 3 are also removed, so the zeros cannot be the inactive sets unless active genes are lost.
+
+The same calls with `family = "binomial"` and `family = "poisson"` fit logistic and Poisson models.
+
+## Main effects and interactions {#interactions}
+
+An interaction is usually included in a regression model only together with both of its main effects. The reason is that a model with the product $x_1x_2$ but without $x_1$ is not preserved when $x_2$ is measured from another origin, because $x_1(x_2 + c) = x_1x_2 + c\,x_1$. Direct overlapping groups can enforce this rule ([Zhao, Rocha and Yu, 2009](https://doi.org/10.1214/07-AOS584)). Each interaction is a group by itself, and each main effect forms a group with all of its interactions. When a main effect is removed, its interactions are therefore removed with it. For three variables the groups are
+
+$$\{x_1, x_1x_2, x_1x_3\},\ \{x_2, x_1x_2, x_2x_3\},\ \{x_3, x_1x_3, x_2x_3\},\ \{x_1x_2\},\ \{x_1x_3\},\ \{x_2x_3\}.$$
+
+The term `hierarchy()` constructs these groups from the notation for interactions in a formula. We use it for the compressive strength of `r format(concrete$n, big.mark = ",")` samples of concrete, with seven quantities in the mixture and the logarithm of the age in days ([Yeh, 1998](https://doi.org/10.1016/S0008-8846%2898%2900165-3)). There are `r concrete$mixtures` distinct mixtures, some of them tested at several ages, and all samples of a mixture are placed in the same fold. The variables are standardized so that their coefficients can be compared.
+
+```{r concrete-data, fold="Code for the data and the folds"}
+file <- read.csv("data/concrete/concrete-strength.csv")
+variables <- c("cement", "slag", "fly_ash", "water", "plasticizer", "coarse", "fine", "log_age")
+names(file)[6:7] <- c("coarse", "fine")
+file$log_age <- log(file$age_days)
+mixture <- as.integer(factor(file$recipe))
+concrete_data <- data.frame(strength = file$strength_mpa, scale(file[variables]))
+set.seed(20261601)
+fold <- sample(rep_len(1:10, max(mixture)))[mixture]
+```
+
+```{r concrete-fit}
+strength <- cv.sparsenal(
+  strength ~ hierarchy((cement + slag + fly_ash + water + plasticizer + coarse + fine + log_age)^2),
+  data = concrete_data, penalty = "mcp", foldid = fold)
+```
+
+```{r concrete-figure, fold="Code for the figure", fig.height = 4.6, fig.width = 7.6, fig.cap = "Left: coefficients at lambda.1se, with main effects on the diagonal and interactions below it. White cells are not selected. Right: estimated strength as a function of the quantity of slag at three ages, with the other variables at their medians."}
+matrix_plot <- plot(strength, term = 1, s = "lambda.1se") + labs(title = NULL, caption = NULL) +
+  theme(legend.position = "none")
+typical <- as.data.frame(lapply(file[variables], median))
+curves <- expand.grid(slag = seq(0, 250, 10), age = c(3, 28, 90))
+new <- typical[rep(1, nrow(curves)), ]
+new$slag <- curves$slag
+new$log_age <- log(curves$age)
+new <- as.data.frame(scale(new, colMeans(file[variables]), sapply(file[variables], sd)))
+curves$strength <- as.numeric(predict(strength, new, s = "lambda.1se"))
+curves$label <- in_order(paste(curves$age, "days"))
+effect_plot <- ggplot(curves, aes(slag, strength, group = label)) +
+  geom_line(color = colors[["mcp"]], linewidth = 0.9) +
+  geom_text(data = subset(curves, slag == 250), aes(label = label), hjust = -0.1, size = 4) +
+  scale_x_continuous(limits = c(0, 320), breaks = c(0, 100, 200)) +
+  labs(x = "slag (kg per cubic meter)", y = "estimated strength (MPa)") + plain
+matrix_plot + effect_plot + plot_layout(widths = c(1.2, 1))
+```
+
+```{r check-concrete, include=FALSE}
+b <- as.numeric(coef(strength, s = "lambda.1se"))[-1]
+names(b) <- rownames(coef(strength, s = "lambda.1se"))[-1]
+main <- b[variables]
+products <- b[setdiff(names(b), variables)]
+chosen <- names(products)[products != 0]
+stopifnot(length(products) == 28, all(main[unique(unlist(strsplit(chosen, ":")))] != 0),
+          "slag:log_age" %in% chosen, products["slag:log_age"] > 0)
+gain <- sapply(c(3, 28, 90), function(a) diff(range(curves$strength[curves$age == a])))
+stopifnot(all(diff(gain) > 0))
+```
+
+At `lambda.1se`, the model has `r sum(main != 0)` of the eight main effects and `r length(chosen)` of the 28 interactions, each with both of its main effects. Slag has a larger estimated effect at later ages. An additional 250 kg per cubic meter is associated with an increase in strength of `r round(gain[1])` MPa at 3 days and `r round(gain[3])` MPa at 90 days.
+
+The following table compares penalties over `r max(concrete$reps$rep)` random splits, with 80 percent of the mixtures used for fitting and the others for prediction.
+
+```{r concrete-table, fold="Code for the table"}
+r <- concrete$reps                             # one row per split, method and choice of lambda
+rows <- c(main = "Main effects, least squares", lasso = "Lasso", hierarchy_lasso = "Hierarchical group lasso",
+          mcp = "MCP", hierarchy_mcp = "Hierarchical group MCP")
+average <- function(v, choice) sapply(names(rows), function(m) mean(r[r$method == m & r$s %in% c("", choice), v]))
+broken <- sapply(names(rows), function(m) sum(r$orphans[r$method == m & r$s == "lambda.1se"] > 0))
+knitr::kable(
+  data.frame(rows, sprintf("%.1f", average("error", "lambda.min")), sprintf("%.1f", average("error", "lambda.1se")),
+             sprintf("%.0f", average("interactions", "lambda.1se")), broken),
+  row.names = FALSE, align = "lrrrr",
+  col.names = c("Method", "Error, lambda.min", "Error, lambda.1se", "Interactions, lambda.1se", "Splits without hierarchy, lambda.1se"),
+  caption = paste("Mean squared prediction error and number of interactions, averaged over the splits, and the number of",
+                  "splits in which an interaction was selected without one of its main effects."))
+```
+
+```{r check-concrete-table, include=FALSE}
+wide <- function(m, s) r$error[r$method == m & r$s == s]
+gap <- wide("lasso", "lambda.min") - wide("hierarchy_lasso", "lambda.min")
+gap_se <- sd(gap) / sqrt(length(gap))
+stopifnot(mean(gap) > 2 * gap_se, broken[c("hierarchy_lasso", "hierarchy_mcp")] == 0, broken["lasso"] == max(r$rep),
+          average("error", "lambda.1se")["lasso"] > 50, average("error", "lambda.min")["hierarchy_mcp"] > average("error", "lambda.min")["hierarchy_lasso"])
+```
+
+At `lambda.1se`, the lasso selected an interaction without one of its main effects in `r if (broken["lasso"] == max(r$rep)) "each split" else paste(broken["lasso"], "splits")`. At `lambda.min`, the hierarchical group lasso has the smallest prediction error. Its advantage over the lasso is small, with a mean difference of `r sprintf("%.1f", mean(gap))` and a standard error of `r sprintf("%.2f", gap_se)`, so the main benefit of the hierarchy in this example is a set of selected terms that remains sensible when a variable is measured from another origin. The interactions reduce the error by about 10 percent relative to main effects alone, and most of the 28 interactions are then selected.
+
+The same rule can be obtained with latent groups. Each main effect is then a group by itself, and each interaction forms a group with its two main effects, for example $\{x_1, x_2, x_1x_2\}$, so that a selected interaction brings both of them into the model. The package [hierNet](https://CRAN.R-project.org/package=hierNet) enforces the rule with constraints on the lasso ([Bien, Taylor and Tibshirani, 2013](https://doi.org/10.1214/13-AOS1096)). The next table compares these methods for the progression of diabetes in 442 patients, with ten variables and their 45 interactions ([Efron, Hastie, Johnstone and Tibshirani, 2004](https://doi.org/10.1214/009053604000000067)).
+
+```{r diabetes-table, fold="Code for the table"}
+diabetes <- read_results("overlap", "summary")$splits
+rows <- c(least_squares = "Main effects, least squares", lasso = "Lasso", direct_desc = "Hierarchical group lasso, direct groups",
+          latent_anc = "Hierarchical group lasso, latent groups", hierNet = "hierNet")
+d <- diabetes[diabetes$method %in% names(rows), ]
+average <- function(v) sapply(names(rows), function(m) mean(d[d$method == m, v]))
+knitr::kable(
+  data.frame(rows, sprintf("%.0f", average("mse")), sprintf("%.0f", average("mains")),
+             ifelse(names(rows) == "least_squares", "0", sprintf("%.0f", average("inters"))),
+             sapply(names(rows), function(m) sum(d$viol_strong[d$method == m] > 0, na.rm = TRUE))),
+  row.names = FALSE, align = "lrrrr",
+  col.names = c("Method", "Error", "Main effects", "Interactions", "Splits without hierarchy"),
+  caption = paste("Mean squared prediction error and number of selected terms at lambda.min, averaged over",
+                  length(unique(d$split)), "random splits, and the number of splits in which an interaction was selected without one of its main effects."))
+```
+
+```{r check-diabetes, include=FALSE}
+e <- average("mse"); v <- tapply(d$viol_strong > 0, d$method, sum)
+stopifnot(diff(range(e)) < 0.03 * min(e), names(which.min(e)) == "direct_desc", average("inters")["latent_anc"] < average("inters")["direct_desc"],
+          v[["direct_desc"]] == 0, v[["latent_anc"]] == 0, v[["hierNet"]] == 0, v[["lasso"]] > 0)
+```
+
+The errors differ by less than 3 percent, and the direct groups have the smallest one. The latent groups select fewer interactions than the direct groups. An interaction can enter through a latent group only together with a contribution to both of its main effects, whereas with direct groups it can be added at a smaller cost once its main effects are selected. The results for hierNet are those of its default settings.
+
+## Trees {#trees}
+
+When predictors form a tree, the group for each node can contain the node and all of its descendants. These groups are nested. With the direct penalty, a node can be nonzero only if its parent is nonzero, so the selected nodes form a tree that begins at the root. In a regression model the groups are given by `hierarchy(tree = branches)`, where `branches` is a list with the columns of each group.
+
+An image is a useful illustration. A square can be divided into four smaller squares, each of these into four again, and so on down to the pixels. In the Haar wavelet basis, each square has three coefficients, which describe contrasts among its four parts. If the image is nearly constant within a square, all coefficients of the square and of the squares inside it are close to zero. A tree-structured penalty removes them together. [Jenatton et al. (2011)](https://www.jmlr.org/papers/v12/jenatton11a.html) use such penalties to denoise natural images.
+
+We add noise with standard deviation 0.25 to an image with 64 by 64 pixels. The transform is orthonormal, so the wavelet coefficients of the noisy image can be penalized without a design matrix (`x = NULL`).
+
+```{r tree-code, eval=FALSE}
+# w: the 4,095 wavelet coefficients; branches: the columns of each square and the squares inside it
+overlap <- overlap_group_matrix(branches, p = length(w))
+sparsenal(NULL, w, penalty = "groupfused", D = overlap$D, d.groups = overlap$d.groups,
+          group.weights = rep(1, length(branches)))         # "groupfusedmcp" for the MCP
+```
+
+```{r tree-data, fold="Code for the image, the wavelet coefficients and all three fits", eval=FALSE}
+k <- 64
+grid <- expand.grid(row = 1:k, column = 1:k)
+u <- (grid$column - (k + 1) / 2) / (0.42 * k)
+v <- (grid$row - (k + 1) / 2) / (0.42 * k)
+face <- matrix(0.15 + 0.85 * (u^2 + v^2 < 1) - 0.7 * ((u + 0.38)^2 + (v + 0.3)^2 < 0.022) -
+  0.7 * ((u - 0.38)^2 + (v + 0.3)^2 < 0.022) - 0.7 * (u^2 + v^2 < 0.5 & u^2 + v^2 > 0.33 & v > 0.12), k)
+set.seed(878911699)
+noisy <- face + matrix(rnorm(k^2, sd = 0.25), k)
+
+# wavelet coefficients: one column of three contrasts per square, large squares first
+forward <- function(M) {
+  out <- NULL
+  while (nrow(M) > 1) {
+    o <- seq(1, nrow(M), 2)
+    a <- M[o, o]; b <- M[o + 1, o]; c <- M[o, o + 1]; d <- M[o + 1, o + 1]
+    out <- cbind(rbind(c(a + b - c - d), c(a - b + c - d), c(a - b - c + d)) / 2, out)
+    M <- as.matrix(a + b + c + d) / 2
+  }
+  list(mean = M[1], w = out)
+}
+transform <- forward(noisy)
+w <- as.numeric(transform$w)
+truth <- as.numeric(forward(face)$w)
+
+# parent of each square, and the squares inside each square
+first <- cumsum(c(0, 4^(0:5)))
+parent <- integer(first[7])
+for (l in 2:6) {
+  a <- expand.grid(row = 1:2^(l - 1), column = 1:2^(l - 1))
+  parent[first[l] + seq_len(nrow(a))] <- first[l - 1] + (ceiling(a$column / 2) - 1) * 2^(l - 2) + ceiling(a$row / 2)
+}
+inside <- as.list(seq_along(parent))
+for (j in rev(seq_along(parent))[-length(parent)]) inside[[parent[j]]] <- c(inside[[parent[j]]], inside[[j]])
+branches <- lapply(inside, function(j) c(rbind(3 * j - 2, 3 * j - 1, 3 * j)))
+
+overlap <- overlap_group_matrix(branches, p = length(w))
+lambda <- exp(seq(log(2), log(0.1), length.out = 40))
+tree <- lapply(c(lasso = "groupfused", mcp = "groupfusedmcp"), function(penalty)
+  sparsenal(NULL, w, penalty = penalty, D = overlap$D, d.groups = overlap$d.groups,
+            group.weights = rep(1, length(branches)), lambda = lambda))
+lasso <- sapply(lambda, function(l) sign(w) * pmax(abs(w) - l, 0))
+best <- function(b) as.numeric(b[, which.min(colSums((as.matrix(b) - truth)^2))])
+estimates <- list(lasso = best(lasso), tree_lasso = best(tree$lasso$beta), tree_mcp = best(tree$mcp$beta))
+```
+
+```{r tree-figure, fold="Code for the figure", fig.height = 4.3, fig.width = 7.6, fig.cap = "Top: noisy image and three estimates. Bottom: true image and the squares with nonzero coefficients. Each selected square is drawn with its division into four parts. The value of lambda has the smallest error, which is known here."}
+k <- picture$k
+grid <- expand.grid(row = 1:k, column = 1:k)
+labels <- c(lasso = "Lasso", tree_lasso = "Tree, group lasso", tree_mcp = "Tree, group MCP")
+pixels <- function(M, title)
+  ggplot(cbind(grid, value = pmin(1.15, pmax(-0.15, c(M)))), aes(column, -row, fill = value)) + geom_raster() +
+    scale_fill_gradient(low = "white", high = navy, limits = c(-0.15, 1.15), guide = "none") +
+    coord_equal() + labs(title = title) + image
+# lines that divide each selected square into four parts
+divisions <- function(on) do.call(rbind, lapply(seq_len(length(picture$first) - 1), function(l) {
+  m <- 2^(l - 1)
+  a <- expand.grid(r = 1:m, c = 1:m)[on[(picture$first[l] + 1):picture$first[l + 1]], ]
+  s <- k / m
+  x <- (a$c - 1) * s + 0.5
+  y <- -(a$r - 1) * s - 0.5
+  rbind(data.frame(x = x, xend = x + s, y = y - s / 2, yend = y - s / 2),
+        data.frame(x = x + s / 2, xend = x + s / 2, y = y, yend = y - s))
+}))
+squares <- function(m)
+  ggplot(divisions(picture$example$selected[[m]])) +
+    geom_segment(aes(x = x, xend = xend, y = y, yend = yend), color = "grey25", linewidth = 0.2) +
+    annotate("rect", xmin = 0.5, xmax = k + 0.5, ymin = -k - 0.5, ymax = -0.5, fill = NA, color = "grey25", linewidth = 0.3) +
+    coord_equal() + labs(title = sprintf("%d squares", sum(picture$example$selected[[m]]))) + image
+wrap_plots(c(list(pixels(picture$example$noisy, "Noisy image")),
+             lapply(names(labels), function(m) pixels(picture$example$estimate[[m]], labels[[m]])),
+             list(pixels(picture$image, "True image")), lapply(names(labels), squares)), nrow = 2)
+```
+
+```{r tree-table, fold="Code for the table"}
+t <- picture$reps                              # one row per noisy image and method
+middle <- function(v) tapply(t[[v]], t$method, median)[names(labels)]
+knitr::kable(
+  data.frame(labels, sprintf("%.4f", middle("mse")), round(middle("nodes")), round(middle("orphans")), sprintf("%.1f", middle("time"))),
+  row.names = FALSE, align = "lrrrr",
+  col.names = c("Penalty", "Mean squared error", "Selected squares", "Squares without their parent", "Seconds"),
+  caption = sprintf(paste("Medians over %d noisy images, for the value of lambda with the smallest error.",
+                          "There are %s squares. The mean squared error of the noisy image is %.4f."),
+                    max(t$rep), format(picture$nodes, big.mark = ","), 0.25^2))
+```
+
+```{r check-tree, include=FALSE}
+e <- tapply(t$mse, list(t$rep, t$method), mean)
+stopifnot(all(t$certified), all(e[, "tree_lasso"] < e[, "lasso"]), all(e[, "tree_mcp"] < e[, "tree_lasso"]),
+          middle("orphans")[2:3] == 0, middle("nodes")["tree_mcp"] < middle("nodes")["lasso"], middle("nodes")["tree_lasso"] > middle("nodes")["lasso"])
+```
+
+Both tree-structured estimates had a smaller error than the lasso for each of the `r max(t$rep)` noisy images. About a quarter of the squares selected by the lasso had a parent equal to zero, and most of these are in areas where the image is constant. The tree-structured group lasso does not select isolated squares, but at the value of $\lambda$ with the smallest error it selected more squares than the lasso. A coefficient of a small square belongs to the groups of all squares that contain it, so its shrinkage accumulates, and a small $\lambda$ is needed to limit it. The group MCP does not shrink large groups, and it had the smallest error with about half as many squares as the lasso.
+
+## Choice of a penalty {#choice}
+
+| Structure | Call | Estimate | Limitation |
+|:---|:---|:---|:---|
+| Sets of predictors that act together | `group(sets)` | union of selected sets | columns are repeated in each of their sets, which increases computation |
+| Patterns with a known shape | `group(sets, overlap = "direct")` | what remains after sets are removed | groups must be constructed for the shape; shrinkage accumulates over groups |
+| Interactions with main effects | `hierarchy((a + b + c)^2)` | interactions only with both main effects | interactions of two variables only |
+| Tree | `hierarchy(tree = branches)` | nodes only with their parents | depends on the relevance of the tree |
+| Sets, and single predictors within them | `group(sets)` with `lasso()` for the same columns | selected sets with some zeros | additional shrinkage of the selected coefficients |
+
+The choice between the two penalties depends on the role of the groups. The latent penalty is appropriate when the groups are sets of predictors that should be selected, and the direct penalty is appropriate when they are sets that should be removed.
+
+The lasso versions are convex, so their solutions do not depend on a starting value, and they are a good first choice when prediction is the main purpose. The MCP versions shrink large groups less. In most of the examples above they selected fewer predictors without an effect, but they missed more predictors when the groups did not match the structure of the coefficients. They can have several local minima, and a path can change abruptly between two values of $\lambda$. The cross-validation errors of both can be compared with the same folds.
+
+## Other packages {#packages}
+
+| Package | Overlapping groups | Models | Nonconvex versions |
+|:---|:---|:---|:---|
+| sparsenal | direct, latent, interactions, trees | linear, logistic, Poisson, Cox | MCP |
+| [vennLasso](https://CRAN.R-project.org/package=vennLasso) | direct | linear, logistic, Cox | no |
+| [MLGL](https://CRAN.R-project.org/package=MLGL) | latent | linear, logistic | no |
+| [grpCox](https://CRAN.R-project.org/package=grpCox) | latent | Cox | MCP, SCAD |
+| [hierNet](https://CRAN.R-project.org/package=hierNet) | interactions, by constraints | linear, logistic | no |
+| [glinternet](https://CRAN.R-project.org/package=glinternet) | interactions | linear, logistic | no |
+
+Packages for groups without overlap, such as [adelie](https://CRAN.R-project.org/package=adelie), [grpreg](https://CRAN.R-project.org/package=grpreg), [gglasso](https://CRAN.R-project.org/package=gglasso) and [sparsegl](https://CRAN.R-project.org/package=sparsegl), can also fit the latent penalty after the shared columns are repeated by the user. The figure compares computing times for groups of 20 predictors in which neighboring groups share 10, with 30 values of $\lambda$ and one thread. The times are medians over simulated datasets, 20 for the direct penalty with 2,000 predictors, where they vary most, and five for each other problem. For the latent penalty, the other packages were given the design with repeated columns.
+
+```{r speed-example, fold="Code to time one comparison (direct penalty, 200 observations, five datasets)", eval=FALSE}
+n <- 200
+p <- 2000
+groups <- lapply(seq(1, p - 19, by = 10), function(s) s:(s + 19))
+overlap <- overlap_group_matrix(groups, p)
+active <- unique(unlist(groups[c(1, 3, length(groups) %/% 2)]))
+seconds <- sapply(1:5, function(r) {
+  set.seed(20261224 + r)
+  x <- matrix(rnorm(n * p), n)
+  x <- sweep(x, 2, colMeans(x))
+  x <- sweep(x, 2, sqrt(colMeans(x^2)), "/")
+  signal <- drop(x[, active] %*% rnorm(length(active)))
+  y <- 1.7 * signal / sd(signal) + rnorm(n)
+  y <- y - mean(y)
+  ours <- system.time(
+    fit <- sparsenal(x, y, penalty = "groupfused", D = overlap$D, d.groups = overlap$d.groups,
+                     nlambda = 30, lambda.min.ratio = 0.1))
+  other <- system.time(
+    vennLasso::oglasso(x, y, group = groups, lambda = fit$lambda / n, intercept = FALSE, standardize = FALSE))
+  c(sparsenal = ours[["elapsed"]], vennLasso = other[["elapsed"]])
+})
+apply(seconds, 1, median)
+```
+
+```{r speed-figure, fold="Code for the figure", fig.width = 7.4, fig.height = 4.8, fig.cap = "Seconds for 30 values of lambda, with the default tolerance of each package. Points are medians over the datasets, and lines join the smallest and largest times."}
+problems <- c("overlap_direct_tall", "overlap_latent_tall", "overlap_direct_wide", "overlap_latent_wide",
+              "overlap_direct_logistic", "overlap_latent_logistic")
+packages <- c("sparsenal", "vennLasso", "adelie", "gglasso", "sparsegl")
+times <- subset(speed$table, problem %in% problems & finished)   # one row per problem and package
+name <- c(direct = "Direct", latent = "Latent")[sub("overlap_([a-z]*)_.*", "\\1", times$problem)]
+times$panel <- paste0(name, ifelse(grepl("logistic", times$problem), ", logistic", ", linear"), "\n", times$size)
+times$panel <- factor(times$panel, unique(times$panel[order(match(times$problem, problems))]))
+times$solver <- factor(times$solver, rev(packages))
+ggplot(times, aes(seconds, solver, color = solver == "sparsenal")) +
+  geom_segment(aes(x = low, xend = high, yend = solver), linewidth = 0.8) +
+  geom_point(size = 2.6) +
+  geom_text(aes(x = high * 1.25, label = ifelse(seconds < 1, sprintf("%.2g", seconds), sprintf("%.1f", seconds))),
+            hjust = 0, size = 3.4) +
+  facet_wrap(~panel, ncol = 2, scales = "free_y") +
+  scale_x_log10(limits = c(0.008, 60), breaks = 10^(-2:1), labels = c("0.01", "0.1", "1", "10")) +
+  scale_color_manual(values = c("grey45", colors[["lasso"]]), guide = "none") +
+  labs(x = "seconds", y = NULL) + plain
+```
+
+```{r check-speed, include=FALSE}
+sec <- function(p, s) times$seconds[times$problem == p & times$solver == s]
+ratio <- function(p) sec(p, "vennLasso") / sec(p, "sparsenal")
+span <- times[times$problem == "overlap_direct_wide" & times$solver == "sparsenal", c("low", "high")]
+stopifnot(nrow(times) == 18, all(times$excess < 1e-3), ratio("overlap_direct_wide") > 2, ratio("overlap_direct_logistic") > 10,
+          ratio("overlap_direct_tall") < 1, sec("overlap_direct_tall", "sparsenal") < 0.1, all(sapply(c("overlap_latent_tall", "overlap_latent_wide"), function(p) sec(p, "adelie") == min(times$seconds[times$problem == p]))),
+          abs(log(sec("overlap_latent_logistic", "adelie") / sec("overlap_latent_logistic", "sparsenal"))) < log(1.25),
+          all(sapply(grep("latent", problems, value = TRUE), function(p) sec(p, "sparsenal") < min(sec(p, "gglasso"), sec(p, "sparsegl")))),
+          all(times$excess[times$solver == "sparsenal"] < 1e-12))
+```
+
+For the direct penalty and a linear model, vennLasso is faster when there are many more observations than predictors, although both packages take less than 0.1 seconds. With 2,000 predictors, sparsenal is `r round(ratio("overlap_direct_wide"))` times as fast in the median dataset, and its times range from `r sprintf("%.1f", span[["low"]])` to `r sprintf("%.1f", span[["high"]])` seconds. For logistic regression it is `r round(ratio("overlap_direct_logistic"))` times as fast. For the latent penalty, the problem is a group lasso with repeated columns, for which several packages are fast. adelie is the fastest for the two linear models, and adelie and sparsenal take similar times for logistic regression. sparsenal is faster than gglasso and sparsegl in all three comparisons. The solutions of sparsenal had the smallest objective, up to rounding, and the objectives of the other packages at their default tolerances exceeded it by at most `r sprintf("%.2f", 100 * max(times$excess))` percent.
+
+## Explicit forms {#forms}
+
+In the table, $s_j$ is the standard deviation of predictor $j$, $u_j = s_j\beta_j$ is its coefficient on the standardized scale, and $u_G$ contains the elements of $u$ in $G$. The penalties are applied to $u$ unless `standardize = FALSE`.
+
+| Penalty | Definition | Term |
+|:---|:---|:---|
+| Group lasso without overlap | $\lambda\sum_g w_g\lVert u_{G_g}\rVert_2$ | `group(sets)` |
+| Latent overlapping group lasso | $\lambda\min_{\sum_g v_g = u}\sum_g w_g\lVert v_g\rVert_2$ | `group(sets)` |
+| Direct overlapping group lasso | $\lambda\sum_g w_g\lVert u_{G_g}\rVert_2$ | `group(sets, overlap = "direct")` |
+| Interactions of $x_1,\dots,x_q$ | $\lambda\sum_{j}w_j\lVert(u_j, u_{j1},\dots,u_{jq})\rVert_2 + \lambda w_0\sum_{j<k}\lvert u_{jk}\rvert$ | `hierarchy((x1 + x2 + x3)^2)` |
+| Tree | $\lambda\sum_{j}w_j\lVert(u_j, u_{\text{descendants of }j})\rVert_2$ | `hierarchy(tree = branches)` |
+| Overlapping groups with sparsity | $\lambda\sum_g w_g\lVert u_{G_g}\rVert_2+\lambda\sum_j\lvert u_j\rvert$ | `list(group(sets, overlap = "direct"), lasso(1:p))` |
+
+In the fourth row, $u_{jk}$ is the coefficient of $x_jx_k$, and the vector contains the products of $x_j$ with the other variables. The default weights are the square root of the number of columns in each group. In `hierarchy()`, and in `group()` with `overlap = "direct"`, they are multiplied by one constant that accounts for the overlap ($w_0$ is this constant), which matters only in models with other terms. The MCP versions replace each term $\lambda w t$ by $p(t;\lambda w)$. For the latent MCP the minimum is taken over the sum of the terms $p(\lVert v_g\rVert_2;\lambda w_g)$. Details are in `?penalty_terms` and `?formula_terms`.
+
+## References
+
+- Bien, J., Taylor, J. and Tibshirani, R. (2013). A lasso for hierarchical interactions. *The Annals of Statistics*, 41(3), 1111 to 1141.
+- Efron, B., Hastie, T., Johnstone, I. and Tibshirani, R. (2004). Least angle regression. *The Annals of Statistics*, 32(2), 407 to 499.
+- Jacob, L., Obozinski, G. and Vert, J.-P. (2009). Group lasso with overlap and graph lasso. *Proceedings of the 26th Annual International Conference on Machine Learning*, 433 to 440.
+- Jenatton, R., Audibert, J.-Y. and Bach, F. (2011). Structured variable selection with sparsity-inducing norms. *Journal of Machine Learning Research*, 12, 2777 to 2824.
+- Jenatton, R., Mairal, J., Obozinski, G. and Bach, F. (2011). Proximal methods for hierarchical sparse coding. *Journal of Machine Learning Research*, 12, 2297 to 2334.
+- Obozinski, G., Jacob, L. and Vert, J.-P. (2011). Group lasso with overlaps: the latent group lasso approach. [arXiv:1110.0413](https://arxiv.org/abs/1110.0413).
+- Yeh, I.-C. (1998). Modeling of strength of high-performance concrete using artificial neural networks. *Cement and Concrete Research*, 28(12), 1797 to 1808.
+- Zhang, C.-H. (2010). Nearly unbiased variable selection under minimax concave penalty. *The Annals of Statistics*, 38(2), 894 to 942.
+- Zhao, P., Rocha, G. and Yu, B. (2009). The composite absolute penalties family for grouped and hierarchical variable selection. *The Annals of Statistics*, 37(6A), 3468 to 3497.
+
+```{r scripts, echo=FALSE, results="asis"}
+cat("```{=html}", "<script>", readLines("js/geometry.js"), readLines("js/slider.js"), "</script>", "```", sep = "\n")
+```

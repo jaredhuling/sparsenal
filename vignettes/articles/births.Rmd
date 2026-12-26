@@ -1,0 +1,200 @@
+---
+title: "Births by calendar day"
+description: "A smooth curve over the year and effects of single days, estimated together from the daily numbers of births in the United States."
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7.4, fig.height = 4.6, dpi = 120, message = FALSE)
+source("../_style.R")
+source("../../analysis/_common.R")
+library(sparsenal)
+result <- read_results("births", "summary")
+do.call(knitr::read_chunk, list("../../analysis/births/calendar.R", labels = "calendar"))
+# A chunk with the option `fold` shows its code in a dropdown with this title
+show_source <- knitr::knit_hooks$get("source")
+knitr::knit_hooks$set(source = function(x, options) {
+  out <- show_source(x, options)
+  if (is.null(options$fold)) return(out)
+  paste0("\n\n<details class=\"code\">\n<summary>", options$fold, "</summary>\n\n", out, "\n\n</details>\n\n")
+})
+```
+
+```{css, echo=FALSE, file="js/demo.css"}
+```
+
+On which days of the year are fewer or more children born than the season and the day of the week predict? We answer this question with the numbers of births in the United States on each day from 2000 to 2009. The model has a smooth curve over the calendar year and an effect for each calendar day. With the penalty, most of these effects are estimated as exactly zero, and the remaining days are the answer.
+
+| Section | Content |
+|:-----------------|:-------------------------------------------------|
+| [Selected days](#days) | Estimated curve and effects of single days |
+| [Data and model](#model) | Variables, penalty and formula |
+| [Other periods](#periods) | The same model for 1994 to 1999 and 2010 to 2014 |
+| [Prediction](#prediction) | Comparison with other models of the calendar |
+| [Limitations](#limitations) | Interpretation of the selected days |
+
+The call that fits the model is shown in the text, and the remaining code is in the dropdowns.
+
+```{=html}
+<p><button type="button" id="all-code" class="all-code" aria-expanded="false">Show all code</button></p>
+```
+
+## Selected days {#days}
+
+```{r data, fold="Packages, data and calendar variables", warning=FALSE, eval=has_pkg("ggplot2") && has_pkg("patchwork")}
+library(sparsenal)
+library(ggplot2)
+library(patchwork)
+births <- read.csv("data/births/births.csv")
+births$date <- as.Date(births$date)
+
+<<calendar>>
+
+births <- add_calendar(births)
+training <- subset(births, date >= "2000-01-01" & date <= "2009-12-31")
+training$year <- droplevels(training$year)
+```
+
+```{r checks, include=FALSE}
+estimate <- result$estimates$mcp$lambda.1se
+stopifnot(nrow(training) == result$n[["train"]], result$certified)
+# the stored estimates are those of the call shown in the text, at the stored values of lambda
+again <- sparsenal(log(births) ~ fuse(season, order = 2) + lasso(day, weekend_day, holiday) + lasso(year, weekday, multiplier = 0),
+                   data = training, penalty = "mcp", lambda = result$lambda)
+b <- as.matrix(coef(again))[, length(result$lambda)]
+on <- names(which(estimate$day != 0))
+stopifnot(max(abs(b[paste0("day", on)] - estimate$day[on])) < 1e-5, sum(b[grepl("^day", names(b))] != 0) == length(on))
+percent <- function(x) 100 * (exp(x) - 1)
+pc <- function(x, digits = 0) sprintf(paste0("%.", digits, "f"), abs(percent(x)))
+large <- names(which(abs(estimate$day) > log(1.05)))
+```
+
+```{r main-figure, fold="Code for the figure", fig.width = 9, fig.height = 5, fig.cap = "Births on each calendar day in percent of the average over the year, after removal of the effects of the year and of the weekday, and the days around the turn of the year enlarged. Gray: average of each day over the ten years, for dates that fall on Monday to Friday. Red: estimates of the penalized model, a curve and the effects of single days. Open circles: estimate for a date that falls on a weekend, where it differs by more than 5 percent."}
+estimate <- result$estimates$mcp$lambda.1se
+center <- mean(estimate$season)
+relative <- function(x) 100 * (exp(x) - 1)
+d <- data.frame(k = 1:366, name = days, curve = estimate$season - center, day = estimate$day, weekend = estimate$weekend)
+d$average <- result$day_means - mean(result$day_means - d$curve - d$day)
+red <- "#B3261E"
+at <- function(day) match(day, days)
+
+panel <- function(from, to, labels, breaks, axis, size) {
+  d <- d[from:to, ]
+  large <- subset(d, abs(day) > log(1.05))
+  text <- data.frame(name = names(labels), k = at(names(labels)), side = labels)
+  text$y <- relative((d$curve + d$day)[match(text$k, d$k)])
+  ggplot(d, aes(k)) +
+    geom_hline(yintercept = 0, color = "grey80", linewidth = 0.4) +
+    geom_point(aes(y = relative(average)), color = "grey70", size = 0.9 * size) +
+    geom_segment(data = large, aes(xend = k, y = relative(curve), yend = relative(curve + day)), color = red, linewidth = 0.5) +
+    geom_line(aes(y = relative(curve)), color = red, linewidth = 1) +
+    geom_point(data = subset(d, day != 0 & abs(day) <= log(1.05)), aes(y = relative(curve + day)), color = red, size = 0.9 * size) +
+    geom_point(data = large, aes(y = relative(curve + day)), color = red, size = 2) +
+    geom_point(data = subset(d, abs(weekend) > log(1.05)), aes(y = relative(curve + day + weekend)), color = red, fill = "white", shape = 21, size = 2) +
+    geom_text(data = text, aes(y = y, label = name, hjust = ifelse(side == "left", 1.2, -0.2)), size = 3.7, color = "grey20") +
+    scale_x_continuous(breaks = at(breaks), labels = axis, expand = expansion(mult = 0.04)) +
+    scale_y_continuous(limits = c(-52, 13)) + labs(x = NULL, y = NULL) + theme_sn(13)
+}
+year <- panel(1, 366, c("Jul 04" = "left", "Jul 05" = "right", "Oct 31" = "left", "Dec 24" = "left", "Dec 25" = "left", "Jan 01" = "right"),
+              paste(c("Mar", "May", "Jul", "Sep", "Nov", "Jan"), "01"), c("Mar", "May", "Jul", "Sep", "Nov", "Jan"), 1)
+turn <- panel(at("Dec 15"), at("Jan 06"), c("Dec 24" = "left", "Dec 25" = "left", "Dec 26" = "right", "Dec 31" = "left", "Jan 01" = "left", "Jan 02" = "right"),
+              c("Dec 15", "Dec 20", "Dec 25", "Jan 01", "Jan 05"), c("Dec 15", "20", "25", "Jan 1", "5"), 1.8)
+year + labs(y = "Difference from the average day (percent)") + turn + plot_layout(widths = c(1.6, 1))
+```
+
+```{r numbers, include=FALSE}
+e <- lapply(result$estimates[c("early", "mcp", "later")], `[[`, "lambda.1se")
+pr <- function(day, digits = 0) pc(estimate$day[[day]], digits)
+pw <- function(day) pc(estimate$day[[day]] + estimate$weekend[[day]])
+thirteenth <- grep(" 13$", days, value = TRUE)
+low <- Reduce(intersect, lapply(e, function(a) names(which(a$day < log(0.98)))))
+high <- Reduce(intersect, lapply(e, function(a) names(which(a$day > log(1.02)))))
+span <- range(percent(estimate$season - mean(estimate$season)))
+stopifnot(identical(names(sort(estimate$day))[1:4], c("Dec 25", "Jan 01", "Dec 24", "Jul 04")), all(estimate$day[thirteenth] <= 0),
+          names(which.max(estimate$season)) == "Aug 29", names(which.min(estimate$season)) == "Apr 10",
+          setequal(low, c("Jul 04", "Jul 05", "Oct 31", "Dec 23", "Dec 24", "Dec 25", "Dec 26", "Jan 01", "Jan 02")),
+          all(abs(result$estimates$mcp$lambda.min$day[estimate$day == 0]) < log(1.02)), all(sapply(e, function(a) a$day[["Nov 11"]]) == 0),
+          setequal(high, c("Jul 07", paste("Dec", c(19:21, 28:30)))))
+```
+
+The curve is lowest in the middle of April and highest at the end of August, `r sprintf("%.0f", -span[1])` percent below and `r sprintf("%.0f", span[2])` percent above the average of the year. The model selects `r sum(estimate$day != 0)` of the 366 days. The largest effects are those of December 25, January 1, December 24 and July 4. On December 25, `r pr("Dec 25")` percent fewer children are born than the curve predicts when the day falls on a weekday, and the numbers are `r pr("Jan 01")` percent for January 1, `r pr("Dec 24")` percent for December 24 and `r pr("Jul 04")` percent for July 4. The effects are smaller when these days fall on a weekend, `r pw("Dec 25")` percent for December 25 and `r pw("Jan 01")` percent for January 1.
+
+The decreases on days next to a holiday, such as January 2, December 26 and July 5, are between `r pr("Jul 05")` and `r pr("Jan 02")` percent. October 31 is not a federal holiday, and its estimate is `r pr("Oct 31")` percent. There are more births than the curve predicts from December 19 to 21 and from December 28 to 30, by `r pr("Dec 19")` to `r pr("Dec 29")` percent. One explanation of this pattern is that inductions and planned cesarean deliveries are scheduled before or after a holiday, but the data do not contain the type of delivery. Among the small effects, `r sum(estimate$day[thirteenth] != 0)` of the 12 days with the number 13 are selected, all with fewer births, by at most `r pc(min(estimate$day[thirteenth]), 1)` percent.
+
+## Data and model {#model}
+
+The data are the daily numbers of births in the United States from 1994 to 2014, published by [FiveThirtyEight](https://github.com/fivethirtyeight/data/tree/master/births) under the [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) license. Those for 1994 to 1999 are from the National Center for Health Statistics and those from 2000 on are from the Social Security Administration. The model is fitted to the `r format(result$n[["train"]], big.mark = ",")` days from 2000 to 2009.
+
+Let $y_t$ be the number of births on day $t$, which is calendar day $d(t)$. The model is
+
+$$\log y_t = \alpha + \text{year}_t + \text{weekday}_t + f_{d(t)} + \delta_{d(t)} + \omega_{d(t)}\,1(t\text{ is on a weekend}) + \text{holiday}_t .$$
+
+The curve $f$ has one value for each of the 366 calendar days, and $\delta_d$ is the effect of day $d$ in addition to the curve. Many deliveries are scheduled for weekdays, and `r sprintf("%.0f", 100 * (1 - mean(tapply(births$births, births$weekday, mean)[c("Sat", "Sun")]) / mean(tapply(births$births, births$weekday, mean)[1:5])))` percent fewer children are born on an average weekend day than on an average weekday. A holiday can therefore have a different effect when it falls on a weekend, and $\omega_d$ is this difference. The last term has one effect for each holiday whose date changes from year to year, such as Thanksgiving.
+
+There are `r format(result$columns, big.mark = ",")` coefficients, and $f$ and $\delta$ are not determined without a penalty, because any change of $f_d$ can be compensated by $\delta_d$. The penalty separates them:
+
+$$\lambda\sum_{d} w_d\,\lvert f_{d+1} - 2f_d + f_{d-1}\rvert \;+\; \lambda\sum_d s_d\lvert\delta_d\rvert \;+\; \lambda\sum_d s'_d\lvert\omega_d\rvert \;+\; \lambda\sum_h s_h\lvert\text{holiday}_h\rvert .$$
+
+The first sum is the penalty of trend filtering. Most second differences of $f$ are estimated to be zero, which gives a curve of a few straight pieces. The other sums are lasso penalties, for which most effects are zero. The factors $s$ are the standard deviations of the indicator variables, and the weights $w_d$ make the first penalty comparable with the others (see `?penalty_terms`). A departure of a single day is represented by one nonzero $\delta_d$, whereas the curve would need changes of slope at three adjacent days. A gradual change over weeks is represented by the curve. The effects of the year and of the weekday are not penalized. In the formula, each part of the model is one term:
+
+```{r fit, eval=FALSE}
+fit <- cv.sparsenal(
+  log(births) ~ fuse(season, order = 2) + lasso(day, weekend_day, holiday) +
+    lasso(year, weekday, multiplier = 0),
+  data = training, penalty = "mcp", foldid = fold, nlambda = 50, lambda.min.ratio = 0.002)
+```
+
+The variables `season` and `day` contain the same 366 calendar days, once as an ordered factor for the curve and once as a factor for the single effects. We use the minimax concave penalty (MCP, `penalty = "mcp"`; [Zhang, 2010](https://arxiv.org/abs/1002.4734)) in place of the absolute value, because it does not shrink large effects such as that of December 25. The calendar year starts on March 1 in this analysis, so that the two ends of the curve are not next to the holidays in December and January. Neighboring days are dependent, so whole months are left out together in the ten folds of the cross-validation, and we report the fit at `lambda.1se`, the largest $\lambda$ with an error within one standard error of the smallest one.
+
+```{r folds, fold="Code for the folds and the estimates", eval=FALSE}
+month <- format(training$date, "%Y-%m")
+set.seed(1064792937)
+training$fold <- sample(rep_len(1:10, length(unique(month))))[match(month, unique(month))]
+
+# estimated effects of the calendar days and holidays, in percent
+effects <- coef(fit, s = "lambda.1se")
+effects <- effects[grepl("^day|^weekend_day|^holiday", rownames(effects)), ]
+round(100 * (exp(effects[effects != 0]) - 1), 1)
+```
+
+## Other periods {#periods}
+
+The model was fitted separately to the `r format(result$n[["early"]], big.mark = ",")` days from 1994 to 1999 and to the `r format(result$n[["later"]], big.mark = ",")` days from 2010 to 2014, with $\lambda$ chosen in each period. The table lists the days whose effect is larger than 2 percent, with the same sign, in all three periods.
+
+```{r periods-table, echo=FALSE}
+signed <- function(v) ifelse(v == 0, "0", sprintf("%+.0f", percent(v)))
+show <- days[days %in% c(low, high)]
+knitr::kable(data.frame(show, sapply(e, function(a) signed(a$day[show])), row.names = NULL), align = "lrrr", col.names = c("Day", "1994 to 1999", "2000 to 2009", "2010 to 2014"),
+             caption = "Effect of the day on the number of births, for dates that fall on a weekday (percent).")
+```
+
+The `r length(low)` days with fewer births are January 1, July 4, December 24 and 25, four days next to them, and October 31. The decreases on January 1, July 4, December 24 and December 25 are larger after 2000 than before. The days with more births are July 7 and two groups of days, before December 24 and before December 31. November 11 (Veterans Day) is also a federal holiday, and it is not selected in any period.
+
+## Prediction {#prediction}
+
+To compare the model with other descriptions of the calendar, we hold the estimated effects of the calendar days and holidays fixed and predict the log number of births in the other two periods. Only the effects of the years and weekdays are estimated again there. The comparison includes a smooth curve without effects of single days, a separate average for each calendar day, and a mixed model with a smooth curve and a random effect of each day, fitted by [mgcv](https://cran.r-project.org/package=mgcv). The last two also have separate effects for weekends.
+
+```{r errors, echo=FALSE}
+z <- result$errors[c("Year and weekday only", "Smooth curve and holidays with a moving date", "Separate mean for each day", "Smooth curve and a random effect of each day", "Lasso, lambda.1se", "MCP, lambda.1se"), c("early", "later")]
+effects <- function(a) sum(a$day != 0) + sum(a$weekend != 0)
+count <- c(0, 0, 732, 732, effects(result$estimates$lasso$lambda.1se), effects(estimate))
+knitr::kable(data.frame(c("Year and weekday only", "Smooth curve and moving holidays", "Average of each day", "Smooth curve and random effects of days", "Curve and selected days, lasso", "Curve and selected days, MCP"), count, sprintf("%.2f", z[, 1]), sprintf("%.2f", z[, 2]), row.names = NULL), align = "lrrr",
+             col.names = c("Description of the calendar", "Effects of single days", "1994 to 1999", "2010 to 2014"),
+             caption = "Number of nonzero effects of single days, including those for weekends, and root mean squared error of the log number of births, times 100, which is approximately an error in percent.")
+stopifnot(z["MCP, lambda.1se", ] > z["Smooth curve and a random effect of each day", ], z["MCP, lambda.1se", ] < 1.1 * z["Smooth curve and a random effect of each day", ], z["Smooth curve and holidays with a moving date", ] > 1.3 * z["MCP, lambda.1se", ])
+```
+
+Models with effects of single days have a much smaller error than a smooth curve. The mixed model predicts best. Its error is `r sprintf("%.0f", 100 * (1 - z[4, 2] / z[6, 2]))` to `r sprintf("%.0f", 100 * (1 - z[4, 1] / z[6, 1]))` percent smaller than that of the MCP, and it has a nonzero effect for each day. The advantage of the penalized model is that it describes the calendar by a curve with `r sum(abs(diff(estimate$season, differences = 2)) > 1e-7)` changes of slope and `r effects(estimate)` effects of single days, with a small loss in accuracy. The cross-validation took `r round(result$seconds[["mcp"]])` seconds for the MCP and `r round(result$seconds[["lasso"]])` seconds for the lasso, and the mixed model took `r round(result$seconds_random)` seconds.
+
+## Limitations {#limitations}
+
+The number of selected days depends on $\lambda$. At `lambda.min`, `r sum(result$estimates$mcp$lambda.min$day != 0)` days are selected, compared with `r sum(estimate$day != 0)` at `lambda.1se`, and all of the additional effects are smaller than 2 percent. The selection of the small effects is therefore uncertain, and the method does not control the number of days that are selected in error. In September many adjacent days are selected with small positive effects, since the increase in births during this month is too short for the curve at this value of $\lambda$.
+
+The separate effects for weekends are based on few dates. Apart from February 29, each calendar day fell on a weekend between two and four times in ten years, so the estimates for weekends are less precise than those for weekdays. They were added to the model after a version without them had been compared in the two other periods, and the errors in the table are therefore not an independent evaluation of this choice. The data are totals for the country, and they do not show which children were born on another day than they would have been otherwise.
+
+## Reference
+
+- Zhang, C.-H. (2010). Nearly unbiased variable selection under minimax concave penalty. *The Annals of Statistics*, 38(2), 894 to 942.
+
+```{r scripts, echo=FALSE, results="asis"}
+cat("```{=html}", "<script>", readLines("js/slider.js"), "</script>", "```", sep = "\n")
+```
