@@ -381,8 +381,10 @@ test_that("cv.sparsenal Cox C index with strata works without survival attached"
     "cv <- cv.sparsenal(x, cbind(time, status), family = 'cox', type.measure = 'C', strata = st, nfolds = 3, nlambda = 5)",
     "stopifnot(all(is.finite(cv$cvm[-1])))",
     "cat('CINDEX_OK\\n')", sep = "; ")
-  out <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", "-e", shQuote(code)),
-                 stdout = TRUE, stderr = TRUE, env = paste0("R_LIBS=", paste(.libPaths(), collapse = ":")))
+  script <- withr::local_tempfile(fileext = ".R")
+  writeLines(code, script)
+  withr::local_envvar(R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep))
+  out <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = TRUE, stderr = TRUE)
   expect_true(any(grepl("CINDEX_OK", out)), info = paste(out, collapse = "\n"))
 })
 

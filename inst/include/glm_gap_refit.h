@@ -94,10 +94,8 @@ inline GlmGapRefit glm_gap_refit(const Eigen::Ref<const MatrixXd>& M,
         }
     }
     MatrixXd H = M.transpose() * (wv.array() / (double)n).matrix().asDiagonal() * M;
-    Eigen::LDLT<MatrixXd> ldlt(H);
-    if (ldlt.info() != Eigen::Success) break;
-    const VectorXd delta = -ldlt.solve(grad);
-    if (!delta.allFinite()) break;
+    VectorXd delta;
+    if (!consistent_solve(H, VectorXd(-grad), delta)) break;
     const VectorXd step = M * delta;
     // A step is accepted when it lowers the objective (loss + lin'delta), or
     // when it halves the score norm. Near the minimizer the decrease of a

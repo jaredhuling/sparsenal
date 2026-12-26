@@ -5,14 +5,6 @@
 cv_core <- function(cv) cv[c("lambda", "cvm", "cvsd", "lambda.min", "lambda.1se",
                              "index", "eligible", "nzero", "fold_diagnostics")]
 
-# R's own reference BLAS accumulates x %*% B column by column; optimized
-# libraries block the inner dimension and agree with it to rounding only.
-reference_blas <- function() grepl("libRblas", extSoftVersion()[["BLAS"]], fixed = TRUE)
-
-expect_same <- function(a, b, ...) {
-  if (reference_blas()) expect_identical(a, b, ...) else expect_equal(a, b, tolerance = 1e-12, ...)
-}
-
 sim_cv <- function(n, p, family = "gaussian", seed_key = "data") {
   set.seed(sum(utf8ToInt(paste0("t34-", seed_key, n, p, family))))
   x <- matrix(rnorm(n * p), n, p) + 0.3 * rnorm(n)
@@ -70,7 +62,7 @@ test_that("threaded folds return exactly the serial result", {
                         threads = 1)
       t2 <- cv.sparsenal(d$x, d$y, family = fam, penalty = pen, foldid = d$foldid, nlambda = 20,
                          threads = 2)
-      expect_identical(cv_core(t2), cv_core(s), info = paste(fam, pen))
+      expect_same_cv(cv_core(t2), cv_core(s), info = paste(fam, pen))
       if (pen == "lasso" && fam != "gaussian")
         expect_gt(t2$workflow_spec$threads[["threaded_calls"]], 0)
     }
@@ -82,7 +74,7 @@ test_that("threaded folds return exactly the serial result", {
     d <- sim_cv(dims[1], dims[2])
     s <- cv.sparsenal(d$x, d$y, foldid = d$foldid, nlambda = 20, threads = 1)
     t2 <- cv.sparsenal(d$x, d$y, foldid = d$foldid, nlambda = 20, threads = 2)
-    expect_identical(cv_core(t2), cv_core(s))
+    expect_same_cv(cv_core(t2), cv_core(s))
     expect_gt(t2$workflow_spec$threads[["threaded_calls"]], 0)
   }
 })
@@ -99,7 +91,7 @@ test_that("threaded folds on sparse designs return exactly the serial result", {
       y <- if (fam == "gaussian") eta + rnorm(n) else rbinom(n, 1, plogis(eta))
       s <- cv.sparsenal(x, y, family = fam, foldid = foldid, nlambda = 20, threads = 1)
       t2 <- cv.sparsenal(x, y, family = fam, foldid = foldid, nlambda = 20, threads = 2)
-      expect_identical(cv_core(t2), cv_core(s), info = paste(fam, n, p))
+      expect_same_cv(cv_core(t2), cv_core(s), info = paste(fam, n, p))
       expect_gt(t2$workflow_spec$threads[["threaded_calls"]], 0)
       expect_identical(t2$workflow_spec$threads[["serial_folds"]], 0L)
     }
@@ -109,7 +101,7 @@ test_that("threaded folds on sparse designs return exactly the serial result", {
       s <- cv.sparsenal(x, y, foldid = foldid, nlambda = 20, threads = 1)
       t2 <- cv.sparsenal(x, y, foldid = foldid, nlambda = 20, threads = 2)
     })
-    expect_identical(cv_core(t2), cv_core(s))
+    expect_same_cv(cv_core(t2), cv_core(s))
   }
 })
 

@@ -109,8 +109,9 @@ or unhelpful -- on Windows, when the
 are too few folds (\code{nfolds < 2}). Cores are capped at
 \code{min(nfolds, parallel::detectCores() - 1)}. Because fold assignment
 (\code{foldid}) is fixed \emph{before} dispatch and each fold's fit is deterministic
-given its training rows, the parallel and serial paths produce
-bit-identical \code{cvm}/\code{cvsd}/\code{lambda.min}/\code{lambda.1se}; only timing differs.}
+given its training rows, the parallel and serial paths produce the same
+\code{cvm}, \code{cvsd}, \code{lambda.min} and \code{lambda.1se}, up to rounding error with
+BLAS libraries whose results depend on memory alignment.}
 
 \item{threads}{threads for the folds of exact K-fold cross-validation:
 \code{"auto"} (the default), or a positive integer; \code{1} runs serially. The
@@ -136,7 +137,8 @@ support columns for a GLM, and 4 times the training rows as a sparse
 matrix plus \verb{2 G} for a sparse \code{x} (\verb{2 D}, or the sparse rows once, more
 with \code{SSNAL_CV_NATIVE_OVERHEAD=0}). These bound the peak memory measured
 per additional concurrent fold on seven test designs. The cross-validation estimates, fold diagnostics and fold
-specifications are identical to the serial ones; only
+specifications are the same as the serial ones, up to rounding error with
+BLAS libraries whose results depend on memory alignment; only
 \code{workflow_spec$threads} records the difference. Memory grows with the
 number of folds held at once: each holds its training design,
 standardized once for all of its native calls, the working matrices of

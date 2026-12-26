@@ -104,7 +104,7 @@ test_that("MCP cross-validation is unchanged by the carried factor", {
   a <- withr::with_envvar(c(SSNAL_COEF_UU_CACHE = "0"),
     cv.sparsenal(dd$x, dd$y, penalty = "mcp", foldid = foldid, nlambda = 30))
   b <- cv.sparsenal(dd$x, dd$y, penalty = "mcp", foldid = foldid, nlambda = 30)
-  expect_identical(a$cvm, b$cvm)
+  expect_same(a$cvm, b$cvm)
   expect_identical(a$eligible, b$eligible)
   expect_identical(a$index, b$index)
 })

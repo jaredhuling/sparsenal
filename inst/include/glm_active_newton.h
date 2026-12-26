@@ -6,6 +6,7 @@
 #include "penalty_twin.h"
 #include "glm_cd_inner.h"
 #include "sparse_design.h"
+#include "consistent_solve.h"
 #include "score_history.h"
 #include "solver_diagnostics.h"
 #include "ridge_gap.h"
@@ -732,8 +733,7 @@ class GlmActiveNewton {
     for (int it = 0; it < 30 && !small(1e-15); ++it) {
       weights();
       const MatrixXd H = M.transpose() * w.asDiagonal() * M;
-      d = -H.ldlt().solve(s);
-      if (!d.allFinite()) break;
+      if (!consistent_solve(H, VectorXd(-s), d)) break;
       bool ok = false;
       const double L0 = Lc, s0 = s.norm();
       const VectorXd r0 = r;
@@ -915,6 +915,22 @@ class GlmActiveNewton {
   }
   static double ridge(const MatrixXd& Q) { return 1e-11 * (Q.diagonal().mean() + 1e-300); }
 
+  // Cholesky factorization of Q, whose diagonal includes the ridge `shift`. A
+  // squared pivot below about 1e-6 of the diagonal, the error of the products
+  // in single precision, means that the columns are linearly dependent.
+  // Rounding error along the dependent direction is then divided by the pivot
+  // in every preconditioned step and can produce very large coefficients with
+  // the same linear predictor. The ridge is raised and `dependent` is set, and
+  // the products are computed in double precision from then on.
+  bool factorize(MatrixXd& Q, double shift, Eigen::LLT<MatrixXd>& f) {
+    f.compute(Q);
+    if (f.info() == Eigen::Success && f.matrixLLT().diagonal().cwiseAbs2().minCoeff() > 1e5 * shift) return true;
+    dependent = true;
+    Q.diagonal().array() += 1e5 * shift;
+    f.compute(Q);
+    return f.info() == Eigen::Success;
+  }
+
   void refactor() {
     diag_work(Work::glm_newton_factor_refactored);
     const int s = S.size();
@@ -923,10 +939,13 @@ class GlmActiveNewton {
     w0 = w.cwiseMax(1e-9 * w.maxCoeff());
     MatrixXd Q;
     cols.gram(w0, s, Q);
-    Q.diagonal().array() += ridge(Q);
+    const double shift = ridge(Q);
+    Q.diagonal().array() += shift;
     if (tilt > 0.0) for (int i = 0; i < s; ++i) Q(i + 1, i + 1) += second(S[i]);
-    Eigen::LLT<MatrixXd> f(Q);
-    fac = f.info() == Eigen::Success;
+    Eigen::LLT<MatrixXd> f;
+    dependent = false;
+    diagonal = Q.diagonal().maxCoeff();
+    fac = factorize(Q, shift, f);
     if (fac) L.topLeftCorner(s + 1, s + 1) = f.matrixL();
   }
 
@@ -944,11 +963,12 @@ class GlmActiveNewton {
     cols.cross(w0, s, q, B, Q);
     L.topLeftCorner(s + 1, s + 1).template triangularView<Eigen::Lower>().solveInPlace(B);
     const double shift = ridge(Q);
+    diagonal = std::max(diagonal, Q.diagonal().maxCoeff());
     add_gram(Q, B.transpose(), -1.0);
     Q.diagonal().array() += shift;
     if (tilt > 0.0) for (int i = 0; i < q; ++i) Q(i, i) += second(add[i]);
-    Eigen::LLT<MatrixXd> f(Q);
-    if (f.info() != Eigen::Success) { fac = false; return; }
+    Eigen::LLT<MatrixXd> f;
+    if (!factorize(Q, shift, f)) { fac = false; return; }
     L.block(s + 1, 0, q, s + 1) = B.transpose();
     L.block(s + 1, s + 1, q, q) = f.matrixL();
   }
@@ -1015,7 +1035,7 @@ class GlmActiveNewton {
     VectorXd rs = rhs, z = prec(rs), q = z, Hq(s + 1), u(n), wu(n);
     // A solve to a few digits runs in single precision; Xd is then computed
     // from d in double precision, and the next residual from the predictor.
-    const bool single = !cols.sparse && single_on && !deep && rel >= 1e-4;
+    const bool single = !cols.sparse && single_on && !deep && !dependent && rel >= 1e-4;
     Eigen::VectorXf fw;
     if (single) fw = w.template cast<float>();
     d = VectorXd::Zero(s + 1); Xd.setZero();
@@ -1033,7 +1053,8 @@ class GlmActiveNewton {
       }
       if (curved) Hq.tail(s) -= c.cwiseProduct(q.tail(s));
       const double k = q.dot(Hq);
-      if (!(k > 0.0)) {
+      // Curvature at the level of rounding error (dependent columns) is zero.
+      if (!(k > flat_curvature * diagonal * q.squaredNorm())) {
         if (!curved) break;
         if (c.maxCoeff() <= 0.0) break;
         solve_factor(rhs, d, rel, c.cwiseMin(0.0));
@@ -1081,7 +1102,7 @@ class GlmActiveNewton {
       cols.packed_normal(q, m.dot(q) / sw, root, Hq);
       if (curved) Hq -= c.cwiseProduct(q);
       const double k = q.dot(Hq);
-      if (!(k > 0.0)) {
+      if (!(k > flat_curvature * q.cwiseAbs2().dot(h))) {
         if (!curved) break;
         concave = true;
         if (c.maxCoeff() <= 0.0) break;
@@ -1554,8 +1575,10 @@ class GlmActiveNewton {
     return 0;
   }
   static constexpr int max_cg = 12;
+  static constexpr double flat_curvature = 1e-13;   // relative to the diagonal of the system
   bool chol = true;                 // Cholesky preconditioner in use
-  bool slow = false, concave = false, deep = false;
+  bool slow = false, concave = false, deep = false, dependent = false;
+  double diagonal = 0.0;            // largest diagonal entry of the factored matrix
   int used = 0;                     // conjugate-gradient iterations of the last solve
   double jacobi_its = 10.0;         // running count for the diagonal preconditioner
 };

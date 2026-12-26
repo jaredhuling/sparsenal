@@ -109,7 +109,7 @@ test_that("cross-validation folds equal fits to the training rows", {
       mass <- c(mass, sum(wk))
     }
     expect_equal(cv$cvm, as.numeric(loss %*% mass) / sum(mass), tolerance = 1e-8)
-    expect_equal(do.call(cv.sparsenal, c(args, threads = 2))$cvm, cv$cvm, tolerance = 0)
+    expect_same(do.call(cv.sparsenal, c(args, threads = 2))$cvm, cv$cvm)
   }
 })
 
@@ -166,7 +166,7 @@ test_that("penalty factors, with unpenalized and excluded predictors, are solved
     expect_true(all(new$beta[is.infinite(pf), ] == 0))
     foldid <- rep(1:4, length.out = dims[1])
     cv <- cv.sparsenal(d$x, d$y, penalty.factor = pf, foldid = foldid, nlambda = 20, threads = 1)
-    expect_equal(cv.sparsenal(d$x, d$y, penalty.factor = pf, foldid = foldid, nlambda = 20, threads = 2)$cvm, cv$cvm, tolerance = 0)
+    expect_same(cv.sparsenal(d$x, d$y, penalty.factor = pf, foldid = foldid, nlambda = 20, threads = 2)$cvm, cv$cvm)
     expect_equal(old_engine(cv.sparsenal(d$x, d$y, penalty.factor = pf, foldid = foldid, nlambda = 20, tol = 1e-9))$cvm,
                  cv$cvm, tolerance = 1e-5)
   }

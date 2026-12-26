@@ -54,8 +54,14 @@ test_that("a Gaussian fit does not depend on the units of the response", {
     expect_true(all(small$certified), info = cs$penalty)
     b$`fit_spec$response_unit` <- NULL
     expect_identical(names(a), names(b), info = cs$penalty)
-    for (k in names(a))
-      expect_identical(a[[k]] * by(sub(".*\\$", "", k), twin, length(a[[k]])), b[[k]], info = paste(cs$penalty, k))
+    for (k in names(a)) {
+      leaf <- sub(".*\\$", "", k)
+      expected <- a[[k]] * by(leaf, twin, length(a[[k]]))
+      # Residuals and gaps are near rounding error (helper-blas.R).
+      if (reference_blas()) expect_identical(expected, b[[k]], info = paste(cs$penalty, k)) else
+        if (grepl("kkt|gap|residual", leaf)) expect_lt(max(0, abs(expected - b[[k]]), na.rm = TRUE), 1e-7) else
+          expect_equal(expected, b[[k]], tolerance = 1e-9, info = paste(cs$penalty, k))
+    }
   }
 })
 

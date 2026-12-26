@@ -8,9 +8,15 @@
   withr::with_envvar(c(SSNAL_WORK_BUFFER = flag), do.call(sparsenal, exported_args(list(...))))
 }
 .wb_same <- function(on, off) {
-  expect_identical(as.matrix(on$beta), as.matrix(off$beta))
-  expect_identical(on$a0, off$a0)
-  expect_identical(on$kkt, off$kkt)
+  if (reference_blas()) {
+    expect_identical(as.matrix(on$beta), as.matrix(off$beta))
+    expect_identical(on$a0, off$a0)
+    expect_identical(on$kkt, off$kkt)
+  } else {                                     # equal up to rounding (helper-blas.R)
+    expect_equal(as.matrix(on$beta), as.matrix(off$beta), tolerance = 1e-9)
+    expect_equal(on$a0, off$a0, tolerance = 1e-9)
+    expect_lt(max(abs(on$kkt - off$kkt)), 1e-8)
+  }
 }
 # Buffer reallocations per path point (diagnostic work_buffer_grows).
 .wb_grows <- function(fit) sparsenal_diagnostics(fit)$work_buffer_grows
@@ -63,7 +69,7 @@ test_that("cross-validation folds are identical on and off", {
     cv.sparsenal(d$x, d$y, foldid = foldid, threads = 2, parallel = FALSE))
   off <- withr::with_envvar(c(SSNAL_WORK_BUFFER = "0"),
     cv.sparsenal(d$x, d$y, foldid = foldid, threads = 2, parallel = FALSE))
-  expect_identical(on$cvm, off$cvm)
+  expect_same(on$cvm, off$cvm)
   expect_identical(on$lambda.min, off$lambda.min)
 })
 

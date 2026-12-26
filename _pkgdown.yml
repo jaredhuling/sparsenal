@@ -3,6 +3,38 @@ url: https://jaredhuling.github.io/sparsenal/
 template:
   bootstrap: 5
 
+navbar:
+  components:
+    articles:
+      text: Articles
+      menu:
+        - text: Getting started
+          href: articles/sparsenal.html
+        - text: Speed at matched accuracy
+          href: articles/benchmark.html
+        - text: Hyperparameter tuning
+          href: articles/choosing-lambda.html
+        - text: Inference after selection
+          href: articles/post-selection-inference.html
+        - text: "---------"
+        - text: Cox regression
+          href: articles/cox.html
+        - text: Fusion penalties
+          href: articles/fusion.html
+        - text: Overlapping group penalties
+          href: articles/overlapping-groups.html
+        - text: "---------"
+        - text: Gallery of data examples
+          href: articles/gallery.html
+        - text: "---------"
+        - text: Mathematical details
+          href: articles/mathematical-details.html
+        - text: Computational details
+          href: articles/computational-details.html
+        - text: "---------"
+        - text: All articles
+          href: articles/index.html
+
 reference:
   - title: Fit a model
     contents:

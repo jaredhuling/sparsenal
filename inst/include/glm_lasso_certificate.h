@@ -48,6 +48,7 @@
 #include "sparsenal_types.h"
 #include "families.h"
 #include "sparse_design.h"
+#include "consistent_solve.h"
 #include "glm_domain.h"
 #include "glm_solve.h"
 #include "glm_observed_info.h"
@@ -368,10 +369,8 @@ void glm_lasso_refit_unpenalized(const Design& A, const VectorXd& y, const Vecto
   auto direction = [&](const VectorXd& wv, bool check, VectorXd& delta) {
     MatrixXd H = M.transpose() * (wv.array() / (double)n).matrix().asDiagonal() * M;
     Eigen::LDLT<MatrixXd> ldlt(H);
-    if (ldlt.info() != Eigen::Success) return false;
-    if (check && !(ldlt.isPositive() && ldlt.vectorD().minCoeff() > 0.0)) return false;
-    delta = -ldlt.solve(grad);
-    return delta.allFinite();
+    if (check && !(ldlt.info() == Eigen::Success && ldlt.isPositive() && ldlt.vectorD().minCoeff() > 0.0)) return false;
+    return regular_solve(ldlt, VectorXd(-grad), delta) || singular_solve(H, VectorXd(-grad), delta);
   };
   // Accept a step that does not raise L beyond rounding and either lowers L
   // or shrinks the scores (near the minimizer L is flat to rounding while

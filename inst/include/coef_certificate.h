@@ -662,7 +662,10 @@ void coef_glm_refit(const Design& A, const VectorXd& y, const VectorXd& pw, cons
       d = VectorXd::Zero(k);
       VectorXd res = -grad, zr = prec(res), dir = zr;
       double rz = res.dot(zr);
-      const double stop = rel * rel * res.squaredNorm();
+      // no further than the rounding error of the scores: a singular system is
+      // consistent only up to it
+      const double level = 5e-16 * e.u.cwiseAbs().sum();
+      const double stop = std::max(rel * rel * res.squaredNorm(), level * level);
       for (int cg = 0; cg < maxit; ++cg) {
         if (res.squaredNorm() <= stop) return 1;
         const VectorXd Hd = Hmul(dir);
@@ -700,13 +703,15 @@ void coef_glm_refit(const Design& A, const VectorXd& y, const VectorXd& pw, cons
       // Dependent columns (copies of a predictor in several latent groups)
       // make H singular, with a pivot at rounding level, and the factorization
       // would add a large component that A_U maps to zero only up to rounding.
-      // The system is still consistent: conjugate gradients below, started at
-      // zero, solve it without such a component.
+      // The system is still consistent: with a small multiple of the identity
+      // added, the refinement steps solve it without such a component.
       if (factored && ldlt.vectorD().minCoeff() > 1e-13 * ldlt.vectorD().maxCoeff()) {
         d = -ldlt.solve(grad);
         for (int ref = 0; ref < 2; ++ref) d += ldlt.solve(VectorXd(-grad - H * d));
         solved = d.allFinite();
         if (solved && rc) { rc->ldlt = ldlt; rc->U = U; rc->valid = true; ++rc->formed; }
+      } else if (H.allFinite()) {
+        solved = singular_solve(H, VectorXd(-grad), d);
       }
     }
     if (!solved) {

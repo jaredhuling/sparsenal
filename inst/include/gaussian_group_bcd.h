@@ -981,10 +981,11 @@ inline std::vector<SglResult> gaussian_group_bcd_path(
         double ft = penalized();
         if (ft <= f0 + 1e-4 * t * slope) {
           // along negative curvature, longer steps while they keep descending
+          // by more than rounding error (collinear columns: the objective is flat)
           while (lengthen && t < (bent_on ? 4096.0 : 16.0)) {
             move_all(t);
             const double f2 = penalized();
-            if (f2 < ft && f2 <= f0 + 2e-4 * t * slope) { ft = f2; t *= 2.0; }
+            if (f2 < ft - 1e-12 * std::abs(f0) && f2 <= f0 + 2e-4 * t * slope) { ft = f2; t *= 2.0; }
             else { move_all(-t); break; }
           }
           return true;
@@ -1058,7 +1059,15 @@ inline std::vector<SglResult> gaussian_group_bcd_path(
       VectorXd d;
       bool concave = false, bent = false;
       {
+        // Collinear columns of unpenalized groups make H singular. A pivot at
+        // rounding level would turn the rounding error of the gradient into a
+        // long step along the null space, so the diagonal is raised first.
+        const double top = H.diagonal().maxCoeff(), ridge = 1e-9 * std::max(top, 1e-300);
         Eigen::LLT<MatrixXd> llt(H);
+        if (llt.info() == Eigen::Success) {
+          const double pivot = llt.matrixLLT().diagonal().minCoeff();
+          if (!(pivot * pivot > 1e-2 * ridge)) { H.diagonal().array() += ridge; llt.compute(H); }
+        }
         if (llt.info() == Eigen::Success) d = -llt.solve(gr);
         else if (!rescue) {
           if (!bent_on) return false;
@@ -1069,7 +1078,7 @@ inline std::vector<SglResult> gaussian_group_bcd_path(
             const VectorXd u = beta.segment(Bi.start, Bi.size) / q.r;
             H.block(off[i], off[i], Bi.size, Bi.size).noalias() -= q.a * u * u.transpose();
           }
-          H.diagonal().array() += 1e-13 * std::max(1.0, H.diagonal().maxCoeff());
+          H.diagonal().array() += ridge;
           llt.compute(H);
           if (llt.info() != Eigen::Success) return false;
           d = -llt.solve(gr);

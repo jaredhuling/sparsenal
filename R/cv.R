@@ -79,8 +79,9 @@
 #'   are too few folds (`nfolds < 2`). Cores are capped at
 #'   `min(nfolds, parallel::detectCores() - 1)`. Because fold assignment
 #'   (`foldid`) is fixed *before* dispatch and each fold's fit is deterministic
-#'   given its training rows, the parallel and serial paths produce
-#'   bit-identical `cvm`/`cvsd`/`lambda.min`/`lambda.1se`; only timing differs.
+#'   given its training rows, the parallel and serial paths produce the same
+#'   `cvm`, `cvsd`, `lambda.min` and `lambda.1se`, up to rounding error with
+#'   BLAS libraries whose results depend on memory alignment.
 #' @param threads threads for the folds of exact K-fold cross-validation:
 #'   `"auto"` (the default), or a positive integer; `1` runs serially. The
 #'   folds' R code still runs in turn, but their native solves run
@@ -105,7 +106,8 @@
 #'   matrix plus `2 G` for a sparse `x` (`2 D`, or the sparse rows once, more
 #'   with `SSNAL_CV_NATIVE_OVERHEAD=0`). These bound the peak memory measured
 #'   per additional concurrent fold on seven test designs. The cross-validation estimates, fold diagnostics and fold
-#'   specifications are identical to the serial ones; only
+#'   specifications are the same as the serial ones, up to rounding error with
+#'   BLAS libraries whose results depend on memory alignment; only
 #'   `workflow_spec$threads` records the difference. Memory grows with the
 #'   number of folds held at once: each holds its training design,
 #'   standardized once for all of its native calls, the working matrices of

@@ -26,6 +26,7 @@ SPARSENAL_HEADERS = \
     ../inst/include/centered_sparse_gram.h \
     ../inst/include/column_products.h \
     ../inst/include/coef_certificate.h \
+    ../inst/include/consistent_solve.h \
     ../inst/include/coordinate_block_path.h \
     ../inst/include/coordinate_paths.h \
     ../inst/include/cox_loss.h \
