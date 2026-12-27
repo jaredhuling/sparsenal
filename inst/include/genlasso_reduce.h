@@ -103,7 +103,7 @@ inline GenlassoReduced genlasso_reduce(const Design& A,
 
   // DIN = D[I,] * N (sparse). When I is empty, DI is 0 x p and DIN is 0 x k.
   Eigen::SparseMatrix<double> DI = detail::rowSubset(D, I);
-  out.DIN = (DI * out.N).pruned();
+  out.DIN = pruned_product(DI, out.N);
   out.DIN.makeCompressed();
 
   return out;

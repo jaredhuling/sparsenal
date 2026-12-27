@@ -166,7 +166,7 @@ struct RobustWorkspace {
     const double bound = n ? row_nnz.maxCoeff() * row_nnz.maxCoeff() : 0.0;
     sparse = bound <= .25 * double(p) * double(p);
     if (sparse) {
-      gram = (a.transpose() * a).pruned();
+      gram = sparsenal::pruned_product(a.transpose(), a);
       gram.makeCompressed();
       sparse = gram.nonZeros() <= .25 * double(p) * double(p);
     }

@@ -304,7 +304,7 @@ inline GfNewtonStep gf_newton_step(
   T.setFromTriplets(Ttrip.begin(), Ttrip.end());
 
   // DfT = D^T T  (p x nf, sparse);  Hyz = sigma A * DfT (n x nf dense)
-  Eigen::SparseMatrix<double> DfT = (Dt * T).pruned();
+  Eigen::SparseMatrix<double> DfT = pruned_product(Dt, T);
   // Dense-times-sparse: n nnz(DfT) flops (densifying DfT first cost n p nf).
   MatrixXd Hyz = sigma * (A * DfT);               // n x nf
   // Hzz_f = sigma * DfT^T DfT-equivalent? No: Hzz = sigma T^T (D D^T) T.
@@ -582,7 +582,7 @@ inline bool gf_tangent_newton_step(
   if ((double)p * p * p / 3.0 > budget) return false;
   if (nT > 0 && !(cT.minCoeff() > 0.0)) return false;
   Eigen::SparseMatrix<double> DfT;                       // nT x p
-  if (nT > 0) DfT = (Eigen::SparseMatrix<double>(TT.transpose()) * D).pruned();
+  if (nT > 0) DfT = pruned_product(Eigen::SparseMatrix<double>(TT.transpose()), D);
   const VectorXd gfT = TT.transpose() * grad;
   auto passes = [&](const VectorXd& direction) {
     if (!direction.allFinite()) return false;
@@ -1652,7 +1652,7 @@ GroupfusedResult ssnal_groupfused_one_zform(
           Eigen::SparseMatrix<double> T(m, nf);
           T.setFromTriplets(Ttrip.begin(), Ttrip.end());
           Eigen::SparseMatrix<double> Df =
-              (Eigen::SparseMatrix<double>(T.transpose()) * D).pruned();
+              pruned_product(Eigen::SparseMatrix<double>(T.transpose()), D);
           Df.makeCompressed();
           double diagmax = 0.0;
           if (is_identity) {
@@ -1736,7 +1736,7 @@ GroupfusedResult ssnal_groupfused_one_zform(
           T.setFromTriplets(Ttrip.begin(), Ttrip.end());
           // Df = T^T D  (nf x p, sparse);  H_f = Df H0^{-1} Df^T  (nf x nf).
           Eigen::SparseMatrix<double> Df =
-              (Eigen::SparseMatrix<double>(T.transpose()) * D).pruned();
+              pruned_product(Eigen::SparseMatrix<double>(T.transpose()), D);
           MatrixXd DfT_dense = MatrixXd(Eigen::SparseMatrix<double>(Df.transpose())); // p x nf
           MatrixXd Hf = Df * H0fac->solve(DfT_dense);   // nf x nf
           Hf.diagonal() += curvature;
@@ -2621,7 +2621,7 @@ std::vector<GroupfusedResult> ssnal_groupfused_path(
 
   // ---- SPARSE DESIGN (mode 2): sparse XtX, sparse-free-set saddle z-form ----
   if (Xsparse != nullptr) {
-    Eigen::SparseMatrix<double> XtXs = (Xsparse->transpose() * (*Xsparse)).pruned();
+    Eigen::SparseMatrix<double> XtXs = pruned_product(Xsparse->transpose(), *Xsparse);
     XtXs.makeCompressed();
     // Fill-check: a sparse X whose Gram XtX is dense (e.g. a shared dense column)
     // gains nothing from the sparse saddle and pays the LDLT overhead. When the

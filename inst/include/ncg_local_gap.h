@@ -122,7 +122,7 @@ struct NcgGraphSolver {
     keep.clear();
     for (int j = 0; j < p; ++j) { if (seen[C.comp[j]]) keep.push_back(j); else seen[C.comp[j]] = 1; }
     if (keep.empty()) { state = 2; return; }
-    const NcgSp DtD = (NcgSp(Ds.transpose()) * Ds).pruned();
+    const NcgSp DtD = pruned_product(NcgSp(Ds.transpose()), Ds);
     std::vector<int> pos(p, -1);
     for (int a = 0; a < (int)keep.size(); ++a) pos[keep[a]] = a;
     std::vector<Eigen::Triplet<double>> tr;

@@ -78,9 +78,11 @@ test_that("cross-validation of trends with one observation per level is complete
 test_that("trends are certified in folds without observations at some times", {
   skip_if_not_installed("MASS")
   d <- MASS::mcycle
-  set.seed(20261899)
-  fold <- sample(rep_len(1:10, nrow(d)))
-  expect_no_warning(cv <- cv.sparsenal(accel ~ fuse(times, order = 2), data = d, foldid = fold))
-  expect_true(all(cv$fold_diagnostics$certified))
-  expect_true(all(is.finite(cv$cvm)))
+  for (seed in c(20261899, 20263003, 20264025)) {
+    set.seed(seed)
+    fold <- sample(rep_len(1:10, nrow(d)))
+    expect_no_warning(cv <- cv.sparsenal(accel ~ fuse(times, order = 2), data = d, foldid = fold))
+    expect_true(all(cv$fold_diagnostics$certified))
+    expect_true(all(is.finite(cv$cvm)))
+  }
 })

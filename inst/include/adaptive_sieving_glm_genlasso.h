@@ -131,7 +131,7 @@ struct GlmGenlassoSievePolicyT {
     const int k = (int)red.N.cols();
     if (k == 0) return VectorXd();
     VectorXd Ntb = red.N.transpose() * beta_warm;
-    Eigen::SparseMatrix<double> NtN = (red.N.transpose() * red.N).pruned();
+    Eigen::SparseMatrix<double> NtN = pruned_product(red.N.transpose(), red.N);
     NtN.makeCompressed();
     Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt(NtN);
     if (ldlt.info() == Eigen::Success) {

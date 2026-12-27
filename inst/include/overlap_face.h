@@ -286,6 +286,14 @@ class OverlapFaceSolver {
 
   double objective(const GfGroups& G, const VectorXd& m, const OverlapCurve& phi, const VectorXd& a) const;
 
+  // Along s a group with one coefficient reaches zero at a breakpoint of the
+  // objective, which is convex for the lasso curve. When the best breakpoint
+  // lowers the objective and is no worse than the full step, x moves there and
+  // the group is set to zero. Where the loss is flat, as for times without
+  // observations, the minimizer is a breakpoint, the step is very long, and
+  // halving it would not reach that point.
+  bool breakpoint(const Face& P, const VectorXd& s, VectorXd& x, double f);
+
   // Release zero groups along v: among a few sets of the groups that v changes
   // most, the one with the largest decrease gain^2 / (2 ||X u||^2).
   bool release(const GfGroups& G, const VectorXd& m, const VectorXd& radius, const OverlapCurve& phi,
@@ -385,6 +393,49 @@ bool OverlapFaceSolver::negligible(const Face& P, std::vector<char>& tested, Vec
   if (!(P.value(xn) <= f + 1e-14 * std::abs(f))) return false;
   x = xn;
   for (int u : set) active[P.id[u]] = 0;
+  return true;
+}
+#endif
+#ifdef SPARSENAL_DEFINE_OVERLAP
+bool OverlapFaceSolver::breakpoint(const Face& P, const VectorXd& s, VectorXd& x, double f) {
+  const int k = x.size(), q = P.in.size();
+  std::vector<std::pair<double, int>> at;
+  for (int u = 0; u < q; ++u) if (P.in[u].size() == 1) {
+    const int i = P.in[u][0];
+    const double t = -x(i) / s(i);
+    if (t > 0 && t <= 1) at.emplace_back(t, u);
+  }
+  if (at.empty()) return false;
+  std::sort(at.begin(), at.end());
+  // From the residuals: the cross products lose the small change of the loss.
+  VectorXd r = -y, Xs = VectorXd::Zero(n);
+  for (int i = 0; i < k; ++i) { r.noalias() += x(i) * X.col(phys[P.F[i]]); Xs.noalias() += s(i) * X.col(phys[P.F[i]]); }
+  const double q1 = Xs.dot(r), q2 = Xs.squaredNorm();
+  MatrixXd e = MatrixXd::Zero(3, q);           // squared norm, cross product and squared norm of the step
+  for (int u = 0; u < q; ++u) for (size_t l = 0; l < P.in[u].size(); ++l) {
+    const int i = P.in[u][l];
+    e(0, u) += P.sq[u](l) * x(i) * x(i); e(1, u) += P.sq[u](l) * x(i) * s(i); e(2, u) += P.sq[u](l) * s(i) * s(i);
+  }
+  auto change = [&](double t) {                // of the objective
+    double v = t * q1 + 0.5 * t * t * q2;
+    for (int u = 0; u < q; ++u) {
+      const double more = t * (2 * e(1, u) + t * e(2, u)), sum = std::sqrt(std::max(0.0, e(0, u) + more)) + std::sqrt(e(0, u));
+      if (sum > 0) v += P.m(u) * more / sum;
+    }
+    return v;
+  };
+  size_t lo = 0, hi = at.size() - 1;
+  while (lo < hi) {
+    const size_t mid = (lo + hi) / 2;
+    if (change(at[mid].first) <= change(at[mid + 1].first)) hi = mid; else lo = mid + 1;
+  }
+  const double t = at[lo].first, gain = change(t);
+  if (!(gain < 0) || gain > change(1.0)) return false;
+  VectorXd xn = x + t * s;
+  xn(P.in[at[lo].second][0]) = 0;
+  if (!(P.value(xn) <= f + 1e-12 * std::abs(f))) return false;
+  x = xn;
+  active[P.id[at[lo].second]] = 0;
   return true;
 }
 #endif
@@ -523,6 +574,7 @@ bool OverlapFaceSolver::descend(double lam, const GfGroups& G, const OverlapCurv
         if (merged) { for (int u : shrink) active[P.id[u]] = 0; break; }
       }
       if (merged) break;
+      if (convex && t0 < 1e-3 && breakpoint(P, s, x, f)) { merged = true; break; }
       if (it >= 4 && it % 4 == 0 && negligible(P, tested, x, f)) { merged = true; break; }
       const double slope = grad.dot(s);
       if (!bent && (gmax <= target || (it >= 12 && gmax <= 5e-10))) { solved = true; break; }
@@ -728,11 +780,15 @@ bool OverlapFaceSolver::newton(const Face& P, const VectorXd& x, const VectorXd&
       if (s.allFinite()) return true;
     }
   }
-  H.diagonal().array() += 1e-12 * H.diagonal().maxCoeff();
-  const Eigen::LLT<MatrixXd> L(H);
-  if (L.info() != Eigen::Success) return false;
-  s = -L.solve(grad);
-  return s.allFinite();
+  const double top = H.diagonal().maxCoeff();
+  for (double ridge = 1e-12; ridge < 1e-5; ridge *= 100) {
+    H.diagonal().array() += ridge * top;
+    const Eigen::LLT<MatrixXd> L(H);
+    if (L.info() != Eigen::Success) continue;
+    s = -L.solve(grad);
+    if (s.allFinite() && grad.dot(s) < 0) return true;
+  }
+  return false;
 }
 #endif
 #ifdef SPARSENAL_DEFINE_OVERLAP

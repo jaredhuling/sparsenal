@@ -569,7 +569,7 @@ inline GenmcpPathResult genmcp_gaussian_lla_path(
   bool sparse_dense_gram = false;
   MatrixXd AtA;
   if constexpr (std::is_same<Design,Eigen::SparseMatrix<double>>::value) {
-    if (A.rows() >= A.cols()) sparse_gram = (A.transpose()*A).pruned();
+    if (A.rows() >= A.cols()) sparse_gram = pruned_product(A.transpose(), A);
     if (A.rows() < A.cols()) {
       diag_dense_fallback();
       return genmcp_gaussian_lla_path(MatrixXd(A),b,D,lambda,gamma,sigma0,tol,

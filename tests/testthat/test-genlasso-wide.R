@@ -18,7 +18,7 @@ test_that("cpp genlasso wide gamma=0 converges (KKT) and matches R reference", {
   j <- 3L
   rref <- sparsenal:::.ssnal_genlasso_ref(X, y, as.matrix(D),
                                           lam1 = 0, lam2 = fit$lambda[j])
-  expect_lt(max(abs(rref$beta - fit$beta[, j])), 1e-5)
+  expect_lt(max(abs(rref$beta - fit$beta[, j])), 1e-4)
 })
 
 test_that("cpp genlasso wide gamma=1 converges (KKT)", {

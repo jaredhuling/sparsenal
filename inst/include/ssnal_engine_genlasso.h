@@ -1464,7 +1464,7 @@ std::vector<GenlassoResult> ssnal_genlasso_path(
       return ssnal_genlasso_path(Ad,b,D,lambda,gamma,sigma0,tol,max_outer,max_inner,
           false,nullptr,stop,x0,z0,seen0,j0);
     }
-    Eigen::SparseMatrix<double> AtAs = (Xsparse->transpose() * (*Xsparse)).pruned();
+    Eigen::SparseMatrix<double> AtAs = pruned_product(Xsparse->transpose(), *Xsparse);
     AtAs.makeCompressed();
     // Fill-check: a sparse X whose Gram is dense gains nothing from the saddle and
     // pays the LDLT overhead. When the Gram fill exceeds 25% of p^2, take the

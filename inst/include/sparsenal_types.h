@@ -33,6 +33,14 @@ inline void add_gram(MatrixT& M, const Eigen::MatrixBase<Derived>& U, typename M
   if (U.cols() > 0 && M.cols() > 0) M.template selfadjointView<Eigen::Lower>().rankUpdate(U, alpha);
 }
 
+// The sparse product A B without its zero entries. Eigen's pruned product reads
+// an unset index when the product has no rows, which can end R.
+template <class A, class B>
+inline Eigen::SparseMatrix<double> pruned_product(const Eigen::SparseMatrixBase<A>& a, const Eigen::SparseMatrixBase<B>& b) {
+  if (a.rows() == 0 || a.cols() == 0 || b.cols() == 0) return Eigen::SparseMatrix<double>(a.rows(), b.cols());
+  return (a.derived() * b.derived()).pruned();
+}
+
 }  // namespace sparsenal
 
 #endif  // SPARSENAL_TYPES_H
