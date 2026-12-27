@@ -71,6 +71,7 @@ SPARSENAL_HEADERS = \
     ../inst/include/mcp_face.h \
     ../inst/include/glm_domain.h \
     ../inst/include/glm_gap_refit.h \
+    ../inst/include/glm_face_newton.h \
     ../inst/include/glm_genlasso_solve.h \
     ../inst/include/glm_group_newton.h ../inst/include/glm_group_mcp.h \
     ../inst/include/glm_lasso_certificate.h \

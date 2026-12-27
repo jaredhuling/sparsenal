@@ -8,6 +8,7 @@
 #include "ssnal_engine_genlasso.h"  // ssnal_genlasso_one, GENLASSO_AAT_NMAX
 #include "genlasso_domain.h"
 #include "genlasso_face_fit.h"
+#include "glm_face_newton.h"
 #include "genlasso_domain_newton.h"
 #include <memory>
 #include <algorithm>
@@ -407,12 +408,27 @@ GlmGenlassoPath glm_genlasso_path(
         out.domain = std::move(state);
       } else faces.nu.resize(0);
     }
+    // On a graph: active-set steps with kept weights and Newton steps on the
+    // faces (glm_face_newton.h). The loop below continues from their last
+    // point when they do not reach tol.
+    bool by_faces = false;
+    if constexpr (!kIdentity)
+      if (try_graph && fused.valid && (fused.any_single || !yform_route) &&
+          glm_face_newton_family(code) && glm_face_newton_enabled()) {
+        const GlmFaceLoss loss{y, pw, code, params};
+        auto certificate = [&](const VectorXd& b, double a0v, const VectorXd& dual, const VectorXd& eta) {
+          return honest_kkt(b, a0v, lam, dual, true, &eta);
+        };
+        by_faces = glm_face_newton(A, loss, off, D, fused, faces, gamma*lam, lam, tol, max_irls, dev_floor,
+                                   certificate, x, a0, z_accepted, kkt_j, it);
+        if (by_faces) zwarm = z_accepted;
+      }
     // Attempt 0 = warm (prev-lambda x/zwarm/a0). On a stalled penalized line
     // search, attempt 1 re-solves THIS lambda from a COLD start (x = 0,
     // dual/z = 0, interior intercept as at the first cold start; the engine
     // re-zeroes its internal dual y and box-clamps z each call). If the cold
     // restart ALSO stalls, fall through with the best iterate + honest finite kkt.
-    for (int attempt = 0; attempt < 2 && !at_domain; ++attempt) {
+    for (int attempt = 0; attempt < 2 && !at_domain && !by_faces; ++attempt) {
     if (attempt==1) diag_work(Work::cold_restart_attempted);
     bool stalled = false;      // line search exhausted halvings with no descent
     // Inexact-IRLS safeguards: the returned point always comes from an inner
@@ -539,6 +555,7 @@ GlmGenlassoPath glm_genlasso_path(
       bool predicted = false;
       if constexpr (!kIdentity) if (propose) {
         faces.cache.reweighted();
+        faces.kept_weights.resize(0);
         predicted = genlasso_face_fit(faces,*face_model,D,fused.edges,xw,gamma*lam,lam,
             Atb_inner.cwiseAbs().maxCoeff(),inner_tol,r,fused.any_single ? &fused.single : nullptr);
       }
@@ -674,7 +691,7 @@ GlmGenlassoPath glm_genlasso_path(
       out.beta.col(j) = x;
       out.a0(j) = a0;
     }
-    out.kkt(j) = at_domain ? kkt_j : honest_kkt(x,a0,lam,z_accepted,true);
+    out.kkt(j) = at_domain || by_faces ? kkt_j : honest_kkt(x,a0,lam,z_accepted,true);
     out.iter[j]=std::min(it,max_irls);
     // Keep the inexpensive interior solution when it already certifies.
     // A boundary normal can be nonzero even at the optimum.

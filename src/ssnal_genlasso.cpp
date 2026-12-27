@@ -97,6 +97,9 @@ List ssnal_genlasso_path_cpp(const Eigen::Map<Eigen::MatrixXd> A,
     auto by_faces = [&](const auto& model) {
       sparsenal::GenlassoFaces faces;
       const double scale=model.atb.cwiseAbs().maxCoeff();
+      if constexpr (std::is_same<typename std::decay<decltype(model)>::type,
+                                 sparsenal::FaceDesign<sparsenal::DenseDesignMap>>::value)
+        faces.longest=std::sqrt(model.A.colwise().squaredNorm().maxCoeff());
       for (; k<lambda.size(); ++k) {
         sparsenal::DiagnosticPoint point(k);
         sparsenal::GenlassoResult fit;

@@ -50,7 +50,7 @@ namespace sparsenal {
 // of X over a component, so B X is never formed.
 template <class Loss>
 struct LossFaceDesign {
-  static constexpr bool kColumns = true;
+  static constexpr bool kColumns = true, kDense = false;
   using design = MatrixXd;
   const MatrixXd& A;
   const Loss& loss;

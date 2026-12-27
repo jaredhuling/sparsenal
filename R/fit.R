@@ -1940,9 +1940,12 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       # Adaptive Sieving for the GLM generalized-lasso path (gamma == 0 only;
       # gamma > 0 always uses the oracle). AS reproduces the oracle path exactly
       # (terminates on full GLM dual-feasibility). "auto" uses the same rule as
-      # the Gaussian genlasso path (.genlasso_auto_sieve).
+      # the Gaussian genlasso path (.genlasso_auto_sieve), except on graphs for
+      # the logit link and the Poisson and Gamma log links, where the
+      # active-set solver of the full path is faster (glm_face_newton.h).
       use_as <- if (glm_denoise) FALSE
-                else if (sieve_auto) (gamma == 0 && .genlasso_auto_sieve(D, nrow(x), length(lambda)))
+                else if (sieve_auto) (gamma == 0 && .genlasso_auto_sieve(D, nrow(x), length(lambda)) &&
+                  !(is.null(warm_beta) && spec$code %in% c(3L, 7L, 10L) && !is.null(.graph_incidence(Dsparse))))
                 else (isTRUE(sieve) && gamma == 0)
       # D with independent rows and many nonzeros: the lasso in D beta, checked
       # below in the original variables like the engine's fits.
@@ -1984,17 +1987,21 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
                              entry_point = if (gl_glm_xsparse) "sparse_glm_genlasso_path_cpp" else "glm_genlasso_path_cpp")
       }
       # x = NULL takes the polish's identity mode (a0 held fixed, canonical gauge).
-      pol <- .genlasso_polish(res$beta, res$a0, res$kkt, lambda, x = x, y = y,
-        D = Dsparse, gamma = gamma, tol = tol, code = spec$code, theta = spec$theta,
-        var_power = spec$var_power, weights = weights, offset = offset,
-        hints = .genlasso_polish_hints(ncol(as.matrix(res$beta)), NULL, head_dual))
+      # Only the points whose own dual does not already give a gap at rounding
+      # level are polished (.genlasso_glm_gap).
+      hints <- .genlasso_polish_hints(length(lambda), NULL, head_dual)
+      polish <- function(idx) .genlasso_polish(res$beta[, idx, drop = FALSE], res$a0[idx], res$kkt[idx],
+        lambda[idx], x = x, y = y, D = Dsparse, gamma = gamma, tol = tol, code = spec$code,
+        theta = spec$theta, var_power = spec$var_power, weights = weights, offset = offset,
+        hints = if (!is.null(hints)) hints[idx])
       # Duality gap (R/genlasso-gap.R); NULL for links whose loss is not
       # convex in eta, NA for the closed-domain links.
       # Points whose KKT residual passed but whose gap did not are re-solved
       # by the engine at tol / 100, then tol / 1000 (warm).
-      gl_z2 <- .genlasso_gap_hints(res$dual_z2, pol, nrow(Dsparse))
-      gg <- .genlasso_glm_gap(x, y, Dsparse, gamma, lambda, pol$beta, pol$a0,
-        gl_z2, spec, weights, offset, denoise = glm_denoise, tol = tol, kkt = pol$kkt)
+      res$beta <- as.matrix(res$beta)
+      gg <- .genlasso_glm_gap(x, y, Dsparse, gamma, lambda, res$beta, res$a0, res$dual_z2, spec,
+        weights, offset, denoise = glm_denoise, tol = tol, kkt = res$kkt, polish = polish)
+      gl_z2 <- gg$start$z2
       res$dual_z2 <- NULL
       # The faces are read from the polished points and their duals, before
       # the gap refinement (gg) re-solves the points whose gap failed; on the
@@ -2008,13 +2015,12 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
         z <- gl_z2[, j]
         if (any(!is.finite(z))) return(NA_character_)
         f2 <- .genlasso_face_signature(z, 0L, 0, lambda[j])
-        if (gamma > 0) { b <- pol$beta[, j]; nz <- which(b != 0)
+        if (gamma > 0) { b <- gg$start$beta[, j]; nz <- which(b != 0)
           f2 <- paste(paste(nz * sign(b[nz]), collapse = ","), f2, sep = "|") }
         f2 }, "")
       gl_trust <- .path_trusted(gg$kkt, tol) & !is.na(gl_face)
       gl_stop <- c(stop_convex, list(fdev_hold = .genlasso_first_face(gl_face, gl_trust)))
-      pol$beta <- gg$beta; pol$a0 <- gg$a0; pol$kkt <- gg$kkt
-      pol$polished <- pol$polished | gg$refined
+      pol <- list(beta = gg$beta, a0 = gg$a0, kkt = gg$kkt, polished = gg$polished | gg$refined)
       res$diagnostics <- .gl_tag_refined(res$diagnostics, gg$refined)
       df <- colSums(abs(pol$beta) > 1e-10)
       fam_name <- spec$family$family

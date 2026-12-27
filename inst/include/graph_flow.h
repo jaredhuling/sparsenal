@@ -1,7 +1,7 @@
 #ifndef SPARSENAL_GRAPH_FLOW_H
 #define SPARSENAL_GRAPH_FLOW_H
-// Maximum flow (Dinic) on undirected weighted graphs, and the feasible
-// generalized-lasso duals it gives on graph rows.
+// Maximum flow on undirected weighted graphs, and the feasible generalized-lasso
+// duals it gives on graph rows.
 //
 // For incidence rows c_e (e_a - e_b), D'z = h with |z_e| <= lam asks for a
 // flow f_e = c_e z_e (from a to b when positive) with |f_e| <= lam |c_e| and
@@ -9,140 +9,118 @@
 // from a source (edges to i with capacity max(h_i, 0)) to a sink (edges from i
 // with capacity max(-h_i, 0)) saturates the source, with each graph edge
 // given capacity lam |c_e| in both directions (Gale's feasibility theorem).
-// The path head (utilities.cpp) and the graph polish (genlasso_polish.h) use
-// this: the minimum-norm least-squares duals can leave the box when feasible
-// duals exist (at the path head, the margin is 0.5 percent).
+// The active-set solver (face_solver.h), the path head (utilities.cpp) and the
+// graph polish (genlasso_polish.h) use this: the minimum-norm least-squares
+// duals can leave the box when feasible duals exist (at the path head, the
+// margin is 0.5 percent).
 #include "sparsenal_types.h"
 #include <algorithm>
 #include <cmath>
-#include <limits>
-#include <queue>
 #include <vector>
 
 namespace sparsenal {
 
-struct Dinic {
-  struct Edge { int to; double cap; int rev; };
-  std::vector<std::vector<Edge>> adj;
-  std::vector<int> level, it;
-  double eps = 0.0;
-  explicit Dinic(int n) : adj(n), level(n), it(n) {}
-  void add(int u, int v, double cuv, double cvu) {
-    adj[u].push_back({v, cuv, (int)adj[v].size()});
-    adj[v].push_back({u, cvu, (int)adj[u].size() - 1});
-  }
-  bool bfs(int s, int t);
-  // Blocking flow by repeated augmenting paths in the level graph, with an
-  // explicit stack (no recursion, so long paths cannot overflow the stack).
-  double blocking(int s, int t);
-  double maxflow(int s, int t);
-};
-#ifdef SPARSENAL_DEFINE_GRAPH
-double Dinic::maxflow(int s, int t) {
-  double flow = 0.0;
-  while (bfs(s, t)) { std::fill(it.begin(), it.end(), 0); flow += blocking(s, t); }
-  return flow;
-}
-#endif
-#ifdef SPARSENAL_DEFINE_GRAPH
-double Dinic::blocking(int s, int t) {
-  double total = 0.0;
-  std::vector<int> path_nodes, path_edges;
-  for (;;) {
-    path_nodes.assign(1, s); path_edges.clear();
-    int u = s;
-    while (u != t) {
-      int& k = it[u];
-      while (k < (int)adj[u].size() &&
-             !(adj[u][k].cap > eps && level[adj[u][k].to] == level[u] + 1)) ++k;
-      if (k == (int)adj[u].size()) {
-        if (u == s) return total;
-        level[u] = -1;                       // dead end: prune
-        path_nodes.pop_back(); path_edges.pop_back();
-        u = path_nodes.back(); ++it[u];
-        continue;
-      }
-      path_edges.push_back(k);
-      u = adj[u][k].to; path_nodes.push_back(u);
-    }
-    double f = std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < path_edges.size(); ++i)
-      f = std::min(f, adj[path_nodes[i]][path_edges[i]].cap);
-    for (std::size_t i = 0; i < path_edges.size(); ++i) {
-      Edge& e = adj[path_nodes[i]][path_edges[i]];
-      e.cap -= f; adj[e.to][e.rev].cap += f;
-    }
-    total += f;
-  }
-}
-#endif
-#ifdef SPARSENAL_DEFINE_GRAPH
-bool Dinic::bfs(int s, int t) {
-  std::fill(level.begin(), level.end(), -1);
-  std::queue<int> q; level[s] = 0; q.push(s);
-  while (!q.empty()) {
-    const int u = q.front(); q.pop();
-    for (const Edge& e : adj[u])
-      if (e.cap > eps && level[e.to] < 0) { level[e.to] = level[u] + 1; q.push(e.to); }
-  }
-  return level[t] >= 0;
-}
-#endif
-
-
 // Duals z (one per edge) with D'z = h, |z_e| <= lam, for edges
 // (ea[k], eb[k]) with coefficient ec[k] (row ec[k] (e_a - e_b)). Returns
 // false when no such z exists (up to a relative deficit, 1e-10 by default).
+//
+// The search starts from the flow f_e = c_e z_e of `start` (duals within the
+// bounds; zero without it) and routes the remaining demand r = h - D'z from
+// the vertices with r > 0 to those with r < 0 in the residual graph. For a
+// vertex set S, r(S) minus the residual capacity leaving S equals h(S) minus
+// the capacity leaving S for every start. Feasibility, the minimum cut and
+// `source_side` (vertices reachable from unmet supply, the smallest minimum
+// cut) therefore do not depend on the start, only the work does.
 bool graph_flow_duals(int p, const std::vector<int>& ea, const std::vector<int>& eb,
                              const std::vector<double>& ec, const VectorXd& h, double lam,
-                             VectorXd& z, std::vector<char>* source_side = nullptr, double deficit = 1e-10);
+                             VectorXd& z, std::vector<char>* source_side = nullptr, double deficit = 1e-10,
+                             const VectorXd* start = nullptr);
 #ifdef SPARSENAL_DEFINE_GRAPH
 bool graph_flow_duals(int p, const std::vector<int>& ea, const std::vector<int>& eb,
                              const std::vector<double>& ec, const VectorXd& h, double lam,
-                             VectorXd& z, std::vector<char>* source_side, double deficit) {
-  const int ne = (int)ea.size(), s = p, t = p + 1;
-  double supply = 0.0, scale = 0.0;
-  for (int i = 0; i < p; ++i) { if (h(i) > 0.0) supply += h(i); scale += std::abs(h(i)); }
-  Dinic net(p + 2);
+                             VectorXd& z, std::vector<char>* source_side, double deficit,
+                             const VectorXd* start) {
+  struct Arc { int to, rev; double res; };        // residual capacity
+  const int ne = (int)ea.size();
+  std::vector<int> first(p + 1, 0), slot(ne), other(ne);
   double cmax = 0.0;
-  for (int e = 0; e < ne; ++e) cmax = std::max(cmax, std::abs(ec[e]));
-  net.eps = 1e-15 * (scale + lam * cmax);
-  for (int i = 0; i < p; ++i) {
-    if (h(i) > 0.0) net.add(s, i, h(i), 0.0);
-    else if (h(i) < 0.0) net.add(i, t, -h(i), 0.0);
+  for (int e = 0; e < ne; ++e) {
+    ++first[ea[e] + 1]; ++first[eb[e] + 1];
+    cmax = std::max(cmax, std::abs(ec[e]));
   }
-  std::vector<int> slot(ne);
+  for (int i = 0; i < p; ++i) first[i + 1] += first[i];
+  std::vector<int> at(first.begin(), first.end() - 1);
+  std::vector<Arc> arc(2 * (std::size_t)ne);
+  VectorXd need = h;                              // demand not yet met
   for (int e = 0; e < ne; ++e) {
     const double cap = lam * std::abs(ec[e]);
-    slot[e] = (int)net.adj[ea[e]].size();
-    net.add(ea[e], eb[e], cap, cap);
-  }
-  const double flow = net.maxflow(s, t);
-  if (source_side) {
-    // Vertices reachable from the source in the residual graph: the source
-    // side of a minimum cut; when the flow is infeasible, edges leaving this
-    // set are saturated and are the rows whose dual bound is binding.
-    source_side->assign(p, 0);
-    std::vector<char> seen(p + 2, 0);
-    std::queue<int> q; seen[s] = 1; q.push(s);
-    while (!q.empty()) {
-      const int u = q.front(); q.pop();
-      for (const auto& e : net.adj[u])
-        if (e.cap > net.eps && !seen[e.to]) { seen[e.to] = 1; q.push(e.to); }
+    double f = 0.0;
+    if (start) {
+      f = std::min(std::max(ec[e] * (*start)(e), -cap), cap);
+      if (std::isnan(f)) f = 0.0;
+      need(ea[e]) -= f; need(eb[e]) += f;
     }
-    for (int i = 0; i < p; ++i) (*source_side)[i] = seen[i];
+    slot[e] = at[ea[e]]++; other[e] = at[eb[e]]++;
+    arc[slot[e]] = Arc{eb[e], other[e], cap - f};
+    arc[other[e]] = Arc{ea[e], slot[e], cap + f};
   }
-  if (!(flow >= supply - deficit * (1.0 + scale))) return false;
+  const double scale = h.cwiseAbs().sum(), eps = 1e-15 * (scale + lam * cmax);
+  // Phases as in Dinic's algorithm. Every sink reached by the search is served
+  // along paths with the fewest edges, not only the nearest ones.
+  std::vector<int> level(p), it(p), queue, path;
+  queue.reserve(p);
+  for (;;) {
+    std::fill(level.begin(), level.end(), -1);
+    queue.clear();
+    for (int i = 0; i < p; ++i) if (need(i) > eps) { level[i] = 0; queue.push_back(i); }
+    const std::size_t sources = queue.size();
+    bool any = false;
+    for (std::size_t k = 0; k < queue.size(); ++k) {
+      const int u = queue[k];
+      if (need(u) < -eps) any = true;
+      for (int a = first[u]; a < first[u + 1]; ++a)
+        if (arc[a].res > eps && level[arc[a].to] < 0) { level[arc[a].to] = level[u] + 1; queue.push_back(arc[a].to); }
+    }
+    if (!any) break;
+    std::copy(first.begin(), first.end() - 1, it.begin());
+    for (std::size_t k = 0; k < sources; ++k) {
+      const int s = queue[k];
+      path.clear();
+      int u = s;
+      while (need(s) > eps) {
+        if (need(u) < -eps) {
+          double f = std::min(need(s), -need(u));
+          for (int a : path) f = std::min(f, arc[a].res);
+          need(s) -= f; need(u) += f;
+          std::size_t keep = path.size();
+          for (std::size_t i = path.size(); i-- > 0;) {
+            Arc& a = arc[path[i]];
+            a.res -= f; arc[a.rev].res += f;
+            if (!(a.res > eps)) keep = i;
+          }
+          if (keep < path.size()) { u = arc[arc[path[keep]].rev].to; path.resize(keep); }
+          continue;
+        }
+        int& a = it[u];
+        while (a < first[u + 1] && !(arc[a].res > eps && level[arc[a].to] == level[u] + 1)) ++a;
+        if (a < first[u + 1]) { path.push_back(a); u = arc[a].to; continue; }
+        level[u] = -1;                            // dead end
+        if (path.empty()) break;
+        u = arc[arc[path.back()].rev].to;
+        path.pop_back();
+        ++it[u];
+      }
+    }
+  }
+  if (source_side) {
+    source_side->assign(p, 0);
+    for (int i = 0; i < p; ++i) (*source_side)[i] = level[i] >= 0;
+  }
+  double unmet = 0.0;
+  for (int i = 0; i < p; ++i) unmet += std::max(need(i), 0.0);
   z.resize(ne);
-  for (int e = 0; e < ne; ++e) {
-    const double cap = lam * std::abs(ec[e]);
-    // Residual capacity a->b is cap - f_ab + f_ba, so the net flow a->b is
-    // cap - residual.
-    const double fab = cap - net.adj[ea[e]][slot[e]].cap;
-    const double ze = fab / ec[e];
-    z(e) = std::min(std::max(ze, -lam), lam);
-  }
-  return true;
+  for (int e = 0; e < ne; ++e) z(e) = std::min(std::max((lam * std::abs(ec[e]) - arc[slot[e]].res) / ec[e], -lam), lam);
+  return unmet <= deficit * (1.0 + scale);
 }
 #endif
 

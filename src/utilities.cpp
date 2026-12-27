@@ -379,24 +379,15 @@ double graph_head_lambda_max_cpp(Rcpp::IntegerVector from, Rcpp::IntegerVector t
     else if (std::abs(g[i]) > 1e-10 * gscale) return NA_REAL;
   }
   const double tol = 1e-12 * gscale;
+  const std::vector<int> a(from.begin(), from.end()), b(to.begin(), to.end());
+  const std::vector<double> c(w.begin(), w.end());
+  const Eigen::VectorXd h = Rcpp::as<Eigen::VectorXd>(g);
+  Eigen::VectorXd z, last;
+  std::vector<char> side;
   for (int iter = 0; iter < 100; ++iter) {
-    const int s = p, t = p + 1;
-    sparsenal::Dinic net(p + 2);
-    net.eps = 1e-15 * (gscale + lambda * wmax);
-    for (int i = 0; i < p; ++i) {
-      if (g[i] > 0.0) net.add(s, i, g[i], 0.0);
-      else if (g[i] < 0.0) net.add(i, t, -g[i], 0.0);
-    }
-    for (int e = 0; e < m; ++e) net.add(from[e], to[e], lambda * w[e], lambda * w[e]);
-    net.maxflow(s, t);
-    // Source side of the minimum cut: vertices reachable in the residual graph.
-    std::vector<char> side(p + 2, 0);
-    std::queue<int> q; side[s] = 1; q.push(s);
-    while (!q.empty()) {
-      const int u = q.front(); q.pop();
-      for (const auto& e : net.adj[u])
-        if (e.cap > net.eps && !side[e.to]) { side[e.to] = 1; q.push(e.to); }
-    }
+    // The flow found for a smaller lambda is within the new capacities.
+    last.swap(z);
+    sparsenal::graph_flow_duals(p, a, b, c, h, lambda, z, &side, 1e-10, iter ? &last : nullptr);
     double gS = 0.0, cutS = 0.0;
     for (int i = 0; i < p; ++i) if (side[i]) gS += g[i];
     for (int e = 0; e < m; ++e) if (side[from[e]] != side[to[e]]) cutS += w[e];

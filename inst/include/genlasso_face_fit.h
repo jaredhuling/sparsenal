@@ -8,11 +8,23 @@ namespace sparsenal {
 
 // Generalized lasso on a graph, 1/2 ||b - A x||^2 + lam1 ||x||_1 + lam2 ||D x||_1,
 // by the active-set solver of face_solver.h from the preceding solution x.
+// The point must have a KKT residual below tol; with tol = Inf the caller
+// checks it.
 // Component sums of the unweighted columns stay in `cache` when the working
 // weights change. A false return leaves the point to the ordinary solver.
 struct GenlassoFaces {
   FaceCache cache;
   int attempts = 0, accepted = 0, systems = 0;
+  double longest = 0.0;   // largest column length of a design without row weights, when known
+  FaceResult last;   // the face of the last solution
+  FaceRows rows;     // and its rows
+  // Working weights, their sum and the weighted column means of the model in
+  // `cache`, when glm_face_newton.h keeps them between calls (empty: not kept).
+  VectorXd kept_weights, kept_means;
+  double kept_sum = 0.0, extra_work = 0.0;
+  int base_iterations = -1;
+  VectorXd at, at_eta;   // the last point there and its linear predictor, with
+  double at_a0 = 0.0;    // offset
   VectorXd nu;   // multipliers of the linear predictors held at zero (genlasso_domain_newton.h)
 };
 
@@ -60,7 +72,8 @@ bool genlasso_face_fit(GenlassoFaces& faces, const Model& model,
                        const std::vector<int>* single = nullptr, int max_systems = 200) {
   const int p = D.cols(), n = model.rows();
   if (!edges.valid || !(lam2 > 0.0) || !x.allFinite() || !std::isfinite(scale)) return false;
-  FaceRows rows;
+  FaceRows& rows = faces.rows;
+  rows = FaceRows();
   rows.p = p;
   rows.coord = VectorXd::Constant(p, lam1);
   if (single)
@@ -69,13 +82,15 @@ bool genlasso_face_fit(GenlassoFaces& faces, const Model& model,
   rows.edges = &edges;
   rows.edge = lam2;
   FaceOptions opt;
-  // Two n by (3/2) q matrices are kept, bounded by 128 MiB, or with a sparse
-  // design only q by q matrices.
+  // Two n by (3/2) q matrices are kept, bounded by 128 MiB. For a dense design
+  // FaceCache does without them when they are larger, as for products by
+  // entries, and only q by q matrices are left.
   opt.max_components = (int)std::min<double>(std::min(p, n - (model.sw ? 1 : 0)),
-      model.by_entries() ? 4096.0 : 16.0 * 1024 * 1024 / (3.0 * n));
+      Model::kDense || model.by_entries() ? 4096.0 : 16.0 * 1024 * 1024 / (3.0 * n));
   opt.max_systems = max_systems;
   opt.zero = 1e-7 * (1.0 + x.cwiseAbs().maxCoeff());
-  FaceResult face;
+  FaceResult& face = faces.last;
+  face = FaceResult();
   ++faces.attempts;
   const bool solved = face_solve(model, rows, faces.cache, x, opt, face);
   faces.systems += face.systems;
@@ -91,11 +106,23 @@ bool genlasso_face_fit(GenlassoFaces& faces, const Model& model,
     }
     for (int j = 0; j < p; ++j) face.z(j) = rows.coord(j) > 0.0 ? lam1 * (face.z(j) / rows.coord(j)) : 0.0;
   }
-  VectorXd grad;
-  const double rss = model.score(face.x, grad);
-  const double kkt = genlasso_kkt(face.x, grad, D, face.z.head(p), face.z.tail(D.rows()), lam1, lam2,
-                                  scale, 0.5 * rss);
-  if (!(kkt < tol)) return false;
+  double kkt = std::numeric_limits<double>::quiet_NaN();
+  if (std::isfinite(tol)) {
+    // The residual is formed again from the coefficients. The solver's gradient
+    // stands when its own residual agrees: by the Cauchy-Schwarz inequality no
+    // entry is then off by more than 1e-3 tol of the certificate's scale.
+    VectorXd grad;
+    double rss = -1.0;
+    if constexpr (std::is_same<Model, FaceDesign<DenseDesignMap>>::value) if (faces.longest > 0.0 && !model.sw) {
+      const VectorXd r = model.residual(face.x);
+      rss = r.squaredNorm();
+      if ((r - face.resid).norm() * faces.longest <= 1e-3 * tol * scale) grad.swap(face.grad);
+      else grad = model.transpose(r);
+    }
+    if (rss < 0.0) rss = model.score(face.x, grad);
+    kkt = genlasso_kkt(face.x, grad, D, face.z.head(p), face.z.tail(D.rows()), lam1, lam2, scale, 0.5 * rss);
+    if (!(kkt < tol)) return false;
+  }
   ++faces.accepted;
   result = GenlassoResult{std::move(face.x), std::move(face.z), kkt, 0};
   diag_algorithm(Algorithm::genlasso_predictor);

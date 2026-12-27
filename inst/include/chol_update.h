@@ -49,6 +49,14 @@ class CholFactor {
   // ratio is a lower bound on the conditioning whichever order the factor
   // was built in.
   VectorXd factor_diagonal() const { return L_.topLeftCorner(k_, k_).diagonal(); }
+  // Smallest squared length of a column beyond the span of those before it,
+  // relative to its squared length: about k * eps for dependent columns whose
+  // rounding errors leave a positive pivot.
+  double smallest_pivot() const {
+    double out = 1.0;
+    for (int r = 0; r < k_; ++r) out = std::min(out, L_(r, r) * L_(r, r) / L_.row(r).head(r + 1).squaredNorm());
+    return out;
+  }
   void reset() { valid_ = false; check_pending_ = false; }
 
   // Path-level carry. A path driver that hands this factor to the
@@ -97,10 +105,14 @@ class CholFactor {
     KernelFrame profile(Kernel::factor_repair);
     if (!valid_) return false;
     if (pos_.count(j)) { valid_ = false; return false; }
+    VectorXd m(k_);
+    for (int r = 0; r < k_; ++r) m(r) = gcol(fidx_[r]);
+    return append_column(j, m, gjj);
+  }
+  // The same with the entries in the order of order(), overwritten.
+  bool append_column(int j, VectorXd& m, double gjj) {
     const int k = k_;
     reserve(k + 1);
-    VectorXd m(k);
-    for (int r = 0; r < k; ++r) m(r) = gcol(fidx_[r]);
     L_.topLeftCorner(k, k).triangularView<Eigen::Lower>().solveInPlace(m);
     const double s2 = gjj - m.squaredNorm();
     if (!(s2 > 1e-12 * gjj) || !std::isfinite(s2)) { valid_ = false; return false; }
@@ -126,6 +138,19 @@ class CholFactor {
   // trailing block (always PD in exact arithmetic). O((k-q) * k), no alloc
   // beyond the m-vector v.
   bool drop(int j);
+
+  // Replace column x_k of a cross-product matrix X'X by x_k + a x_i, for
+  // positions i < k in order(): row k of the factor changes in its first i + 1
+  // entries only.
+  void combine(int k, int i, double a) { L_.row(k).head(i + 1) += a * L_.row(i).head(i + 1); }
+
+  // Solve M w = v in place, in the order of order().
+  void solve_in_place(VectorXd& v) const {
+    KernelFrame profile(Kernel::linear_solve);
+    const auto L = L_.topLeftCorner(k_, k_).triangularView<Eigen::Lower>();
+    L.solveInPlace(v);
+    L.transpose().solveInPlace(v);
+  }
 
   // Solve M w = v; v and the returned w are in sorted-J order.
   VectorXd solve_sorted(const VectorXd& v) const;

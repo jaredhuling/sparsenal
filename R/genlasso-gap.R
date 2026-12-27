@@ -784,14 +784,34 @@
 # Returns NULL when the loss is not convex in eta (Gaussian log and inverse,
 # Gamma identity links) and NA for the closed-domain links (binomial log,
 # Poisson identity and square root), which keep the KKT certificate alone.
+# `polish`: NULL, or a function of point indices that returns the active-set
+# polish of these points (.genlasso_polish). It is called for the points
+# whose KKT residual or whose gap by their own dual is above the levels of
+# .genlasso_screen_level, as for the Gaussian family (.genlasso_gap_screen),
+# and for all points of the links without a gap. `polished` marks the points it
+# replaced, and `start` holds the points and duals before the refinement below.
 .genlasso_glm_gap <- function(x, y, D, gamma, lambda, beta, a0, z2, spec, weights, offset,
-                              denoise = FALSE, tol = 1e-6, kkt = NULL, grp = NULL) {
+                              denoise = FALSE, tol = 1e-6, kkt = NULL, grp = NULL, polish = NULL) {
   # For grouped contrasts the row-space completion is unchanged. Project
   # and scale whole blocks, and exclude refinements for scalar boxes.
   if (!is.null(grp)) stopifnot(gamma == 0, all(grp$w > 0))
   beta <- as.matrix(beta); nl <- ncol(beta)
   code <- spec$code
-  keep_all <- function(g) list(gap = g, beta = beta, a0 = a0, kkt = kkt, refined = logical(nl))
+  polished <- logical(nl)
+  run_polish <- function(idx) {
+    if (is.null(polish) || !length(idx)) return(invisible())
+    pol <- polish(idx)
+    beta[, idx] <<- pol$beta; a0[idx] <<- pol$a0; kkt[idx] <<- pol$kkt; polished[idx] <<- pol$polished
+    z2n <- .genlasso_gap_hints(if (is.matrix(z2)) z2[, idx, drop = FALSE], pol, nrow(D))
+    if (!is.matrix(z2)) z2 <<- matrix(NaN, nrow(D), nl)
+    z2[, idx] <<- z2n
+    invisible()
+  }
+  keep_all <- function(g) {
+    run_polish(seq_len(nl))
+    list(gap = g, beta = beta, a0 = a0, kkt = kkt, refined = logical(nl), polished = polished,
+         start = list(beta = beta, z2 = z2))
+  }
   if (!.family_eta_convex(spec)) return(keep_all(NULL))
   if (code %in% c(6L, 8L, 9L)) return(keep_all(rep(NA_real_, nl)))
   D <- .as_dgC_matrix(D, allow_empty_rows = TRUE); p <- ncol(D); m <- nrow(D); n <- length(y)
@@ -847,7 +867,8 @@
   # Total work budget of the model-dual solves over the path.
   budget <- new.env(parent = emptyenv()); budget$left <- 5e10
   # The bound at one point (b, a0j) with hint duals zh: list(relative, bound, objective).
-  point_gap <- function(b, a0j, l, zh) {
+  # screen = TRUE: the bound by the refit alone, without (B).
+  point_gap <- function(b, a0j, l, zh, screen = FALSE) {
     bad <- list(relative = Inf, bound = Inf, objective = Inf)
     if (!all(is.finite(b)) || !is.finite(a0j)) return(bad)
     eta0 <- a0j + Af(b)
@@ -929,7 +950,7 @@
       bB <- max(0, Cb + fyb + breg + rnd)
       if (is.finite(bB)) bB else Inf
     }
-    if (!(bound / F <= tol) && B_ok) {
+    if (!screen && !(bound / F <= tol) && B_ok) {
       z2c <- .gl_proj2(stG, za, l)
       z1c <- if (gamma > 0) pmin(pmax(z1, -gamma * l), gamma * l) else numeric(p)
       bound <- min(bound, Bbound(z1c, z2c))
@@ -955,8 +976,19 @@
     if (is.nan(rel)) rel <- Inf
     list(relative = rel, bound = bound, objective = F)
   }
-  pts <- lapply(seq_len(nl), function(j) point_gap(beta[, j], a0[j], lambda[j], z2[, j]))
-  gap <- vapply(pts, `[[`, numeric(1), "relative")
+  pts <- vector("list", nl)
+  gap <- rep(Inf, nl)
+  level <- if (!is.null(polish) && length(kkt) == nl) .genlasso_screen_level(tol)
+  if (!is.null(level)) for (j in which(is.finite(kkt) & kkt <= level[["kkt"]])) {
+    pts[[j]] <- point_gap(beta[, j], a0[j], lambda[j], z2[, j], screen = TRUE)
+    gap[j] <- pts[[j]]$relative
+  }
+  run_polish(if (is.null(level)) seq_len(nl) else which(!(gap <= level[["gap"]])))
+  start <- list(beta = beta, z2 = z2)
+  for (j in which(polished | !(gap <= tol))) {
+    pts[[j]] <- point_gap(beta[, j], a0[j], lambda[j], z2[, j])
+    gap[j] <- pts[[j]]$relative
+  }
   a0 <- as.double(a0); refined <- logical(nl)
   # Refinement: points whose KKT residual passed but whose gap did not are
   # re-solved by the same engine at tol / 100, then tol / 1000, warm-started from the point
@@ -990,7 +1022,7 @@
     }
   }
   }
-  list(gap = gap, beta = beta, a0 = a0, kkt = kkt, refined = refined,
+  list(gap = gap, beta = beta, a0 = a0, kkt = kkt, refined = refined, polished = polished, start = start,
        bound = vapply(pts, `[[`, numeric(1), "bound"))
 }
 

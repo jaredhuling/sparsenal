@@ -43,6 +43,7 @@
 #include "graph_flow.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <numeric>
 #include <type_traits>
@@ -86,6 +87,8 @@ struct FaceDesign {
       return A.center.isZero(0.0) && (double)A.raw->nonZeros() <= 0.25 * (double)A.raw->rows() * A.raw->cols();
     else return false;
   }
+  // Whether FaceCache can form its products from A without storing columns.
+  static constexpr bool kDense = !std::is_same<Design, SparseAffineDesign>::value;
   VectorXd transpose(const VectorXd& r) const {
     if (!sw) return A.transpose() * r;
     const VectorXd s = sw->cwiseProduct(r);
@@ -116,7 +119,7 @@ template <class Design>
 using FaceDesignOf = FaceDesign<typename std::decay<typename DesignView<Design>::type>::type>;
 
 struct FaceGram {
-  static constexpr bool kColumns = false;
+  static constexpr bool kColumns = false, kDense = false;
   const MatrixXd& G;       // A'A
   const VectorXd& atb;
   double btb = 0.0;        // b'b, for score()
@@ -195,12 +198,24 @@ void FaceComponents::build(const FaceRows& R, std::vector<signed char>& s) {
 // Component columns, their cross-products and the Cholesky factor, kept
 // between calls. The columns are identified by their members. reset() when A
 // changes, reweighted() when only the row scale and means change.
+//
+// On a graph, a step from one face to the next splits and merges components.
+// The new columns and cross-products are sums and differences of the old ones
+// and of a few new products (Exchange), and the factor belongs to a basis of
+// the span of the component columns that changes by one column for each split
+// or merge (change_basis).
+//
+// Memory: two matrices of component columns with n rows, unweighted (raw_) and
+// working (work_). When they would take more than 128 MiB and more than the
+// memory of a dense A, neither is kept, and the products are formed from A.
+// SSNAL_FACE_COLUMNS=0 never keeps them.
 class FaceCache {
  public:
   double min_ratio = 1e-10;   // of the factor's diagonal entries
   long built = 0, repaired = 0, sparse_grams = 0;
+  VectorXd unit;              // duals of the last completion over their bounds, where the next flow starts
 
-  void reset() { slot_.clear(); by_first_.clear(); factor_.reset(); weights_old_ = false; row_start_.clear(); }
+  void reset() { slot_.clear(); by_first_.clear(); use_.clear(); basis_.clear(); factor_.reset(); weights_old_ = false; unstored_ = false; row_start_.clear(); }
   void reweighted() { weights_old_ = true; factor_.reset(); }
 
   // Slots of the current components, with a factor of their cross-product.
@@ -210,6 +225,17 @@ class FaceCache {
     n_ = A.rows();
     entries_ = false;
     if constexpr (Model::kColumns) entries_ = R.edges && A.by_entries();
+    if constexpr (Model::kDense) if (R.edges) {
+      if (!unstored_ && !keeps_columns(A.rows(), q, R.p)) {
+        unstored_ = true;
+        raw_.resize(0, 0);
+        work_.resize(0, 0);
+        factor_.reset();
+        basis_.clear();
+      }
+      entries_ = unstored_;
+    }
+    const std::vector<int> last = use_;
     use_.assign(q, -1);
     std::vector<int> fresh;
     std::vector<char> live(slot_.size(), 0);
@@ -226,24 +252,37 @@ class FaceCache {
       }
       fresh.push_back(c);
     }
+    // Without weights to refresh, the new columns of a graph problem come from
+    // those of the last face, and so does the factor.
+    const bool graph = R.edges && !entries_ && !weights_old_;
+    Exchange ex;
+    if (graph) {
+      plan(R, C, last, live, fresh, ex);
+      if (!fresh.empty()) products(A, R, C, last, ex);
+    }
     // Remove departed columns from the factor before their slots are reused.
     std::vector<int> drop;
-    if (factor_.valid()) for (int t : factor_.sorted_set()) if (!live[t]) drop.push_back(t);
+    if (factor_.valid() && !graph) for (int t : factor_.sorted_set()) if (!live[t]) drop.push_back(t);
     const int changes = (int)(drop.size() + fresh.size()) + (factor_.valid() ? 0 : q);
     std::vector<char> held(slot_.size() + fresh.size(), 0);     // slots in the factor
     int joined = 0;
-    if (factor_.valid()) {
+    if (factor_.valid() && !graph) {
       for (int t : factor_.sorted_set()) held[t] = live[t];
       for (int c = 0; c < q; ++c) if (use_[c] >= 0 && !held[use_[c]]) ++joined;
     }
     bool keep = factor_.valid() && changes + joined <= std::max(2, q / 4) &&
                 factor_.repairs_since_factor() <= 2L * q + 16;
+    // A new factorization costs about as much as removing 2 + q / 16 columns,
+    // and adding a column 0.4 times as much as removing one (q = 20 to 1000).
+    if (graph) keep = factor_.valid() && ex.removed + 0.4 * ex.added <= 2.0 + q / 16.0 &&
+                      factor_.repairs_since_factor() <= 2L * q + 16 && change_basis(ex);
     if (keep) for (int t : drop) if (!factor_.drop(t)) { keep = false; break; }
     if (!keep) factor_.reset();
-    // Without stored columns nothing is gained by keeping departed slots.
-    // With them keep about as many as are in use.
+    // Without stored columns nothing is gained by keeping departed slots, and
+    // little on a graph, where new columns come from those of the last face.
+    // Otherwise keep about as many as are in use.
     std::vector<int> open;
-    const bool purge = !Model::kColumns || weights_old_ || uses_gram(A) || sparse_columns<Model>() || (int)slot_.size() > 2 * q + 32;
+    const bool purge = !Model::kColumns || R.edges || weights_old_ || uses_gram(A) || sparse_columns<Model>() || (int)slot_.size() > 2 * q + 32;
     for (int t = 0; t < (int)slot_.size(); ++t) if (!live[t] && (purge || slot_[t].empty())) {
       if (!slot_[t].empty() && by_first_[slot_[t][0]] == t) by_first_[slot_[t][0]] = -1;
       slot_[t].clear();
@@ -257,6 +296,7 @@ class FaceCache {
       for (int j : C.member(c)) names.push_back(R.name(j));
       // An older slot can have the same first member.
       slot_[t] = names;
+      if (t < (int)err_.size()) err_[t] = 0.0;
       by_first_[names[0]] = t;
       use_[c] = t;
     }
@@ -273,6 +313,8 @@ class FaceCache {
       if (weights_old_) { fresh.resize(q); std::iota(fresh.begin(), fresh.end(), 0); }
       if (!fresh.empty()) entry_products(A, C, fresh);
       weights_old_ = false;
+    } else if (graph) {
+      if (!fresh.empty()) enter(A, C, ex);
     } else if constexpr (Model::kColumns) {
       for (int c : fresh) {
         const int t = use_[c];
@@ -314,7 +356,8 @@ class FaceCache {
     } else {
       pairwise(A.G, C, fresh);
     }
-    if (keep) {
+    if (keep && graph) keep = enter_basis(ex);
+    else if (keep) {
       for (int t : use_) if (!held[t])
         if (!factor_.append_by(t, [&](int i) { return M_(i, t); }, M_(t, t))) { keep = false; break; }
     }
@@ -322,28 +365,49 @@ class FaceCache {
     for (int c = 0; c < q; ++c) owner[use_[c]] = c;
     order_.clear();                       // components by slot
     for (int t = 0; t < top; ++t) if (owner[t] >= 0) order_.push_back(owner[t]);
+    owner_.swap(owner);
+    auto conditioned = [&]() {
+      const VectorXd d = factor_.factor_diagonal();
+      return d.minCoeff() > min_ratio * d.maxCoeff();
+    };
+    // Combinations of columns can be worse conditioned than the columns.
+    if (keep && graph && q && !conditioned()) keep = false;
     if (keep) ++repaired;
     else if (q) {
+      basis_.clear();
       std::vector<int> set(q);
       MatrixXd K(q, q);
       for (int c = 0; c < q; ++c) {
         set[c] = use_[order_[c]];
         for (int d = c; d < q; ++d) K(d, c) = M_(use_[order_[d]], set[c]);
       }
+      if (R.edges && !entries_) for (int c = 0; c < q; ++c) { basis_.push_back({{set[c], 1.0}}); set[c] = c; }
+      next_ = q;
       Eigen::LLT<Eigen::Ref<MatrixXd>> llt(K);
       if (llt.info() != Eigen::Success || !factor_.adopt_lower(K, set)) { factor_.reset(); return false; }
       ++built;
     }
     if (!q) return true;
-    const VectorXd d = factor_.factor_diagonal();
-    if (d.minCoeff() > min_ratio * d.maxCoeff()) return true;
+    if (conditioned() && !(unstored_ && cancelled(q))) return true;
     factor_.reset();
     return false;
   }
 
+  // The component columns are dependent up to rounding. The factor then
+  // multiplies errors along the null space, and solve() needs refinement in
+  // double precision.
+  bool dependent() const { return use_.size() && factor_.smallest_pivot() < 1e-11; }
+
   VectorXd solve(const VectorXd& v) const {
     const int q = (int)use_.size();
     VectorXd s(q), out(q);
+    if (!basis_.empty()) {
+      for (int k = 0; k < q; ++k) { s(k) = 0.0; for (const auto& u : basis_[k]) s(k) += u.second * v(owner_[u.first]); }
+      factor_.solve_in_place(s);
+      out.setZero();
+      for (int k = 0; k < q; ++k) for (const auto& u : basis_[k]) out(owner_[u.first]) += u.second * s(k);
+      return out;
+    }
     for (int c = 0; c < q; ++c) s(c) = v(order_[c]);
     s = factor_.solve_sorted(s);
     for (int c = 0; c < q; ++c) out(order_[c]) = s(c);
@@ -368,6 +432,39 @@ class FaceCache {
     for (int c = 0; c < a.size(); ++c) if (a(c) != 0.0) out.noalias() += a(c) * work_.col(use_[c]);
     return out;
   }
+  // Products with the component sums N of the unscaled design X: X N a, and
+  // N'X'r.
+  template <class Model> VectorXd sums_times(const Model& A, const FaceComponents& C, const VectorXd& a) const {
+    if (entries_) {
+      VectorXd x(C.label.size());
+      for (int j = 0; j < x.size(); ++j) x(j) = C.label[j] < 0 ? 0.0 : a(C.label[j]);
+      return A.A * x;
+    }
+    if (use_.empty()) return VectorXd::Zero(n_);
+    VectorXd all = VectorXd::Zero(slot_.size());
+    for (std::size_t c = 0; c < use_.size(); ++c) all(use_[c]) = a(c);
+    return raw_.leftCols(all.size()) * all;
+  }
+  template <class Model> VectorXd sums_dot(const Model& A, const FaceComponents& C, const VectorXd& r) const {
+    VectorXd out = VectorXd::Zero(use_.size());
+    if (use_.empty()) return out;
+    if (entries_) {
+      const VectorXd g = A.A.transpose() * r;
+      for (int j = 0; j < g.size(); ++j) if (C.label[j] >= 0) out(C.label[j]) += g(j);
+      return out;
+    }
+    const VectorXd all = raw_.leftCols(slot_.size()).transpose() * r;
+    for (std::size_t c = 0; c < use_.size(); ++c) out(c) = all(use_[c]);
+    return out;
+  }
+  // X N in single precision (empty when no columns are stored).
+  Eigen::MatrixXf sums_single() const {
+    Eigen::MatrixXf out;
+    if (entries_ || use_.empty()) return out;
+    out.resize(n_, use_.size());
+    for (std::size_t c = 0; c < use_.size(); ++c) out.col(c) = raw_.col(use_[c]).cast<float>();
+    return out;
+  }
   template <class Model> VectorXd columns_dot(const Model& A, const FaceComponents& C, const VectorXd& r) const {
     if (entries_) {
       const VectorXd g = A.transpose(r);
@@ -387,6 +484,371 @@ class FaceCache {
   template <class Model> static constexpr bool sparse_columns() {
     if constexpr (Model::kColumns) return std::is_same<typename Model::design, SparseAffineDesign>::value;
     else return false;
+  }
+  // Changes of the partition occur in groups of old and new components with the
+  // same union: a component that splits, several that merge, coordinates that
+  // move. In each group the columns of the new components sum to those of the
+  // old ones, so the largest new one is a difference of known columns, and so
+  // are its cross-products. Only the others (`direct`) need products with A.
+  struct Exchange {
+    struct Sum { int c; std::vector<int> from, less; };   // slots, positions in direct
+    std::vector<int> direct;
+    std::vector<Sum> sums;
+    int top = 0;            // slots before the exchange
+    // For the factor. A group is simple when its overlaps between old and new
+    // components, as edges between them, form a tree. All but one of its new
+    // columns then extend the span of the old ones to that of the overlaps
+    // (`extend`, positions in direct), and equal coefficients on the overlaps
+    // of each new component restrict it. In other groups the old columns
+    // leave and the new ones enter.
+    std::vector<int> extend, leave, enter;           // positions in direct, slots, components
+    std::vector<std::vector<int>> part, whole;       // overlaps in an old slot, in a new component
+    std::vector<int> whole_of, ext_whole;            // the component of whole[k]; whole of extend[i]
+    int parts = 0, removed = 0, added = 0;
+    MatrixXd raw, col, raw_sum, K, KK;
+    std::vector<double> err;
+  };
+  void plan(const FaceRows& R, const FaceComponents& C, const std::vector<int>& last,
+            const std::vector<char>& live, const std::vector<int>& fresh, Exchange& ex) {
+    const int top = ex.top = (int)slot_.size();
+    std::vector<int> at(R.p, -1), root(top), largest(top, -1), sum(top, -1), group(fresh.size(), -1);
+    std::iota(root.begin(), root.end(), 0);
+    std::vector<char> open(top, 0);                      // group with members from outside
+    auto find = [&](int u) { while (root[u] != u) { root[u] = root[root[u]]; u = root[u]; } return u; };
+    for (int t : last) if (!live[t]) for (int j : slot_[t]) if (j < R.p) at[j] = t;
+    for (std::size_t i = 0; i < fresh.size(); ++i) {
+      int g = -1;
+      bool known = true;
+      for (int j : C.member(fresh[i])) {
+        const int t = at[R.name(j)];
+        if (t < 0) { known = false; continue; }
+        const int u = find(t);
+        if (g < 0) g = u; else if (g != u) { root[std::max(g, u)] = std::min(g, u); g = std::min(g, u); }
+      }
+      group[i] = g;
+      if (g >= 0 && !known) open[g] = 1;
+    }
+    std::vector<int> balance(top, 0);
+    for (int t : last) if (!live[t]) balance[find(t)] += (int)slot_[t].size();
+    for (int t = 0; t < top; ++t) if (open[t]) open[find(t)] = 1;
+    for (std::size_t i = 0; i < fresh.size(); ++i) if (group[i] >= 0) {
+      const int g = group[i] = find(group[i]), c = fresh[i];
+      balance[g] -= (int)C.member(c).size();
+      if (largest[g] < 0 || C.member(c).size() > C.member(largest[g]).size()) largest[g] = c;
+    }
+    for (std::size_t i = 0; i < fresh.size(); ++i) {
+      const int g = group[i];
+      if (g < 0 || open[g] || balance[g] != 0 || largest[g] != fresh[i]) continue;
+      sum[g] = (int)ex.sums.size();
+      ex.sums.push_back({fresh[i], {}, {}});
+    }
+    for (int t : last) if (!live[t] && sum[find(t)] >= 0) ex.sums[sum[find(t)]].from.push_back(t);
+    for (std::size_t i = 0; i < fresh.size(); ++i) {
+      const int g = group[i];
+      if (g >= 0 && sum[g] >= 0) {
+        if (largest[g] == fresh[i]) continue;
+        ex.sums[sum[g]].less.push_back((int)ex.direct.size());
+      }
+      ex.direct.push_back(fresh[i]);
+    }
+    std::vector<int> olds(top, 0), news(top, 0), cuts(top, 0), seen(top, -1);
+    for (int t : last) if (!live[t]) ++olds[find(t)];
+    for (std::size_t i = 0; i < fresh.size(); ++i) if (group[i] >= 0) {
+      ++news[group[i]];
+      for (int j : C.member(fresh[i])) { const int t = at[j]; if (t >= 0 && seen[t] != (int)i) { seen[t] = (int)i; ++cuts[group[i]]; } }
+    }
+    auto simple = [&](int g) { return !open[g] && balance[g] == 0 && cuts[g] == olds[g] + news[g] - 1; };
+    ex.part.resize(top);
+    for (int t : last) if (!live[t] && !simple(find(t))) ex.leave.push_back(t);
+    ex.removed = (int)ex.leave.size();
+    std::fill(seen.begin(), seen.end(), -1);
+    for (std::size_t i = 0; i < fresh.size(); ++i) {
+      const int g = group[i], c = fresh[i];
+      if (g < 0 || !simple(g)) { ex.enter.push_back(c); ++ex.added; continue; }
+      ex.whole.emplace_back();
+      ex.whole_of.push_back(c);
+      for (int j : C.member(c)) if (seen[at[j]] != (int)i) {
+        seen[at[j]] = (int)i;
+        ex.whole.back().push_back(top + ex.parts);
+        ex.part[at[j]].push_back(top + ex.parts++);
+      }
+      ex.removed += (int)ex.whole.back().size() - 1;
+      if (largest[g] != c) {
+        ++ex.added;
+        ex.extend.push_back((int)(std::find(ex.direct.begin(), ex.direct.end(), c) - ex.direct.begin()));
+        ex.ext_whole.push_back((int)ex.whole.size() - 1);
+      }
+    }
+  }
+  // Cross-products K of the direct columns with the columns in all slots, and
+  // KK among themselves. A difference keeps the rounding error of the longer
+  // columns it comes from. err_ follows this error relative to the squared
+  // length of each column, and a new column for which it is no longer small is
+  // formed directly.
+  template <class Model> void products(const Model& A, const FaceRows& R, const FaceComponents& C,
+                                       const std::vector<int>& last, Exchange& ex) {
+    const int top = ex.top, room = (int)(ex.direct.size() + ex.sums.size());
+    constexpr double eps = std::numeric_limits<double>::epsilon();
+    if constexpr (Model::kColumns) { ex.raw.resize(A.rows(), room); ex.col.resize(A.rows(), room); }
+    ex.K.resize(top, room);
+    ex.KK.resize(room, room);
+    err_.resize(top, 0.0);
+    direct_products(A, R, C, last, ex, 0);
+    const int formed = (int)ex.direct.size();
+    ex.err.resize(ex.sums.size());
+    std::vector<typename Exchange::Sum> kept;
+    for (auto& u : ex.sums) {
+      double e = 0.0, size = 0.0, v = 0.0;
+      for (int t : u.from) {
+        e += err_[t] * M_(t, t); size += M_(t, t);
+        for (int l : u.from) v += M_(l, t);
+        for (int i : u.less) v -= 2.0 * ex.K(t, i);
+      }
+      for (int i : u.less) { size += ex.KK(i, i); for (int l : u.less) v += ex.KK(l, i); }
+      e += eps * size;
+      if (e <= 1e-14 * v) { ex.err[kept.size()] = e / v; kept.push_back(std::move(u)); }
+      else ex.direct.push_back(u.c);
+    }
+    ex.sums.swap(kept);
+    direct_products(A, R, C, last, ex, formed);
+    if constexpr (Model::kColumns) {
+      ex.raw_sum.setZero(A.rows(), ex.sums.size());
+      for (std::size_t k = 0; k < ex.sums.size(); ++k) {
+        for (int t : ex.sums[k].from) ex.raw_sum.col(k) += raw_.col(t);
+        for (int i : ex.sums[k].less) ex.raw_sum.col(k) -= ex.raw.col(i);
+      }
+    }
+  }
+  // The same for the direct columns from position `at` on.
+  template <class Model> void direct_products(const Model& A, const FaceRows& R, const FaceComponents& C,
+                                              const std::vector<int>& last, Exchange& ex, int at) {
+    const int nd = (int)ex.direct.size(), top = ex.top, k = nd - at;
+    if (!k) return;
+    const MatrixXd* G = nullptr;
+    if constexpr (Model::kColumns) {
+      G = A.gram;
+      ex.raw.middleCols(at, k).setZero();
+      for (int i = at; i < nd; ++i) {
+        for (int j : C.member(ex.direct[i])) A.add_raw(j, ex.raw.col(i));
+        weigh(A, C.member(ex.direct[i]), ex.raw.col(i), ex.col.col(i));
+      }
+      if (!G) {
+        ex.K.middleCols(at, k).noalias() = work_.leftCols(top).transpose() * ex.col.middleCols(at, k);
+        ex.KK.block(0, at, nd, k).noalias() = ex.col.leftCols(nd).transpose() * ex.col.middleCols(at, k);
+      }
+    } else G = &A.G;
+    if (G) {
+      ex.K.middleCols(at, k).setZero();
+      ex.KK.block(0, at, nd, k).setZero();
+      std::vector<int> slot(R.p, -1), pos(C.count(), -1);
+      for (int t : last) for (int j : slot_[t]) slot[j] = t;
+      for (int i = 0; i < nd; ++i) pos[ex.direct[i]] = i;
+      VectorXd g(R.p);
+      for (int i = at; i < nd; ++i) {
+        g.setZero();
+        for (int j : C.member(ex.direct[i])) g += G->col(j);
+        for (int j = 0; j < R.p; ++j) {
+          if (slot[j] >= 0) ex.K(slot[j], i) += g(j);
+          if (C.label[j] >= 0 && pos[C.label[j]] >= 0) ex.KK(pos[C.label[j]], i) += g(j);
+        }
+      }
+    }
+    ex.KK.block(at, 0, k, at) = ex.KK.block(0, at, at, k).transpose();
+  }
+  // The columns behind the factor are combinations of component columns
+  // (basis_, slot and coefficient), so that a component that splits costs one
+  // new column and two that merge one removal. This part precedes the reuse of
+  // slots. Terms t < top are slots, t >= top overlaps, t < 0 direct columns.
+  bool change_basis(const Exchange& ex) {
+    using Term = std::pair<int, double>;
+    for (int i : ex.extend) {
+      VectorXd m = VectorXd::Zero(basis_.size());
+      for (std::size_t k = 0; k < basis_.size(); ++k) for (const Term& u : basis_[k])
+        m(k) += u.second * (u.first >= 0 ? ex.K(u.first, i) : ex.KK(-1 - u.first, i));
+      if (!factor_.append_column(next_++, m, ex.KK(i, i))) return false;
+      basis_.push_back({{-1 - i, 1.0}});
+    }
+    std::vector<int> ext(ex.direct.size(), -1);
+    for (std::size_t i = 0; i < ex.extend.size(); ++i) ext[ex.extend[i]] = ex.ext_whole[i];
+    std::vector<Term> v;
+    if (ex.parts) for (auto& b : basis_) {
+      v.clear();
+      for (const Term& u : b) {
+        const std::vector<int>* to = u.first < 0 ? &ex.whole[ext[-1 - u.first]] : ex.part[u.first].empty() ? nullptr : &ex.part[u.first];
+        if (to) for (int t : *to) v.emplace_back(t, u.second); else v.push_back(u);
+      }
+      // An overlap can come from its old and its new component.
+      std::sort(v.begin(), v.end());
+      b.clear();
+      for (const Term& u : v) if (b.size() && b.back().first == u.first) b.back().second += u.second; else b.push_back(u);
+    }
+    // Restrict to combinations with sum_t test(t) u_t = 0: the first column
+    // that violates it corrects the later ones and leaves.
+    VectorXd test = VectorXd::Zero(ex.top + ex.parts), work = VectorXd::Zero(ex.top + ex.parts);
+    auto restrict_to = [&]() {
+      int pivot = -1;
+      double at = 0.0;
+      for (int k = 0; k < (int)basis_.size(); ++k) {
+        double e = 0.0;
+        for (const Term& u : basis_[k]) e += u.second * test(u.first);
+        if (std::abs(e) < 1e-9) continue;
+        if (pivot < 0) { pivot = k; at = e; for (const Term& u : basis_[k]) work(u.first) = u.second; continue; }
+        const double a = -e / at;
+        factor_.combine(k, pivot, a);
+        v.clear();
+        for (const Term& u : basis_[k]) {
+          const double c = u.second + a * work(u.first);
+          if (std::abs(c) > 1e-9) v.emplace_back(u.first, c);
+          work(u.first) = 0.0;
+        }
+        for (const Term& u : basis_[pivot]) {
+          if (work(u.first) != 0.0) v.emplace_back(u.first, a * u.second);
+          work(u.first) = u.second;
+        }
+        basis_[k] = v;
+      }
+      if (pivot < 0) return false;
+      for (const Term& u : basis_[pivot]) work(u.first) = 0.0;
+      basis_.erase(basis_.begin() + pivot);
+      return factor_.drop(factor_.order()[pivot]);
+    };
+    for (const auto& w : ex.whole) for (std::size_t i = 1; i < w.size(); ++i) {
+      test(w[0]) = -1.0; test(w[i]) = 1.0;
+      const bool ok = restrict_to();
+      test(w[0]) = test(w[i]) = 0.0;
+      if (!ok) return false;
+    }
+    for (int t : ex.leave) {
+      test(t) = 1.0;
+      const bool ok = restrict_to();
+      test(t) = 0.0;
+      if (!ok) return false;
+    }
+    return true;
+  }
+  // Name the new slots, and add the columns of ex.enter.
+  bool enter_basis(const Exchange& ex) {
+    if (ex.parts) {
+      std::vector<int> name(ex.parts, -1);
+      for (std::size_t k = 0; k < ex.whole.size(); ++k) name[ex.whole[k][0] - ex.top] = use_[ex.whole_of[k]];
+      for (auto& b : basis_) {
+        std::size_t n = 0;
+        for (const auto& u : b) {
+          const int t = u.first < ex.top ? u.first : name[u.first - ex.top];
+          if (t >= 0) b[n++] = {t, u.second};
+        }
+        b.resize(n);
+      }
+    }
+    for (int c : ex.enter) {
+      const int t = use_[c];
+      VectorXd m = VectorXd::Zero(basis_.size());
+      for (std::size_t k = 0; k < basis_.size(); ++k) for (const auto& u : basis_[k]) m(k) += u.second * M_(u.first, t);
+      if (!factor_.append_column(next_++, m, M_(t, t))) return false;
+      basis_.push_back({{t, 1.0}});
+    }
+    return factor_.size() == (int)use_.size();
+  }
+  // Write the new columns to their slots.
+  template <class Model> void enter(const Model& A, const FaceComponents& C, const Exchange& ex) {
+    const int nd = (int)ex.direct.size(), ns = (int)ex.sums.size(), top = ex.top;
+    // Products of the sums with all old slots, with the direct columns and among themselves.
+    MatrixXd S = MatrixXd::Zero(top, ns), SK = MatrixXd::Zero(nd, ns), SS(ns, ns);
+    for (int k = 0; k < ns; ++k) {
+      for (int t : ex.sums[k].from) { S.col(k) += M_.col(t).head(top); SK.col(k) += ex.K.row(t).transpose(); }
+      for (int i : ex.sums[k].less) { S.col(k) -= ex.K.col(i); SK.col(k) -= ex.KK.col(i); }
+    }
+    for (int k = 0; k < ns; ++k) for (int l = 0; l < ns; ++l) {
+      double v = 0.0;
+      for (int t : ex.sums[l].from) v += S(t, k);
+      for (int i : ex.sums[l].less) v -= SK(i, k);
+      SS(l, k) = v;
+    }
+    auto put = [&](int c, const auto& old) {
+      M_.col(use_[c]).head(top) = old;
+      M_.row(use_[c]).head(top) = old.transpose();
+    };
+    for (int i = 0; i < nd; ++i) put(ex.direct[i], ex.K.col(i));
+    for (int k = 0; k < ns; ++k) put(ex.sums[k].c, S.col(k));
+    for (int i = 0; i < nd; ++i) {
+      for (int l = 0; l < nd; ++l) M_(use_[ex.direct[l]], use_[ex.direct[i]]) = ex.KK(l, i);
+      for (int k = 0; k < ns; ++k)
+        M_(use_[ex.direct[i]], use_[ex.sums[k].c]) = M_(use_[ex.sums[k].c], use_[ex.direct[i]]) = SK(i, k);
+    }
+    for (int k = 0; k < ns; ++k) for (int l = 0; l < ns; ++l)
+      M_(use_[ex.sums[l].c], use_[ex.sums[k].c]) = 0.5 * (SS(l, k) + SS(k, l));
+    err_.resize(slot_.size(), 0.0);
+    for (int i = 0; i < nd; ++i) err_[use_[ex.direct[i]]] = std::numeric_limits<double>::epsilon();
+    for (int k = 0; k < ns; ++k) err_[use_[ex.sums[k].c]] = ex.err[k];
+    if constexpr (Model::kColumns) {
+      for (int i = 0; i < nd; ++i) { raw_.col(use_[ex.direct[i]]) = ex.raw.col(i); work_.col(use_[ex.direct[i]]) = ex.col.col(i); }
+      for (int k = 0; k < ns; ++k) {
+        raw_.col(use_[ex.sums[k].c]) = ex.raw_sum.col(k);
+        weigh(A, C.member(ex.sums[k].c), use_[ex.sums[k].c]);
+      }
+    }
+  }
+  static bool keeps_columns(double n, double q, double p) {
+    const char* e = std::getenv("SSNAL_FACE_COLUMNS");
+    return !(e && e[0] == '0') && 2.0 * std::min(1.5 * q, p) * n <= std::max(16.0 * 1024 * 1024, n * p);
+  }
+  // Without stored columns the means are subtracted within the products. A
+  // column (beyond the span of the others) that is constant up to rounding is
+  // then lost, and the face is left to the ordinary solver.
+  bool cancelled(int q) const {
+    const VectorXd d = factor_.factor_diagonal();
+    const std::vector<int>& at = factor_.order();
+    for (int k = 0; k < q; ++k) if (d(k) * d(k) < 1e-12 * length_(at[k])) return true;
+    return false;
+  }
+  // Cross-products of the columns `cols` with all component columns, from a
+  // dense A.
+  template <class Model> void dense_products(const Model& A, const FaceComponents& C, const std::vector<int>& cols) {
+    const int n = A.rows(), p = (int)A.A.cols(), q = C.count();
+    const double total = A.sw ? A.sw->squaredNorm() : 0.0;
+    VectorXd m = VectorXd::Zero(q);
+    if (A.sw) for (int c = 0; c < q; ++c) for (int j : C.member(c)) m(c) += (*A.mean)(j);
+    if (A.gram) pairwise(*A.gram, C, cols);
+    else if (2.0 * (double)cols.size() * p > (double)q * q) {   // all of them, by blocks of rows, cost less
+      const int size = 1024;
+      MatrixXd K = MatrixXd::Zero(q, q), W;
+      for (int from = 0; from < n; from += size) {
+        const int len = std::min(size, n - from);
+        W.resize(len, q);
+        for (int c = 0; c < q; ++c) {
+          W.col(c).setConstant(-m(c));
+          for (int j : C.member(c)) W.col(c) += A.A.col(j).segment(from, len);
+          if (A.sw) W.col(c).array() *= A.sw->segment(from, len).array();
+        }
+        add_gram(K, W.transpose());
+      }
+      K.triangularView<Eigen::StrictlyUpper>() = K.transpose();
+      for (int c = 0; c < q; ++c) for (int d = 0; d < q; ++d) M_(use_[d], use_[c]) = K(d, c);
+    } else {
+      MatrixXd Y, P;
+      for (std::size_t from = 0; from < cols.size(); from += 64) {
+        const int k = (int)std::min<std::size_t>(64, cols.size() - from);
+        Y.resize(n, k);
+        for (int i = 0; i < k; ++i) {
+          const int c = cols[from + i];
+          Y.col(i).setConstant(-m(c));
+          for (int j : C.member(c)) Y.col(i) += A.A.col(j);
+          if (A.sw) Y.col(i).array() *= A.sw->array().square();
+        }
+        P.noalias() = A.A.transpose() * Y;
+        for (int i = 0; i < k; ++i) {
+          const int t = use_[cols[from + i]];
+          const double sum = Y.col(i).sum();
+          for (int d = 0; d < q; ++d) {
+            double v = -m(d) * sum;
+            for (int j : C.member(d)) v += P(j, i);
+            M_(use_[d], t) = M_(t, use_[d]) = v;
+          }
+        }
+      }
+    }
+    length_.resize(slot_.size());
+    for (int c = 0; c < q; ++c) length_(use_[c]) = M_(use_[c], use_[c]) + total * m(c) * m(c);
   }
   void pairwise(const MatrixXd& G, const FaceComponents& C, const std::vector<int>& fresh) {
     for (int c : fresh) for (int d = 0; d < C.count(); ++d) {
@@ -411,6 +873,7 @@ class FaceCache {
   // w o (B - 1 m'), so their products are B'W2 B - s m' - m s' + (sum w^2) m m'
   // with W2 = diag(w^2) and s = B'w^2.
   template <class Model> void entry_products(const Model& A, const FaceComponents& C, const std::vector<int>& cols) {
+    if constexpr (Model::kDense) dense_products(A, C, cols);
     if constexpr (Model::kColumns) if constexpr (std::is_same<typename Model::design, SparseAffineDesign>::value) {
       const auto& S = A.A;
       const int n = S.rows(), p = S.cols(), q = C.count();
@@ -465,18 +928,30 @@ class FaceCache {
         M_(use_[d], use_[cols[k]]) = M_(use_[cols[k]], use_[d]) = K(d, k);
     }
   }
-  template <class Model> void weigh(const Model& A, const FaceComponents::Span& mem, int t) {
+  template <class Model, class In, class Out>
+  static void weigh(const Model& A, const FaceComponents::Span& mem, const In& raw, Out&& out) {
     double m = 0.0;
     if (A.mean) for (int j : mem) m += (*A.mean)(j);
-    A.weigh(raw_.col(t), m, work_.col(t));
+    A.weigh(raw, m, out);
+  }
+  template <class Model> void weigh(const Model& A, const FaceComponents::Span& mem, int t) {
+    weigh(A, mem, raw_.col(t), work_.col(t));
   }
   std::vector<std::vector<int>> slot_;    // members by name
   std::vector<int> by_first_, use_, order_;
   MatrixXd raw_, work_, M_;
   int n_ = 0;
   bool entries_ = false;                  // no columns stored, see entry_products
+  bool unstored_ = false;                 //   for a dense A, see dense_products
+  VectorXd length_;                       // squared lengths before centering, by slot
   std::vector<int> row_start_, row_col_;
   std::vector<double> row_val_;
+  std::vector<double> err_;               // relative rounding error in each slot, see products()
+  std::vector<int> owner_;                // component in each slot
+  // With a graph and stored cross-products: the columns behind the factor, in
+  // its order, see change_basis(). next_ is an unused name for one.
+  std::vector<std::vector<std::pair<int, double>>> basis_;
+  int next_ = 0;
   CholFactor factor_;
   bool weights_old_ = false;
 };
@@ -491,8 +966,12 @@ struct FaceOptions {
 
 struct FaceResult {
   VectorXd x, z, grad;         // z in the order coordinates, differences (empty with start)
+  VectorXd resid;              // A x - b behind grad, with stored columns only
   VectorXd start;              // not empty: x has nearly dependent columns, and this
                                // nearby point with independent ones is the next start
+  FaceComponents components;   // the face of x: components, signs of the rows, and
+  std::vector<signed char> signs;   // the gradient of the penalty on it
+  VectorXd slope;
   int systems = 0, searches = 0, singles = 0;
   bool stalled = false;        // no further decrease in x (a lower point than the start)
 };
@@ -663,7 +1142,7 @@ bool face_solve(const Model& A, const FaceRows& R, FaceCache& cache, const Vecto
         pending = false;
         // --- dual completion on the zero rows ---
         VectorXd grad;
-        if constexpr (Model::kColumns) grad = A.transpose(cache.fitted(A, C, a) - A.b);
+        if constexpr (Model::kColumns) { out.resid = cache.fitted(A, C, a) - A.b; grad = A.transpose(out.resid); }
         else {
           grad = -A.atb;
           for (int j = 0; j < p; ++j) if (x(j) != 0.0) grad.noalias() += x(j) * A.G.col(j);
@@ -717,10 +1196,18 @@ bool face_solve(const Model& A, const FaceRows& R, FaceCache& cache, const Vecto
             else { from.push_back(E->a[i - p]); to.push_back(E->b[i - p]); cap.push_back(R.edge * E->c[i - p]); }
             if (!std::isfinite(cap.back())) return false;
           }
-          VectorXd demand(p + 1), unit;
+          VectorXd demand(p + 1), unit(zero.size());
           demand.head(p) = h;
           demand(p) = -h.sum();
-          if (graph_flow_duals(p + 1, from, to, cap, demand, 1.0, unit, &side)) {
+          const bool warm = cache.unit.size() == nr;
+          if (warm) for (std::size_t k = 0; k < zero.size(); ++k) unit(k) = cache.unit(zero[k]);
+          const VectorXd first = unit;
+          const bool feasible = graph_flow_duals(p + 1, from, to, cap, demand, 1.0, unit, &side, 1e-10,
+                                                 warm ? &first : nullptr);
+          cache.unit.resize(nr);
+          for (int i = 0; i < nr; ++i) cache.unit(i) = s[i] == 1 || s[i] == -1 ? s[i] : 0.0;
+          for (std::size_t k = 0; k < zero.size(); ++k) cache.unit(zero[k]) = unit(k);
+          if (feasible) {
             for (std::size_t k = 0; k < zero.size(); ++k) z(zero[k]) = unit(k) * weight(zero[k]);
             side.clear();
           } else {
@@ -740,6 +1227,7 @@ bool face_solve(const Model& A, const FaceRows& R, FaceCache& cache, const Vecto
         if (worst.empty()) {
           for (int i = 0; i < nr; ++i) if (s[i] == 0) { const double w = weight(i); z(i) = std::max(-w, std::min(w, z(i))); }
           out.x = std::move(x); out.z = std::move(z); out.grad = std::move(grad);
+          out.components = std::move(C); out.signs = std::move(s); out.slope = std::move(f);
           return true;
         }
         std::size_t take = std::min<std::size_t>(worst.size(), std::max(16, q));
