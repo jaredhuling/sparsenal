@@ -10,9 +10,25 @@
 # not converge continues with the routes used before.
 # SSNAL_ROBUST_REDUCED=0 turns the route off.
 .robust_reduced_eligible <- function(aug, D, lambda) {
-  !startsWith(Sys.getenv("SSNAL_ROBUST_REDUCED", ""), "0") && lambda > 0 &&
-    8 * as.numeric(aug$n) * as.numeric(aug$p) <= .robust_separable_max_bytes &&
-    (!is.null(.robust_selection_D(D)) || !is.null(.robust_reduced_map(aug)))
+  if (startsWith(Sys.getenv("SSNAL_ROBUST_REDUCED", ""), "0") || !(lambda > 0)) return(FALSE)
+  cells <- as.numeric(aug$n) * as.numeric(aug$p)
+  small <- 8 * cells <= .robust_separable_max_bytes
+  # The route works on a dense copy of the design. Above the storage bound it is
+  # used for a (group) lasso when more than a quarter of the entries are nonzero:
+  # the direct route makes the same copy of such a design
+  # (.robust_direct_design) and is slower. For fusion penalties the direct route
+  # is the faster one at that size.
+  if (!is.null(.robust_selection_D(D))) return(small || .robust_mostly_nonzero(aug))
+  small && !is.null(.robust_reduced_map(aug))
+}
+
+# Counted once per augmentation, since the points of a path share the design.
+.robust_mostly_nonzero <- function(aug) {
+  lazy <- .subset2(aug, "lazy")
+  if (is.environment(lazy) && !is.null(lazy$mostly_nonzero)) return(lazy$mostly_nonzero)
+  out <- .robust_nnzero(aug$X) > 0.25 * as.numeric(aug$n) * as.numeric(aug$p)
+  if (is.environment(lazy)) lazy$mostly_nonzero <- out
+  out
 }
 
 # B = D'(DD')^{-1} for a D of full row rank, NULL otherwise.

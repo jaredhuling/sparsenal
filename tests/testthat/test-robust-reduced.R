@@ -80,3 +80,17 @@ test_that("degenerate Huber designs are solved", {
     expect_true(all(top$beta == 0))
   }
 })
+
+test_that("a dense design above the storage bound keeps the reduced route", {
+  set.seed(20261227)
+  n <- 80; p <- 60; x <- matrix(rnorm(n * p), n); y <- drop(x[, 1:3] %*% c(2, -2, 1)) + rt(n, 3)
+  xs <- x; xs[sample(length(xs), 0.9 * length(xs))] <- 0
+  algorithm <- function(x) unique(unlist(lapply(fit_robust(x, y, penalty = "lasso", lambda = c(20, 10),
+    delta = 1.5)$fits, `[[`, "solver_algorithms")))
+  f <- fit_robust(x, y, penalty = "lasso", lambda = c(20, 10), delta = 1.5)
+  local_mocked_bindings(.robust_separable_max_bytes = 1000, .package = "sparsenal")
+  g <- fit_robust(x, y, penalty = "lasso", lambda = c(20, 10), delta = 1.5)
+  expect_true("huber_reduced_ssnal" %in% algorithm(x))
+  expect_false("huber_reduced_ssnal" %in% algorithm(xs))
+  expect_equal(as.matrix(g$beta), as.matrix(f$beta), tolerance = 1e-10)
+})
