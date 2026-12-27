@@ -16,14 +16,7 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
 source("_style.R")
 ```
 
-<style>
-body { box-sizing: border-box; width: 100%; max-width: 900px; padding: 0 1.25em; font-size: 16px; line-height: 1.55; }
-#TOC { width: auto; max-width: 100%; margin-left: 0; }
-table, pre { display: block; max-width: 100%; overflow-x: auto; }
-img { max-width: 100%; height: auto; margin: 0; }
-p code, td code, li code { white-space: normal; overflow-wrap: anywhere; }
-a:focus-visible, summary:focus-visible { outline: 2px solid #006c77; outline-offset: 2px; }
-</style>
+`r sn_page_style()`
 
 This document describes the model that sparsenal fits, works through one complete analysis, and pairs common data structures with penalties. It is written for anyone starting with the package, from applied analysts to methodologists, and we assume familiarity with linear regression and with fitting models in R. Terms are defined at first use, and the [glossary](#glossary) at the end collects them.
 

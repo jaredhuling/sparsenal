@@ -8,6 +8,21 @@ has_pkg <- function(pkg) {
   nzchar(system.file(package = pkg))
 }
 
+# Page layout of the package vignettes, which are standalone HTML files. The
+# website has its own layout, so nothing is written there (pkgdown sets
+# IN_PKGDOWN). `extra` holds further rules for one document.
+sn_page_style <- function(extra = "") {
+  if (identical(Sys.getenv("IN_PKGDOWN"), "true")) return("")
+  paste(c("<style>",
+    "body { box-sizing: border-box; width: 100%; max-width: 900px; padding: 0 1.25em; font-size: 16px; line-height: 1.55; }",
+    "#TOC { width: auto; max-width: 100%; margin-left: 0; }",
+    "table, pre { display: block; max-width: 100%; overflow-x: auto; }",
+    "img { max-width: 100%; height: auto; margin: 0; }",
+    "p code, td code, li code { white-space: normal; overflow-wrap: anywhere; }",
+    "a:focus-visible, summary:focus-visible { outline: 2px solid #006c77; outline-offset: 2px; }",
+    extra, "</style>"), collapse = "\n")
+}
+
 # One color per family of methods. sparsenal families carry the saturated
 # colors and comparators are grays, visible but recessive. The five colors pass
 # the all-pairs colorblind check (OKLab distance at least 10.8 under simulated

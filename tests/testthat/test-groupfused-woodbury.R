@@ -115,7 +115,7 @@ test_that("the cost rule takes the Woodbury form when p is much larger than n", 
   s_unset <- do.call(.gf_wood_fit, c(list(flag = NA), small))
   s_off <- do.call(.gf_wood_fit, c(list(flag = "0"), small))
   expect_equal(sum(s_unset$diagnostics$groupfused_woodbury_accepted), 0)
-  expect_equal(s_unset$beta, s_off$beta, tolerance = 0)
+  expect_same(s_unset$beta, s_off$beta)
 })
 
 test_that("a rejected Woodbury step falls back to the dense factor of the same H", {

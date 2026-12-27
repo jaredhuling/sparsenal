@@ -464,7 +464,7 @@ The refined solution replaces the original one only if it passes the certificate
 
 **Weighted least squares steps.** For the links that use weighted least squares steps, a joint update of the nonzero coefficients is tried between cycles of coordinate descent. With fixed weights and signs it solves $X_S^\top WX_S\,\delta=X_S^\top r-\lambda(f_S\circ s_S)$, and a factorization is used again as long as the weights and $S$ are the same. The update is retained only if the signs do not change and the objective of the weighted problem decreases.
 
-**Prediction with several responses.** For a multi-response model with $L$ values of $\lambda$, the predictions for response $k$ at new observations are $x_{\rm new}B_k+\mathbf 1a_k^\top$, where $B_k$ and $a_k$ contain the coefficients and intercepts on the original scale. The new predictors are not centered again, and a sparse matrix is multiplied directly. For 6,000 new observations and 800 predictors, a dense copy would require 38.4 megabytes, whereas the predictions for three responses at six values of $\lambda$ require 0.864 megabytes.
+**Prediction with several responses.** For a multi-response model with $L$ values of $\lambda$, the predictions for response $k$ at new observations are $x_{\mathrm{new}}B_k+\mathbf 1a_k^\top$, where $B_k$ and $a_k$ contain the coefficients and intercepts on the original scale. The new predictors are not centered again, and a sparse matrix is multiplied directly. For 6,000 new observations and 800 predictors, a dense copy would require 38.4 megabytes, whereas the predictions for three responses at six values of $\lambda$ require 0.864 megabytes.
 
 ## References
 

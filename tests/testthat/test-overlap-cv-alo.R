@@ -19,8 +19,8 @@ test_that("overlap CV: parallel == serial (bit-identical) for list groups", {
                          foldid = fid, type.measure = "mse", parallel = TRUE, control = list(fdev = 0, devmax = 2))
 
   expect_s3_class(cv_ser, "cv.sparsenal")
-  expect_equal(cv_par$cvm, cv_ser$cvm, tolerance = 0)
-  expect_equal(cv_par$cvsd, cv_ser$cvsd, tolerance = 0)
+  expect_same(cv_par$cvm, cv_ser$cvm)
+  expect_same(cv_par$cvsd, cv_ser$cvsd)
   expect_identical(cv_par$lambda.min, cv_ser$lambda.min)
   expect_identical(cv_par$lambda.1se, cv_ser$lambda.1se)
 })

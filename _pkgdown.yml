@@ -2,6 +2,10 @@ url: https://jaredhuling.github.io/sparsenal/
 
 template:
   bootstrap: 5
+  math-rendering: mathjax
+  includes:
+    in_header: |
+      <style>mjx-container[display="true"] { overflow-x: auto; overflow-y: hidden; padding: .2em 0; }</style>
 
 navbar:
   components:

@@ -378,9 +378,7 @@ table, pre { display: block; max-width: 100%; overflow-x: auto; }
 img { max-width: 100%; height: auto; margin: 0; }
 p code, td code, li code { white-space: normal; overflow-wrap: anywhere; }
 a:focus-visible, summary:focus-visible { outline: 2px solid #006c77; outline-offset: 2px; }
-h2 { margin-top: 2em; border-bottom: 1px solid #bfd5dc; padding-bottom: .35em; }
-h3 { color: #174b5b; margin-top: 1.7em; }
-.math.display, .MathJax_Display { overflow-x: auto; overflow-y: hidden; padding: .3em 0; }
+h2 { margin-top: 2em; border-bottom: 1px solid #bfd5dc; padding-bottom: .35em; } h3 { color: #174b5b; margin-top: 1.7em; } .math.display, .MathJax_Display { overflow-x: auto; overflow-y: hidden; padding: .3em 0; }
 </style>
 <p>The lasso, the group lasso, the fused lasso and their nonconvex
 counterparts are usually presented as separate methods, each with its
@@ -693,13 +691,14 @@ response, the intercept, the observation weights and the constant <span class="m
 <p><span class="math display">\[
 F(\beta)=\tfrac12\lVert y-X\beta\rVert_2^2+P_\lambda(\beta).
 \]</span></p>
-<p>To see what this means for the lasso, let <span class="math inline">\(x^{\rm raw}_{ij}\)</span> and <span class="math inline">\(y^{\rm raw}_i\)</span> be the original data, <span class="math inline">\(\bar x_j\)</span> and <span class="math inline">\(\bar y\)</span> their weighted means, and <span class="math inline">\(\mathrm{sd}_j\)</span> the weighted standard
+<p>To see what this means for the lasso, let <span class="math inline">\(x^{\mathrm{raw}}_{ij}\)</span> and <span class="math inline">\(y^{\mathrm{raw}}_i\)</span> be the original data,
+<span class="math inline">\(\bar x_j\)</span> and <span class="math inline">\(\bar y\)</span> their weighted means, and <span class="math inline">\(\mathrm{sd}_j\)</span> the weighted standard
 deviation of predictor <span class="math inline">\(j\)</span> with
 divisor <span class="math inline">\(n\)</span>. Then</p>
 <p><span class="math display">\[
-X_{ij}=\sqrt{\tfrac{w_i}{n}}\;\frac{x^{\rm raw}_{ij}-\bar
+X_{ij}=\sqrt{\tfrac{w_i}{n}}\;\frac{x^{\mathrm{raw}}_{ij}-\bar
 x_j}{\mathrm{sd}_j},\qquad
-y_i=\sqrt{\tfrac{w_i}{n}}\;(y^{\rm raw}_i-\bar y),
+y_i=\sqrt{\tfrac{w_i}{n}}\;(y^{\mathrm{raw}}_i-\bar y),
 \]</span></p>
 <p>and each column of <span class="math inline">\(X\)</span> has norm
 one. The coefficients returned to the user are <span class="math inline">\(\beta_j/\mathrm{sd}_j\)</span>, and the intercept
@@ -1581,11 +1580,11 @@ passes the certificate of <a href="#optimality-conditions-and-certificates">Sect
 <p>To illustrate the algorithm, consider the fused lasso for eight
 observations of a sequence, with <span class="math inline">\(X=I\)</span> and the penalty <span class="math inline">\(\lambda\sum_j\lvert\beta_{j+1}-\beta_j\rvert\)</span>.
 The free parameters are the levels of the segments between changes. For
-a segment <span class="math inline">\(C\)</span> of <span class="math inline">\(n_C\)</span> observations, with <span class="math inline">\(s_{\rm left}\)</span> and <span class="math inline">\(s_{\rm right}\)</span> the signs of the changes at
-its two ends (zero at the ends of the sequence), setting the gradient to
-zero gives the level</p>
+a segment <span class="math inline">\(C\)</span> of <span class="math inline">\(n_C\)</span> observations, with <span class="math inline">\(s_{\mathrm{left}}\)</span> and <span class="math inline">\(s_{\mathrm{right}}\)</span> the signs of the
+changes at its two ends (zero at the ends of the sequence), setting the
+gradient to zero gives the level</p>
 <p><span class="math display">\[
-a_C=\bar y_C+\frac{\lambda(s_{\rm right}-s_{\rm left})}{n_C}.
+a_C=\bar y_C+\frac{\lambda(s_{\mathrm{right}}-s_{\mathrm{left}})}{n_C}.
 \]</span></p>
 <p>The dual variable of the difference between positions <span class="math inline">\(j\)</span> and <span class="math inline">\(j+1\)</span> follows from the cumulative sum of
 the residuals, <span class="math inline">\(z_j=-\sum_{i\le
@@ -2305,9 +2304,9 @@ quadratic approximation at the current <span class="math inline">\(\eta\)</span>
 <p>the approximation equals <span class="math inline">\(\tfrac12\sum_iW_i(\zeta_i-\beta_0-x_i^\top\beta)^2\)</span>
 up to a constant. Each step therefore solves a weighted Gaussian problem
 with the original penalty. Methods of this form are known as proximal
-Newton methods (Lee, Sun and Saunders, 2014). If <span class="math inline">\(\beta^{\rm new}\)</span> is the solution, the
-direction <span class="math inline">\(\beta^{\rm new}-\beta\)</span> is
-a descent direction whenever the weights are positive and <span class="math inline">\(\beta\)</span> is not optimal. The step is halved
+Newton methods (Lee, Sun and Saunders, 2014). If <span class="math inline">\(\beta^{\mathrm{new}}\)</span> is the solution, the
+direction <span class="math inline">\(\beta^{\mathrm{new}}-\beta\)</span> is a descent
+direction whenever the weights are positive and <span class="math inline">\(\beta\)</span> is not optimal. The step is halved
 until the penalized deviance decreases sufficiently and each linear
 predictor lies in the domain of the link. This is the default
 (<code>glm_method = &quot;direct&quot;</code>), in which the weighted problem is
@@ -2734,7 +2733,7 @@ weights the working weights at the intercept-only fit equal <span class="math in
 would be nonconvex from the start of the path. For a response that is
 not Gaussian, the fitted objective therefore uses <span class="math inline">\(\gamma/\bar q\)</span>, where</p>
 <p><span class="math display">\[
-\bar q=\frac1n\sum_{i=1}^nW^{\rm raw}_{i}(\hat\beta_0)
+\bar q=\frac1n\sum_{i=1}^nW^{\mathrm{raw}}_{i}(\hat\beta_0)
 \]</span></p>
 <p>is the average working weight at the intercept-only fit, with prior
 weights scaled to average one. When <span class="math inline">\(\hat

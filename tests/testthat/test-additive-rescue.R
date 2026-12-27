@@ -197,6 +197,6 @@ test_that("public rescue ledger uses selection outcomes and inference rows stay 
   expect_true(all(ledger$relative_gap[rescued] <= fit_args$tol))
   expect_identical(first$selection$basis_ledger, second$selection$basis_ledger)
   expect_identical(first$selection$grid, second$selection$grid)
-  expect_equal(first$selection$fit$theta, second$selection$fit$theta, tolerance = 0)
+  expect_same(first$selection$fit$theta, second$selection$fit$theta)
   expect_false(isTRUE(all.equal(first$refit$theta, second$refit$theta)))
 })

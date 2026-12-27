@@ -11,9 +11,9 @@ test_that("Gaussian identity spellings use identical lasso arithmetic", {
   )
   for (fit in fits[-1]) {
     expect_identical(fit$family, "gaussian")
-    expect_equal(fit$beta, fits[[1]]$beta, tolerance = 0)
-    expect_equal(fit$a0, fits[[1]]$a0, tolerance = 0)
-    expect_equal(fit$kkt, fits[[1]]$kkt, tolerance = 0)
+    expect_same(fit$beta, fits[[1]]$beta)
+    expect_same(fit$a0, fits[[1]]$a0)
+    expect_same(fit$kkt, fits[[1]]$kkt)
   }
 })
 
@@ -36,8 +36,8 @@ test_that("Gaussian identity spellings agree for structured penalties", {
                                    penalty = penalty, D = D, lambda = lambda),
                               extra))
     expect_identical(b$family, "gaussian")
-    expect_equal(b$beta, a$beta, tolerance = 0)
-    expect_equal(b$kkt, a$kkt, tolerance = 0)
+    expect_same(b$beta, a$beta)
+    expect_same(b$kkt, a$kkt)
   }
 })
 

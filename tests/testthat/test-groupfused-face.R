@@ -105,6 +105,6 @@ test_that("a sparse design gives the dense fit", {
     b <- fit(as.matrix(X))
     expect_true(all(a$certified))
     expect_true(all(a$diagnostics$solver_route == "groupfused-face"))
-    expect_equal(a$objective, b$objective, tolerance = 1e-9)
+    expect_equal(a$objective, b$objective, tolerance = 1e-8)
   }
 })

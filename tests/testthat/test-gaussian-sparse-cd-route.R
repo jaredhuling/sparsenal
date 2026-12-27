@@ -151,8 +151,8 @@ test_that("a rejected CD path keeps its certified points and continues from them
     rej <- do.call(sparsenal:::sparse_ssnal_sieve_path_cpp,
                    c(a, list(allow_cd = TRUE, cd_max_sweeps = cap, cd_budget_growth = FALSE)))
     expect_true(rej$cd_attempted); expect_false(rej$cd_accepted)
-    expect_equal(rej$beta, sieve$beta, tolerance = 0)
-    expect_equal(rej$kkt, sieve$kkt, tolerance = 0)
+    expect_same(rej$beta, sieve$beta)
+    expect_same(rej$kkt, sieve$kkt)
     expect_equal(sum(rej$attempted_diagnostics$cd_path_rejected), 1)
   }
   # Default: a mid-path rejection keeps the certified CD points unchanged and
@@ -163,7 +163,7 @@ test_that("a rejected CD path keeps its certified points and continues from them
   expect_gt(K, 1L); expect_lt(K, length(lam))
   expect_identical(K, rej$cd_path_points_attempted - 1L)
   expect_equal(ncol(rej$beta), length(lam))
-  expect_equal(rej$beta[, seq_len(K)], full$beta[, seq_len(K)], tolerance = 0)
+  expect_same(rej$beta[, seq_len(K)], full$beta[, seq_len(K)])
   expect_equal(rej$npasses[seq_len(K)], full$npasses[seq_len(K)])
   expect_true(all(rej$kkt <= 1e-6)); expect_true(all(rej$gap <= 1e-6))
   obj <- function(f) vapply(seq_along(lam), function(j) {

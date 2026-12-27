@@ -160,7 +160,7 @@ test_that("selection dispatch excludes general operators, wide, and identity des
     on <- do.call(.gf_selection_fit, c(list(flag = "1"), args))
     off <- do.call(.gf_selection_fit, c(list(flag = "0"), args))
     expect_equal(sum(on$diagnostics$groupfused_selection_attempted), 0, info = nm)
-    expect_equal(on$beta, off$beta, tolerance = 0, info = nm)
+    expect_same(on$beta, off$beta, info = nm)
   }
 })
 
@@ -204,5 +204,5 @@ test_that("robust dense workspaces retain their established Newton route", {
   on <- fit("1"); off <- fit("0")
   expect_identical(on$workspace_route, "dense-z")
   expect_equal(sum(on$diagnostics$groupfused_selection_attempted), 0)
-  expect_equal(on$beta, off$beta, tolerance = 0)
+  expect_same(on$beta, off$beta)
 })

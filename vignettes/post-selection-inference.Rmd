@@ -20,14 +20,7 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
 source("_style.R")
 ```
 
-<style>
-body { box-sizing: border-box; width: 100%; max-width: 900px; padding: 0 1.25em; font-size: 16px; line-height: 1.55; }
-#TOC { width: auto; max-width: 100%; margin-left: 0; }
-table, pre { display: block; max-width: 100%; overflow-x: auto; }
-img { max-width: 100%; height: auto; margin: 0; }
-p code, td code, li code { white-space: normal; overflow-wrap: anywhere; }
-a:focus-visible, summary:focus-visible { outline: 2px solid #006c77; outline-offset: 2px; }
-</style>
+`r sn_page_style()`
 
 This document describes confidence intervals and p-values for coefficients, or for fused regions of a signal, that were selected by fitting a penalized model to the same data. It is written for analysts who want to report uncertainty after selection, and we assume the model, notation and [glossary](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#glossary) of [Getting started](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html) and the tuning methods of [Hyperparameter tuning and checking a fit](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html).
 

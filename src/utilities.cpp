@@ -1,6 +1,7 @@
 // [[Rcpp::depends(RcppEigen)]]
 // Smaller routines.
 #include <RcppEigen.h>
+#include <R_ext/Rdynload.h>
 #include "ssnal_engine_groupfused.h"
 #include "fused1d_exact.h"
 #include "graph_flow.h"
@@ -2363,3 +2364,7 @@ Rcpp::List cv_thread_batch_cpp(Rcpp::List jobs, int threads) {
     out[i] = (parsed[i] && !parsed[i]->failed) ? parsed[i]->finish() : R_NilValue;
   return out;
 }
+
+// The routines are called only through their registered symbols.
+// [[Rcpp::init]]
+void sparsenal_force_symbols(DllInfo* dll) { R_forceSymbols(dll, TRUE); }
