@@ -7,6 +7,12 @@
 #   Rscript analysis/benchmark/structured.R --merge
 #   Rscript analysis/benchmark/structured.R --quick [problem ...]
 #     5 values of lambda, one run, 20 s cap, output to output/structured-quick/
+#   Rscript analysis/benchmark/structured.R --overlap-n <family> <n>
+#   Rscript analysis/benchmark/structured.R --overlap-n --merge
+#     the direct overlapping group lasso with p = 200 for one family (gaussian,
+#     binomial or cox) and one n: sparsenal and vennLasso, three data sets, each
+#     fit stopped after 900 s. Blocks go to output/overlap_n/, the merged table to
+#     vignettes/articles/results/benchmark/overlap_n.rds.
 #
 # line_cox and overlap_direct_cox: a Cox model with the same penalties, no tied times.
 #
@@ -264,11 +270,8 @@ timed <- function(f) {
   }
   list(seconds = median(s), value = v)
 }
-run_set <- function(nm, set) {
-  set.seed(if (set == 1L) make_seed("structured", nm) else make_seed("structured", nm, set))
-  d <- problems[[nm]]$make(); lam <- lambda_grid(d)
-  use <- names(solvers)[vapply(solvers, function(s) isTRUE(s$can(d)), TRUE)]
-  if (nm == "trend") use <- setdiff(use, "flsa")
+compare_packages <- function(d, use) {
+  lam <- lambda_grid(d)
   # load the packages first
   invisible(suppressWarnings(lapply(use, function(s) try(solvers[[s]]$fit(d, lam[1:2]), silent = TRUE))))
   res <- lapply(use, function(s) timed(function() suppressWarnings(solvers[[s]]$fit(d, lam))))
@@ -277,6 +280,24 @@ run_set <- function(nm, set) {
   data.frame(solver = use, seconds = vapply(res, `[[`, 0, "seconds"), excess = vapply(obj, function(o) max((o - best) / best), 0),
     finished = !vapply(res, function(r) inherits(r$value, "failed"), TRUE),
     message = vapply(res, function(r) if (inherits(r$value, "failed")) r$value$msg else "", ""))
+}
+run_set <- function(nm, set) {
+  set.seed(if (set == 1L) make_seed("structured", nm) else make_seed("structured", nm, set))
+  d <- problems[[nm]]$make()
+  use <- names(solvers)[vapply(solvers, function(s) isTRUE(s$can(d)), TRUE)]
+  if (nm == "trend") use <- setdiff(use, "flsa")
+  compare_packages(d, use)
+}
+run_overlap_n <- function(family, n, dir, sets = 3L) {
+  tab <- do.call(rbind, lapply(seq_len(sets), function(set) {
+    set.seed(make_seed("overlap_n", family, n, set))
+    r <- compare_packages(windows(n, 200, "direct", family), c("sparsenal", "vennLasso"))
+    data.frame(family = family, n = n, p = 200, set = set, r[c("solver", "seconds", "excess", "finished")],
+               version = vapply(r$solver, function(s) as.character(utils::packageVersion(s)), ""), row.names = NULL)
+  }))
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+  saveRDS(tab, file.path(dir, sprintf("%s_%d.rds", family, as.integer(n))))
+  print(tab, digits = 3)
 }
 run_problem <- function(nm) {
   sets <- if (quick || !grepl("^overlap", nm)) 1L else if (nm == "overlap_direct_wide") 20L else 5L
@@ -292,7 +313,19 @@ run_problem <- function(nm) {
   saveRDS(tab, file.path(out_dir, paste0(nm, ".rds")))
   print(tab[, c("problem", "solver", "seconds", "low", "high", "excess", "finished", "message")], digits = 3)
 }
-if ("--merge" %in% args) {
+if ("--overlap-n" %in% args) {
+  dir <- file.path("analysis", "benchmark", "output", "overlap_n")
+  if ("--merge" %in% args) {
+    tab <- do.call(rbind, lapply(list.files(dir, "[.]rds$", full.names = TRUE), readRDS))
+    tab <- tab[order(match(tab$family, c("gaussian", "binomial", "cox")), tab$n, tab$set, tab$solver), ]
+    rownames(tab) <- NULL
+    write_results(list(table = tab, lambdas = K, cap = 900), "benchmark", "overlap_n")
+    print(aggregate(seconds ~ solver + n + family, tab, median))
+  } else {
+    a <- setdiff(args, "--overlap-n"); cap <- 900
+    run_overlap_n(match.arg(a[1], c("gaussian", "binomial", "cox")), as.numeric(a[2]), dir)
+  }
+} else if ("--merge" %in% args) {
   # A problem without a block keeps its rows of the stored table.
   file <- file.path("vignettes", "articles", "results", "benchmark", "structured.rds")
   old <- if (file.exists(file)) readRDS(file)$table

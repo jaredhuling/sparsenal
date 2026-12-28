@@ -1,6 +1,6 @@
 ---
 title: "Speed at matched accuracy"
-description: "Time for sparsenal and other packages (glmnet, adelie, biglasso, ncvreg, grpreg, gglasso, sparsegl, SSLASSO, genlasso and hqreg) to compute a solution path to the same accuracy, with each package's accuracy at its default settings, on simulated designs and the Tecator spectra."
+description: "Time for sparsenal and other packages (glmnet, adelie, biglasso, ncvreg, grpreg, gglasso, sparsegl, SSLASSO, genlasso, hqreg and vennLasso) to compute a solution path to the same accuracy, with each package's accuracy at its default settings, on simulated designs and the Tecator spectra."
 ---
 
 ```{r setup, include=FALSE}
@@ -138,6 +138,47 @@ knitr::kable(data.frame(
   check.names = FALSE), align = "rrlll",
   caption = "Huber lasso: seconds for a 50-point path. Accuracy is the larger of the largest relative objective gap and the largest KKT residual over the path; sparsenal's entries meet the criterion of 1e-6, and hqreg's do not.")
 ```
+
+### Overlapping groups {#overlapping-groups}
+
+```{r overlap-setup}
+ov <- read_results("benchmark", "overlap_n")
+ot <- ov$table
+om <- aggregate(seconds ~ solver + n + family, ot, median)
+om$low <- aggregate(seconds ~ solver + n + family, ot, min)$seconds
+om$high <- aggregate(seconds ~ solver + n + family, ot, max)$seconds
+ow <- merge(om[om$solver == "sparsenal", c("family", "n", "seconds")], om[om$solver == "vennLasso", c("family", "n", "seconds")],
+            by = c("family", "n"), suffixes = c("_s", "_v"))
+ow$ratio <- ow$seconds_v / ow$seconds_s
+glm_ov <- ow[ow$family != "gaussian", ]; lin_ov <- ow[ow$family == "gaussian", ]
+top_ov <- function(f, col) secs(ow[ow$family == f & ow$n == 1e5, col])
+venn_excess <- max(ot$excess[ot$solver == "vennLasso"])
+stopifnot(nrow(ot) == 90, all(ot$finished), nrow(ow) == 15, max(ow$n) == 1e5, all(glm_ov$ratio > 20), all(lin_ov$ratio < 1), max(lin_ov$seconds_s) < 1,
+          max(ot$excess[ot$solver == "sparsenal"]) < 1e-13, venn_excess < 1e-4,
+          min(glm_ov$ratio[glm_ov$n >= 10000]) > max(glm_ov$ratio[glm_ov$n == 1000]))
+```
+
+The direct [overlapping group lasso](overlapping-groups.html) penalizes the sum of the norms of groups that share predictors. vennLasso fits it to linear, logistic and Cox models by the alternating direction method of multipliers (ADMM). The figure compares the two packages for $p$ = 200 predictors in groups of 20, where neighboring groups share 10, as $n$ grows from 1,000 to 100,000. Both packages are run at their default settings on the same `r ov$lambdas` values of $\lambda$, so this comparison is not at matched accuracy, and the accuracy is described by the objective.
+
+```{r fig-overlap-n, eval = has_pkg("ggplot2"), fig.width = 10, out.width = "100%", fig.height = 4.1, fig.cap = "Direct overlapping group lasso with 200 predictors: time for a path of 30 values of lambda at the default settings of each package. Points are medians over three simulated data sets, and vertical bars join the smallest and largest times, which are often too close to be visible."}
+om$panel <- factor(c(gaussian = "Linear", binomial = "Logistic", cox = "Cox")[om$family], c("Linear", "Logistic", "Cox"))
+om <- om[order(om$solver == "sparsenal"), ]
+end <- om[om$n == max(om$n), ]
+ggplot(om, aes(n, seconds, group = solver)) +
+  geom_line(aes(colour = solver, linetype = solver, linewidth = solver)) +
+  geom_linerange(aes(ymin = low, ymax = high, colour = solver), linewidth = 0.5) +
+  geom_point(aes(colour = solver, shape = solver, fill = solver), size = 2.3, stroke = 0.8) +
+  geom_text(data = end, aes(x = n * 1.35, label = solver, fontface = ifelse(solver == "sparsenal", "bold", "plain")),
+            hjust = 0, size = 3.5, colour = "grey10") +
+  geom_blank(data = end, aes(x = n * 13)) +
+  facet_wrap(~panel) + sn_package_scales(c("sparsenal", "vennLasso")) +
+  scale_x_log10("Number of observations n (log scale)", breaks = c(1e3, 1e4, 1e5), minor_breaks = NULL, labels = big) +
+  scale_y_log10("Seconds for a 30-point path (log scale)", breaks = 10^(-2:2), minor_breaks = NULL,
+                labels = function(b) format(b, scientific = FALSE, drop0trailing = TRUE, trim = TRUE)) +
+  theme_sn(11)
+```
+
+For the logistic and Cox models, vennLasso takes `r round(min(glm_ov$ratio))` to `r round(max(glm_ov$ratio))` times as long as sparsenal, and at least `r floor(min(glm_ov$ratio[glm_ov$n >= 10000]))` times as long when $n$ is 10,000 or more. With 100,000 observations, the median times are `r top_ov("binomial", "seconds_v")` seconds for vennLasso and `r top_ov("binomial", "seconds_s")` for sparsenal in the logistic model, and `r top_ov("cox", "seconds_v")` and `r top_ov("cox", "seconds_s")` seconds in the Cox model. For the linear model vennLasso is faster at every size, by factors of `r sprintf("%.1f", min(1 / lin_ov$ratio))` to `r sprintf("%.1f", max(1 / lin_ov$ratio))`, and both packages take less than a second. sparsenal had the smaller objective, up to rounding, at every value of $\lambda$, and the objective of vennLasso exceeded it by at most `r sprintf("%.3f", 100 * venn_excess)` percent.
 
 ## One design per penalty
 
@@ -325,7 +366,7 @@ The strict KKT target matters most for the selected variables. On `r nrow(sg_def
 
 ## Scope of the comparison
 
-Each design is a single simulated data set, so the times describe these designs rather than average behavior, and correlation, signal strength and the depth of the $\lambda$ grid all change the cost of every solver. Times are for the full path on one core and include each package's R overhead. When less accuracy is needed, for example when $\lambda$ is selected by cross-validation, each package can be run at its default.
+Each design is a single simulated data set, except for the overlapping groups, which have three at each size, so the times describe these designs rather than average behavior, and correlation, signal strength and the depth of the $\lambda$ grid all change the cost of every solver. Times are for the full path on one core and include each package's R overhead. When less accuracy is needed, for example when $\lambda$ is selected by cross-validation, each package can be run at its default.
 
 ## Benchmark details
 
@@ -355,6 +396,8 @@ The predictors come from a one-factor model with pairwise correlation `r unique(
 
 **Huber lasso.** The objective is $\sum_i \rho_\delta(y_i - \alpha - x_i^\top\beta) + \lambda\|\beta\|_1$ on the original scale of the predictors, with $\rho_\delta(t) = t^2/2$ for $|t| \le \delta$ and $\delta|t| - \delta^2/2$ otherwise, and $\delta$ fixed at 1.345 times the noise standard deviation. The columns are exactly standardized, and 10 percent of the responses are shifted upward by 10 noise standard deviations. hqreg minimizes $n^{-1}\sum_i \rho_\gamma(r_i)/\gamma + \lambda_h\|\beta\|_1$, the same problem at $\gamma = \delta$ and $\lambda_h = \lambda/(n\delta)$. The KKT residual is the one `fit_robust()` uses to certify a fit, and the reference path comes from `fit_robust()` at `solver_tol = 1e-9`.
 
+**Overlapping groups.** The predictors are independent and standard normal, and are then centered and scaled to mean square one. Three of the 19 groups have nonzero coefficients. The linear predictor has standard deviation 1.7 in the linear model, where the noise has standard deviation 1, and in the logistic model, and standard deviation 1 in the Cox model, where the hazard is constant over time and about three quarters of the times are events. The $\lambda$ grid runs down to $10^{-2}\lambda_{\max}$. Each fit is timed three times and the median is used, or once when it takes more than 10 seconds.
+
 **Lasso designs across families.** Gaussian responses have signal-to-noise ratio 3; binomial responses follow a logistic model whose linear predictor has standard deviation 2; Poisson responses have log mean $\log 5$ plus a linear predictor with standard deviation 0.5. In the separable design the binomial response is the sign of the first predictor plus a small noise. Each path has 50 values of $\lambda$ down to $10^{-3}\lambda_{\max}$ ($10^{-2}\lambda_{\max}$ for the Gaussian family and $2 \times 10^{-2}\lambda_{\max}$ for the others when $p > n$). biglasso has no Poisson family, and biglasso and ncvreg take dense predictors only. The default and the first setting that meets the criterion are timed five times (median reported) and the other settings once. A ladder ends when a setting improves neither the largest objective excess nor the largest KKT residual by a factor of 2, when a first run exceeds 300 seconds without meeting the criterion, or before a setting whose predicted time exceeds 1,200 seconds. The table below compares sparsenal and glmnet with each package's own sequence of $\lambda$ values; glmnet ends its sequence early when the deviance explained stops changing.
 
 ```{r census-own-grid}
@@ -371,7 +414,7 @@ knitr::kable(data.frame(Family = fam_lab[os$family], Design = des_lab[os$design]
 
 **Selected variables.** The reference solution is sparsenal at `tol = 1e-10`. The variables left out by glmnet had reference coefficients at most `r sprintf("%.1f", 100 * max(sel$FE_rel_max))` percent of the largest at that $\lambda$, and those added had $|x_j^\top r|/n$ at the reference solution at least `r sprintf("%.0f", 100 * floor(100 * fi_min) / 100)` percent of $\lambda$ (a variable enters at 100 percent).
 
-**Machine.** All runs were single-threaded on an `r meta$cpu` with `r round(meta$memory_gb)` GB of memory, `r meta$R`, sparsenal `r meta$versions[["sparsenal"]]`, glmnet `r scal$versions[["glmnet"]]` for the scaling designs and for the comparison with each package's own sequence of $\lambda$ values and `r meta$versions[["glmnet"]]` for the others, grpreg `r meta$versions[["grpreg"]]`, ncvreg `r meta$versions[["ncvreg"]]`, SSLASSO `r meta$versions[["SSLASSO"]]` and genlasso `r meta$versions[["genlasso"]]`. Times depend on the hardware and on the BLAS library. The scripts that produce the results, with the full ladders, settings and seeds, are in `analysis/benchmark/` of the package source.
+**Machine.** All runs were single-threaded on an `r meta$cpu` with `r round(meta$memory_gb)` GB of memory, `r meta$R`, sparsenal `r meta$versions[["sparsenal"]]`, glmnet `r scal$versions[["glmnet"]]` for the scaling designs and for the comparison with each package's own sequence of $\lambda$ values and `r meta$versions[["glmnet"]]` for the others, grpreg `r meta$versions[["grpreg"]]`, ncvreg `r meta$versions[["ncvreg"]]`, SSLASSO `r meta$versions[["SSLASSO"]]`, genlasso `r meta$versions[["genlasso"]]` and vennLasso `r unique(ot$version[ot$solver == "vennLasso"])`. Times depend on the hardware and on the BLAS library. The scripts that produce the results, with the full ladders, settings and seeds, are in `analysis/benchmark/` of the package source.
 
 </details>
 

@@ -19,7 +19,7 @@ GUARD = $(call guard,4000)
 	benchmark benchmark-quick benchmark-summary benchmark-scaling benchmark-scaling-quick \
 	benchmark-census-cell benchmark-census-import benchmark-defaults benchmark-defaults-quick \
 	benchmark-overlap benchmark-overlap-quick benchmark-broad benchmark-broad-quick benchmark-broad-summary \
-	benchmark-census-path-summary benchmark-selection benchmark-structured benchmark-structured-quick \
+	benchmark-census-path-summary benchmark-selection benchmark-structured benchmark-structured-quick benchmark-overlap-n \
 	readme readme-render logo
 help:
 	@echo "Targets (run from the package root: make -f analysis/Makefile <target>):"
@@ -68,6 +68,7 @@ help:
 	@echo "  benchmark-overlap-quick  Venn design with 5 lambdas and one timing run, output to analysis/benchmark/output/overlap-quick/"
 	@echo "  benchmark-structured  fused lasso, trend filtering, overlapping groups, group MCP, sparse group lasso and Cox lasso against every package that fits them (one process per problem); quiet machine"
 	@echo "  benchmark-structured-quick  5 lambdas, one run and a 20 s cap, output to analysis/benchmark/output/structured-quick/"
+	@echo "  benchmark-overlap-n  direct overlapping group lasso against vennLasso for n from 1,000 to 100,000 (one process per family and n); quiet machine, about two hours"
 	@echo "  benchmark-defaults  accuracy and time at each package's default (scaling points and census lasso cells); quiet machine"
 	@echo "  benchmark-defaults-quick  reduced smoke run, output to analysis/benchmark/output/defaults-quick/"
 	@echo "  benchmark-broad     speed against every major package (census lasso cells, lasso and group lasso scaling points, default fits), then its summary; quiet machine, about 15 hours"
@@ -311,6 +312,14 @@ benchmark-structured:
 
 benchmark-structured-quick:
 	$(BENCH_GUARD) Rscript analysis/benchmark/structured.R --quick
+
+# Direct overlapping group lasso as n grows, against vennLasso (benchmark
+# article). Blocks in output/overlap_n/. Needs vennLasso.
+benchmark-overlap-n:
+	for n in 1000 3000 10000 30000 100000; do for f in gaussian binomial cox; do \
+	  $(QUIET_WAIT); $(BENCH_GUARD) Rscript analysis/benchmark/structured.R --overlap-n $$f $$n; \
+	done; done
+	$(GUARD) Rscript analysis/benchmark/structured.R --overlap-n --merge
 
 # Accuracy and time at each package's default setting (README table and the
 # top rows of the scaling figures). Wall times; quiet machine; about 1 to 2 hours
