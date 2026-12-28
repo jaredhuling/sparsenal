@@ -374,3 +374,7 @@ knitr::kable(data.frame(Family = fam_lab[os$family], Design = des_lab[os$design]
 **Machine.** All runs were single-threaded on an `r meta$cpu` with `r round(meta$memory_gb)` GB of memory, `r meta$R`, sparsenal `r meta$versions[["sparsenal"]]`, glmnet `r scal$versions[["glmnet"]]` for the scaling designs and for the comparison with each package's own sequence of $\lambda$ values and `r meta$versions[["glmnet"]]` for the others, grpreg `r meta$versions[["grpreg"]]`, ncvreg `r meta$versions[["ncvreg"]]`, SSLASSO `r meta$versions[["SSLASSO"]]` and genlasso `r meta$versions[["genlasso"]]`. Times depend on the hardware and on the BLAS library. The scripts that produce the results, with the full ladders, settings and seeds, are in `analysis/benchmark/` of the package source.
 
 </details>
+
+---
+
+*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*

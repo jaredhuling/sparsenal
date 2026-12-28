@@ -229,3 +229,7 @@ stopifnot(nc$cold_certified, nc$path_certified, g$relative_gap > 0, g$relative_g
 ```{r scripts, echo=FALSE, results="asis"}
 cat("```{=html}", "<script>", readLines("js/slider.js"), "</script>", "```", sep = "\n")
 ```
+
+---
+
+*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*

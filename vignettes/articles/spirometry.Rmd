@@ -106,3 +106,7 @@ The data are cross-sectional. The effect of age compares participants of differe
 ```{r scripts, echo=FALSE}
 article_script()
 ```
+
+---
+
+*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*

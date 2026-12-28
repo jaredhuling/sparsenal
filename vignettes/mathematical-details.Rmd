@@ -1387,3 +1387,7 @@ Zhang, Y., Zhang, N., Sun, D. and Toh, K.-C. (2020). An efficient Hessian based 
 Zou, H. and Hastie, T. (2005). Regularization and variable selection via the elastic net. *Journal of the Royal Statistical Society: Series B*, 67(2), 301 to 320. <https://doi.org/10.1111/j.1467-9868.2005.00503.x>.
 
 Zou, H. and Li, R. (2008). One-step sparse estimates in nonconcave penalized likelihood models. *The Annals of Statistics*, 36(4), 1509 to 1533.
+
+---
+
+*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*

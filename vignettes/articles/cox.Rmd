@@ -381,3 +381,7 @@ Efron, B. (1977). The efficiency of Cox's likelihood function for censored data.
 Harrell, F. E., Califf, R. M., Pryor, D. B., Lee, K. L. and Rosati, R. A. (1982). Evaluating the yield of medical tests. *Journal of the American Medical Association*, 247(18), 2543 to 2546.
 
 Verweij, P. J. M. and van Houwelingen, H. C. (1993). Cross-validation in survival analysis. *Statistics in Medicine*, 12(24), 2305 to 2314.
+
+---
+
+*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*

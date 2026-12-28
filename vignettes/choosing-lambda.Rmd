@@ -321,3 +321,7 @@ Leiner, J., Duan, B., Wasserman, L. and Ramdas, A. (2025). Data fission: splitti
 Rahnama Rad, K. and Maleki, A. (2020). A scalable estimate of the out-of-sample prediction error via approximate leave-one-out cross-validation. *Journal of the Royal Statistical Society: Series B (Statistical Methodology)*, 82(4), 965 to 996.
 
 Verweij, P. J. M. and van Houwelingen, H. C. (1993). Cross-validation in survival analysis. *Statistics in Medicine*, 12(24), 2305 to 2314.
+
+---
+
+*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*

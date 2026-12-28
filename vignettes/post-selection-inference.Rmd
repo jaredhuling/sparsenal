@@ -337,3 +337,7 @@ Leiner, J., Duan, B., Wasserman, L. and Ramdas, A. (2025). Data fission: splitti
 Neufeld, A., Dharamshi, A., Gao, L. L., Witten, D. and Bien, J. (2025). Discussion of "Data fission: splitting a single data point". *Journal of the American Statistical Association*, 120(549), 151 to 157. [doi:10.1080/01621459.2024.2421998](https://doi.org/10.1080/01621459.2024.2421998).
 
 Rasines, D. G. and Young, G. A. (2023). Splitting strategies for post-selection inference. *Biometrika*, 110(3), 597 to 614. [doi:10.1093/biomet/asac070](https://doi.org/10.1093/biomet/asac070).
+
+---
+
+*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*

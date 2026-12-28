@@ -473,3 +473,7 @@ Osborne, M. R., Presnell, B. and Turlach, B. A. (2000). On the LASSO and its dua
 Tibshirani, R., Bien, J., Friedman, J., Hastie, T., Simon, N., Taylor, J. and Tibshirani, R. J. (2012). Strong rules for discarding predictors in lasso-type problems. *Journal of the Royal Statistical Society: Series B (Statistical Methodology)*, 74(2), 245 to 266.
 
 Zammit-Mangion, A. and Rougier, J. (2018). [A sparse linear algebra algorithm for fast computation of prediction variances with Gaussian Markov random fields](https://www.sciencedirect.com/science/article/abs/pii/S016794731830032X). *Computational Statistics & Data Analysis*, 123, 116 to 130.
+
+---
+
+*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*

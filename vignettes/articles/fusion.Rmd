@@ -735,3 +735,7 @@ The last row is the original fused lasso of [Tibshirani et al. (2005)](https://d
 ```{r scripts, echo=FALSE, results="asis"}
 cat("```{=html}", "<script>", readLines("js/geometry.js"), readLines("js/slider.js"), "</script>", "```", sep = "\n")
 ```
+
+---
+
+*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*

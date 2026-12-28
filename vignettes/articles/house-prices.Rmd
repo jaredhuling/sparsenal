@@ -122,3 +122,7 @@ A large residual does not show that a sale was unusual, since the characteristic
 ```{r scripts, echo=FALSE}
 article_script()
 ```
+
+---
+
+*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*

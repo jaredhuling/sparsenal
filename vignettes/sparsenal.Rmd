@@ -350,3 +350,7 @@ SURE (Stein's unbiased risk estimate)
 
 Tuning parameter
 : The parameter $\lambda$ that sets the strength of the penalty; larger values give simpler fits.
+
+---
+
+*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*

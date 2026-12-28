@@ -112,3 +112,7 @@ House prices are predicted with a loss that limits the influence of unusual sale
 Penalty: group lasso for the characteristics of a house, with Huber loss.
 :::
 ::::
+
+---
+
+*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*

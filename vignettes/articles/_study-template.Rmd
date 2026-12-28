@@ -38,3 +38,7 @@ library(sparsenal)
 ## Cost and accuracy
 
 <!-- A task measure (held-out error or agreement with known truth) for every method, plus time: at matched accuracy against tools that minimize the same objective, otherwise wall time at default settings labeled as not matched accuracy; give n, p, accuracy level, hardware and versions. -->
+
+---
+
+*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*
