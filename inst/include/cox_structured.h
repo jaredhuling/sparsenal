@@ -58,21 +58,46 @@ struct LossFaceDesign {
   const VectorXd* sw = nullptr;
   const VectorXd* mean = nullptr;
   const MatrixXd* gram = nullptr;
-  LossFaceDesign(const MatrixXd& X, const Loss& l, VectorXd y) : A(X), loss(l), b(std::move(y)) {
+  mutable VectorXd at, image;             // the last argument of times() and its product with X
+  double longest = 0.0;                   // bound for the norms of the columns of B X (0: not known)
+  // With root > 0 the rows root * I follow those of B X: the proximal term
+  // (root^2 / 2) ||x - center||^2.
+  const double root;
+  LossFaceDesign(const MatrixXd& X, const Loss& l, VectorXd y) : A(X), loss(l), b(std::move(y)), root(0.0) {
     atb = transpose(b);
   }
-  int rows() const { return (int)A.rows(); }
+  LossFaceDesign(const MatrixXd& X, const Loss& l, const VectorXd& y, double r, const VectorXd& center)
+      : A(X), loss(l), b(X.rows() + X.cols()), root(r) {
+    b << y, r * center;
+    atb = transpose(b);
+  }
+  int rows() const { return (int)A.rows() + (root > 0.0 ? (int)A.cols() : 0); }
   bool by_entries() const { return false; }
-  VectorXd transpose(const VectorXd& r) const { return A.transpose() * loss.apply_t(r); }
-  VectorXd times(const VectorXd& x) const { return loss.apply(A * x); }
+  VectorXd transpose(const VectorXd& r) const {
+    if (root == 0.0) return A.transpose() * loss.apply_t(r);
+    return A.transpose() * loss.apply_t(VectorXd(r.head(A.rows()))) + root * r.tail(A.cols());
+  }
+  VectorXd times(const VectorXd& x) const {
+    at = x; image.noalias() = A * x;
+    if (root == 0.0) return loss.apply(image);
+    VectorXd out(rows());
+    out << loss.apply(image), root * x;
+    return out;
+  }
   VectorXd residual(const VectorXd& x) const { return times(x) - b; }
   double score(const VectorXd& x, VectorXd& grad, bool with_grad = true) const {
     const VectorXd r = residual(x);
     if (with_grad) grad = transpose(r);
     return r.squaredNorm();
   }
-  template <class Out> void add_raw(int j, Out&& out) const { out += A.col(j); }
-  template <class In, class Out> void weigh(const In& raw, double, Out&& out) const { out = loss.apply(raw); }
+  template <class Out> void add_raw(int j, Out&& out) const {
+    out.head(A.rows()) += A.col(j);
+    if (root > 0.0) out(A.rows() + j) += root;
+  }
+  template <class In, class Out> void weigh(const In& raw, double, Out&& out) const {
+    out.head(A.rows()) = loss.apply(VectorXd(raw.head(A.rows())));
+    if (root > 0.0) out.tail(A.cols()) = raw.tail(A.cols());
+  }
 };
 
 // l on the components of genmcp_face_descent.h.
@@ -253,7 +278,7 @@ class StructuredFit {
       }
       // Line search on F. For a convex model the slope bounds the decrease;
       // the MCP model of overlapping groups only has to lower F.
-      const VectorXd d = next - P.beta, dx = X * d;
+      const VectorXd d = next - P.beta, dx = image.size() ? VectorXd(image - (eta - off)) : VectorXd(X * d);
       const double slope = tangent ? grad.dot(d) + majorizer(next, P.beta, lam) - majorizer(P.beta, P.beta, lam) : 0.0;
       const double room = 1e-13 * (1.0 + std::abs(F));
       bool moved = false;
@@ -266,6 +291,7 @@ class StructuredFit {
           break;
         }
       }
+      const bool known = moved && t == 1.0 && image.size() > 0;     // X beta is at hand
       if (!moved && !tangent) {           // tangent steps instead, more of them each time
         refresh = !fresh;
         if (fresh) { convex_steps = wait; wait = std::min(2 * wait, 64); }
@@ -273,14 +299,14 @@ class StructuredFit {
       }
       if (tangent && convex_steps > 0) --convex_steps;
       P.z1 = z1; P.z = z;
-      auto evaluate = [&]() {
-        eta = X * P.beta + off;
+      auto evaluate = [&](bool have = false) {
+        if (have) eta = image + off; else eta = X * P.beta + off;
         if (!loss.eval(eta, ev)) return false;
         grad = X.transpose() * ev.grad * (double)n;
         P.kkt = residual(P.beta, grad, P.z1, P.z, lam);
         return true;
       };
-      if (!evaluate()) return false;
+      if (!evaluate(known)) return false;
       if (P.kkt <= goal) break;
       // A small residual that no longer falls is at rounding level. Without a
       // fast solver for the rows of D, the model step comes from the general
@@ -448,6 +474,9 @@ class StructuredFit {
   VectorXd extra;                       // for units with a direction, or empty
   GraphSolveScope graph_scope;
   bool grouped = false, formed = false, curved = false;
+  VectorXd image;                       // X times the last model step, when it is known
+  double column_norm = 0.0;             // the largest norm of a column of X
+  double prox_level = 0.0;              // mean squared column norm of B X, the scale of a proximal term
   double accuracy = 1e-8;               // of the model steps, tighter when a solve is repeated for its gap
   int convex_steps = 0;                 // tangent steps before the next MCP model
   double scale = 1.0, null_loss = 0.0;
@@ -790,6 +819,7 @@ class StructuredFit {
   bool step(const VectorXd& y, const VectorXd& beta, double lam, VectorXd& next, VectorXd& z1, VectorXd& z,
             bool& tangent, Point& P) {
     const double itol = std::min(1e-8, std::max(1e-13, accuracy));    // relative to the model
+    image.resize(0);
     if (!grouped) {
       VectorXd ww = w;
       const VectorXd u = D * beta;
@@ -803,10 +833,32 @@ class StructuredFit {
       const int mw = Dw.rows();
       GenlassoResult r;
       LossFaceDesign<Loss> model(X, loss, y);
+      if constexpr (std::is_same<Loss, CoxLoss>::value) {
+        if (!(column_norm > 0.0)) column_norm = std::sqrt(X.colwise().squaredNorm().maxCoeff());
+        model.longest = column_norm * std::sqrt(loss.h().maxCoeff());      // B'B <= diag(h)
+      }
       if (n >= 2 * p && p <= 2000 && (formed || 4 * (u.array() != 0.0).count() > p)) { form(); model.gram = &AtA; }
       const double top = std::max(model.atb.cwiseAbs().maxCoeff(), 1e-300);
       bool ok = fr.valid && genlasso_face_fit(faces, model, Dw, fr.edges, beta, l1 * lam, lam, top, itol, r,
                                               fr.any_single ? &fr.single : nullptr);
+      // The MCP leaves large differences unpenalized. The model has no unique
+      // minimizer, or a nearly singular Hessian, when the free components
+      // outnumber what the curvature determines. A proximal term, which
+      // vanishes at a solution, makes the minimizer unique.
+      if (!ok && fr.valid && mcp > 0) {
+        if (!(prox_level > 0.0)) {
+          MatrixXd BX(n, p);
+          loss.weighted_design(X, BX, true);
+          prox_level = n * BX.squaredNorm() / p;
+        }
+        for (int k = 0; k < 3 && !ok && prox_level > 0.0; ++k) {
+          const LossFaceDesign<Loss> near(X, loss, y, std::sqrt(std::pow(100.0, k - 2) * prox_level), beta);
+          const double most = std::max(near.atb.cwiseAbs().maxCoeff(), 1e-300);
+          GenlassoFaces own;
+          ok = genlasso_face_fit(own, near, Dw, fr.edges, beta, l1 * lam, lam, most, itol, r,
+                                 fr.any_single ? &fr.single : nullptr);
+        }
+      }
       if (!ok) {
         form();
         ++P.general;
@@ -843,6 +895,7 @@ class StructuredFit {
         }
       }
       next = r.beta;
+      if (model.at.size() == p && model.at == next) image = model.image;
       z1 = r.z.head(p);
       z.setZero();
       for (int i = 0; i < mw; ++i) { const int to = plain ? i : WD.original_row[i]; z(to) = ww(to) * r.z(p + i); }

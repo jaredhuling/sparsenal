@@ -236,7 +236,7 @@ coxgm_with_env <- function(var, expr) {
 
 test_that("a saturating Cox group MCP default path ends early with the saturation warning", {
   skip_on_cran()
-  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1")   # the Newton steps reach these points without the repair
+  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1", SPARSENAL_NO_COX_GROUP_NEWTON = "1")   # the Newton steps reach these points without the repair
   d <- coxgm_sim_grp(200, 2000, 20262105L)
   expect_lt(sum(d$y[, 2]), ncol(d$x))           # more predictors than events
   expect_warning(fit <- sparsenal(d$x, d$y, family = "cox", ties = "breslow", penalty = "groupmcp", groups = d$groups),
@@ -257,6 +257,7 @@ test_that("a saturating Cox group MCP default path ends early with the saturatio
 })
 
 test_that("Cox group MCP off switches give the same certified objectives", {
+  withr::local_envvar(SPARSENAL_NO_COX_GROUP_NEWTON = "1")   # the linear-predictor driver
   d <- coxgm_sim_grp(400, 100, 20262802L, ties = TRUE, weights = TRUE, strata = 2L, offset = TRUE)
   fitf <- function() sparsenal(d$x, d$y, family = "cox", ties = "breslow", penalty = "groupmcp", groups = d$groups,
                                weights = d$w, offset = d$off, strata = d$strata, nlambda = 40)
@@ -290,7 +291,7 @@ test_that("Cox group MCP: deviance.lp CV and predictions on new rows with an off
 
 test_that("the proximal gradient repair certifies mid-path points that otherwise stall", {
   skip_on_cran()
-  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1")   # the Newton steps reach these points without the repair
+  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1", SPARSENAL_NO_COX_GROUP_NEWTON = "1")   # the Newton steps reach these points without the repair
   # On this p > events design the line search fails at points
   # 14 to 16 (the global block-model minimizer is not a descent direction);
   # the repair reaches certified points there, and without it they stall

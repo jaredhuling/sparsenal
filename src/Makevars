@@ -29,6 +29,7 @@ SPARSENAL_HEADERS = \
     ../inst/include/consistent_solve.h \
     ../inst/include/coordinate_block_path.h \
     ../inst/include/coordinate_paths.h \
+    ../inst/include/cox_active_newton.h \
     ../inst/include/cox_loss.h \
     ../inst/include/engine_gap.h \
     ../inst/include/eta_solve.h \

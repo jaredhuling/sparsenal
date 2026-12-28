@@ -179,6 +179,7 @@ test_that("Cox MCP path passes its residual and local gap; objective vs ncvsurv"
 })
 
 test_that("diagonal Hessian model reaches the same solution with more outer steps", {
+  withr::local_envvar(SPARSENAL_NO_COX_ACTIVE_NEWTON = "1")   # the linear-predictor driver
   d <- cox_sim(300, 20, 20261132L, ties = TRUE, weights = TRUE)
   fe <- sparsenal(d$x, d$y, family = "cox", ties = "breslow", weights = d$w, nlambda = 10, tol = 1e-8)
   withr::with_envvar(c(SPARSENAL_NO_COX_EXACT_HESSIAN = "1"), {
@@ -398,6 +399,7 @@ test_that("Cox stratified C index equals the formula interface", {
 })
 
 test_that("the certificate check never refreezes the curvature of a running solve", {
+  withr::local_envvar(SPARSENAL_NO_COX_ACTIVE_NEWTON = "1")   # the linear-predictor driver
   # MCP (coefficients in the flat region give zero LLA weights) and a lasso
   # with penalty.factor 0: the duality gap refits the unpenalized coordinates,
   # which refreezes the loss; inside a solve it must work on a copy
@@ -441,19 +443,23 @@ test_that("multi-cliff linear predictors: stable loss, no crash, no false certif
   tt <- rexp(n, exp(drop(x %*% c(1, -1, 0.5, rep(0, p - 3))))); cc <- rexp(n, 0.3)
   time <- round(pmin(tt, cc), 2) + 0.01; status <- as.numeric(tt <= cc)
   r <- rank(time, ties.method = "first"); off <- ifelse(r %% 2 == 0, 800, -800)
-  fit <- withCallingHandlers(
+  run <- function() withCallingHandlers(
     sparsenal(x, cbind(time, status), family = "cox", ties = "breslow", offset = off, nlambda = 15,
               lambda.min.ratio = 0.01),
     warning = function(cnd) {
       expect_match(conditionMessage(cnd), "exp\\(700\\)")
       invokeRestart("muffleWarning")
     })
+  # the active-set Newton solver does not use this factor and reaches every point
+  newton <- run()
+  expect_true(all(newton$certified))
+  fit <- withr::with_envvar(c(SPARSENAL_NO_COX_ACTIVE_NEWTON = "1"), run())
   expect_gt(sum(fit$diagnostics$diagonal_steps), 0L)
   # the diagonal model loses the same rows, so each solve ends after one
   # fallback step instead of max_irls = 100
   expect_lt(max(fit$npasses), 20L)
   s <- sqrt(colMeans(sweep(x, 2, colMeans(x))^2))
-  for (l in which(fit$certified)) {
+  for (fit in list(newton, fit)) for (l in which(fit$certified)) {
     b <- fit$beta[, l]
     gr <- cox_direct_stable(off + drop(x %*% b), time, status, rep(1, n), rep(1L, n))$grad / n
     gs <- drop(crossprod(sweep(x, 2, colMeans(x)), gr)) / s
@@ -464,6 +470,7 @@ test_that("multi-cliff linear predictors: stable loss, no crash, no false certif
 })
 
 test_that("Cox speed switches (continuation, curvature carry, work buffer) leave the fit unchanged", {
+  withr::local_envvar(SPARSENAL_NO_COX_ACTIVE_NEWTON = "1")   # the linear-predictor driver
   d <- cox_sim(400, 30, 20261208L, ties = TRUE, weights = TRUE, strata = 2L)
   for (pen in c("lasso", "mcp")) {
     fa <- sparsenal(d$x, d$y, family = "cox", ties = "breslow", weights = d$w, strata = d$strata, penalty = pen,
@@ -479,6 +486,7 @@ test_that("Cox speed switches (continuation, curvature carry, work buffer) leave
 })
 
 test_that("Cox L4 switches: blocked weighted design is bitwise, covariance cycle keeps the solution", {
+  withr::local_envvar(SPARSENAL_NO_COX_ACTIVE_NEWTON = "1")   # the linear-predictor driver
   d <- cox_sim(400, 30, 20261211L, ties = TRUE, weights = TRUE, strata = 2L)
   for (pen in c("lasso", "mcp")) {
     fa <- sparsenal(d$x, d$y, family = "cox", ties = "breslow", weights = d$w, strata = d$strata, penalty = pen,
@@ -528,7 +536,7 @@ test_that("fdev applies by default to the convex Cox penalties only, and cv.spar
 })
 
 test_that("a default p > n MCP path ends at its first saturated point whose residual fails", {
-  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1")   # the Newton steps reach these points without the repair
+  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1", SPARSENAL_NO_COX_ACTIVE_NEWTON = "1")   # the Newton steps reach these points without the repair
   # Without the fdev rule a saturating default MCP path continued
   # through many uncertified points (n 200, p 2000: 80 of 100)
   d <- cox_sim(80, 200, 20261581L)

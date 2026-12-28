@@ -100,7 +100,9 @@ test_that("twin.b path with ties, weights, strata and offset is certified and it
 test_that("with n > p, screening off gives the same fits; penalty.factor and an unpenalized column", {
   # On n > p designs the screened and unscreened paths reach the same points.
   # With p > n they can differ (a nonconvex objective, and the inner solves see
-  # different working sets), so no equality is asserted there.
+  # different working sets), so no equality is asserted there. The active-set
+  # solver always screens, so both paths are those of the driver.
+  withr::local_envvar(SPARSENAL_NO_COX_ACTIVE_NEWTON = "1")
   d <- cox_twin_sim(250, 60, 20261505L, ties = TRUE, weights = TRUE, strata = 2L, offset = TRUE)
   f1 <- sparsenal(d$x, d$y, family = "cox", ties = "breslow", penalty = "twin.b", weights = d$w, offset = d$off,
                   strata = d$strata, nlambda = 30)
@@ -195,7 +197,7 @@ test_that("a default n > p path reaches every point (a stationary point whose ga
 
 test_that("a saturating p > n default path stops with the saturation explanation", {
   skip_on_cran()
-  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1")   # the Newton steps reach these points without the repair
+  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1", SPARSENAL_NO_COX_ACTIVE_NEWTON = "1")   # the Newton steps reach these points without the repair
   # n 150, p 120, 113 events: below some lambda the objective has no minimizer
   d <- cox_twin_sim(150, 120, 20261123L, ties = TRUE, weights = TRUE, strata = 3L, offset = TRUE)
   expect_warning(fit <- sparsenal(d$x, d$y, family = "cox", ties = "breslow", penalty = "twin.b", weights = d$w,
@@ -208,7 +210,7 @@ test_that("a saturating p > n default path stops with the saturation explanation
 })
 
 test_that("an activation move that is not kept restores the point of the path without moves", {
-  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1")   # the Newton steps reach these points without the repair
+  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1", SPARSENAL_NO_COX_ACTIVE_NEWTON = "1")   # the Newton steps reach these points without the repair
   # n 300, p 60, 215 events: the first move attempted (point 26) is not kept
   # when the support polish is off (with it, the re-solve from the
   # moved point is polished to a certified point 2.2e-4 lower and kept)
@@ -304,6 +306,9 @@ test_that("a first-order stationary point with a profitable jump is repaired (pb
   # the objective, while the step of the solve also jumped ascites, which the
   # true loss rejects; the path ended there with residual 9.4e-2
   d <- cox_pbc()
+  # the active-set solver needs no repair there
+  direct <- lapply(c(0.15, 0.25), function(tau) sparsenal(d$x, d$y, family = "cox", ties = "breslow", penalty = "twin.b", tau = tau))
+  withr::local_envvar(SPARSENAL_NO_COX_ACTIVE_NEWTON = "1")
   for (tau in c(0.15, 0.25)) {
     on <- sparsenal(d$x, d$y, family = "cox", ties = "breslow", penalty = "twin.b", tau = tau)
     expect_equal(length(on$lambda), 100L)
@@ -319,6 +324,11 @@ test_that("a first-order stationary point with a profitable jump is repaired (pb
     # the repair changes nothing before the point it repairs
     expect_identical(on$beta[, seq_len(L - 1)], off$beta[, seq_len(L - 1)])
     expect_lt(on$objective[L], off$objective[L])
+    new <- direct[[if (tau == 0.15) 1 else 2]]
+    expect_equal(length(new$lambda), 100L)
+    expect_true(all(new$certified))
+    expect_equal(new$lambda, on$lambda)
+    expect_lt(max(new$objective / on$objective), 1.02)
   }
   set.seed(20261562L)
   cv <- cv.sparsenal(d$x, d$y, family = "cox", ties = "breslow", penalty = "twin.b", nfolds = 5)
@@ -327,7 +337,7 @@ test_that("a first-order stationary point with a profitable jump is repaired (pb
 
 test_that("a solve that stops short of first-order stationarity is polished (pbc, tau 1)", {
   skip_on_cran()
-  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1")   # the Newton steps reach these points without the repair
+  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1", SPARSENAL_NO_COX_ACTIVE_NEWTON = "1")   # the Newton steps reach these points without the repair
   # At point 2 of the default tau = 1 path the subproblem kept
   # proposing log bilirubin's jump from 1.63 to 0, which the partial
   # likelihood rejects; the solve never became first-order stationary and the
@@ -365,7 +375,7 @@ test_that("a solve that stops short of first-order stationarity is polished (pbc
 
 test_that("the polish sets a coefficient whose optimum is the kink at zero to exactly zero", {
   skip_on_cran()
-  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1")   # the Newton steps reach these points without the repair
+  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1", SPARSENAL_NO_COX_ACTIVE_NEWTON = "1")   # the Newton steps reach these points without the repair
   # Inside its sign region such a coefficient decayed
   # to 1e-13 and a certified point reported it as selected (pbc, tau 0.15,
   # one outer step from the given standardized starts: 10 and 3 such
@@ -400,7 +410,7 @@ test_that("the polish sets a coefficient whose optimum is the kink at zero to ex
 })
 
 test_that("a polished re-solve that is not kept is reported as restored, not as polished", {
-  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1")   # the Newton steps reach these points without the repair
+  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1", SPARSENAL_NO_COX_ACTIVE_NEWTON = "1")   # the Newton steps reach these points without the repair
   # N 200, p 20, tau 0.5; at point 2 the activation
   # move's re-solve is polished but not certified, so the point before the
   # move is restored, and the path is the path without the move there
@@ -417,7 +427,7 @@ test_that("a polished re-solve that is not kept is reported as restored, not as 
 })
 
 test_that("the polish does not set a coefficient to zero while a same-sign value lowers the objective", {
-  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1")   # the Newton steps reach these points without the repair
+  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = "1", SPARSENAL_NO_COX_ACTIVE_NEWTON = "1")   # the Newton steps reach these points without the repair
   # Pbc, tau 1, an overshooting Newton step
   # set age and edema_resistant (case 1) and albumin (case 2) to 0 although
   # their same-sign optima lowered F by 9.1e-3, 5.2e-3 and 9.4e-3; the

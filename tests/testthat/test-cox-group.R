@@ -152,7 +152,7 @@ test_that("Cox group lasso: unpenalized group with duplicate or constant columns
   d$x[, 2] <- d$x[, 1]                                      # duplicate column, unpenalized group
   f <- fitit(d, gw0, nlambda = 10)
   expect_true(all(f$certified))
-  withr::with_envvar(c(SPARSENAL_NO_COX_GROUP_EXACT = "1"), fm <- fitit(d, gw0, lambda = f$lambda))
+  withr::with_envvar(c(SPARSENAL_NO_COX_GROUP_EXACT = "1", SPARSENAL_NO_COX_GROUP_NEWTON = "1"), fm <- fitit(d, gw0, lambda = f$lambda))
   expect_true(all(fm$certified))
   Fe <- coxg_objective(f$beta, d, f$lambda, gw = gw0); Fm <- coxg_objective(fm$beta, d, f$lambda, gw = gw0)
   expect_lt(max(abs(Fe - Fm) / Fm), 1e-8)

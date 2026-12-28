@@ -14,7 +14,8 @@ csn_data <- function(n, p, seed, weights = FALSE, offset = FALSE, strata = 1L, t
        s = if (strata > 1L) sample(strata, n, TRUE) else rep(1L, n))
 }
 csn_fit <- function(d, penalty, ..., newton = TRUE) {
-  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = if (newton) NA else "1")
+  withr::local_envvar(SPARSENAL_NO_COX_SUPPORT_NEWTON = if (newton) NA else "1",
+                      SPARSENAL_NO_COX_ACTIVE_NEWTON = "1", SPARSENAL_NO_COX_GROUP_NEWTON = "1")   # the driver alone
   a <- list(x = d$x, y = d$y, family = "cox", ties = "breslow", penalty = penalty, weights = d$w, offset = d$off, strata = d$s, ...)
   if (penalty %in% c("group", "sgl", "groupmcp")) a$groups <- d$g
   do.call(sparsenal, exported_args(a))

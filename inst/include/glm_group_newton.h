@@ -1,7 +1,8 @@
 #ifndef SPARSENAL_GLM_GROUP_NEWTON_H
 #define SPARSENAL_GLM_GROUP_NEWTON_H
 // Path solver for the (sparse) group lasso with squared error loss, a logistic
-// likelihood, or a Poisson or Gamma likelihood with the log link:
+// likelihood, a Poisson or Gamma likelihood with the log link, or the Cox
+// partial likelihood:
 //   min (1/n) sum_i w_i loss(y_i, a0 + off_i + z_i'b)
 //       + lambda [alpha ||b||_1 + (1 - alpha) sum_g v_g ||b_g||],  0 <= alpha < 1.
 // The columns of a group may be shared with other groups (latent overlapping
@@ -23,10 +24,15 @@
 //     curvature of the penalty is left out and the step is lengthened while
 //     the objective falls.
 //   - A point is accepted after the gradient of all groups is checked.
+//   - The Hessian of the partial likelihood in the linear predictor is B'B
+//     (cox_loss.h), and B and B' are applied in time proportional to the rows.
+//     It takes the place of the diagonal weights in the Newton systems; the
+//     block descent uses its diagonal majorizer h.
 // The path ends at the first point that is not solved; the caller continues
 // from there with the previous engine. SSNAL_GLM_GROUP_NEWTON=0 keeps that engine.
 #include "sparsenal_types.h"
 #include "families.h"
+#include "cox_loss.h"
 #include "gaussian_group_bcd.h"    // GroupBlock, group_block_solve
 #include "path_stop.h"
 #include "solver_diagnostics.h"
@@ -34,6 +40,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <type_traits>
 #include <vector>
 
@@ -52,8 +59,8 @@ class GlmGroupNewton {
 
   GlmGroupNewton(const Eigen::Ref<const MatrixXd>& X, const VectorXd& y, const VectorXd& pw, const VectorXd& off,
                  int code, const std::vector<std::vector<int>>& groups, const VectorXd& v, double alpha, const VectorXi* colmap,
-                 bool intercept = true, double gamma = std::numeric_limits<double>::infinity())
-      : X_(X), y_(y), pw_(pw), off_(off), code_(code), n_(X.rows()), G_((int)groups.size()), one_(intercept ? 1.0 : 0.0), alpha_(alpha), gamma_(gamma), mcp_(std::isfinite(gamma)), v_(v), grp_(groups),
+                 bool intercept = true, double gamma = std::numeric_limits<double>::infinity(), CoxLoss* cox = nullptr)
+      : X_(X), y_(y), pw_(pw), off_(off), cox_(cox), code_(cox ? -1 : code), n_(X.rows()), G_((int)groups.size()), one_(intercept ? 1.0 : 0.0), alpha_(alpha), gamma_(gamma), mcp_(std::isfinite(gamma)), v_(v), grp_(groups),
         cols_(G_), blk_(G_), have_(G_, 0), x_(G_), gather_(G_), outer_(G_) {
     P_ = 0;
     for (int g = 0; g < G_; ++g) {
@@ -72,6 +79,25 @@ class GlmGroupNewton {
       for (int t = 0; t < size(g); ++t) x_[g](t) = b(grp_[g][t]);
       if (x_[g].squaredNorm() > 0.0) act_.push_back(g);
     }
+  }
+
+  // One point at a time (the Cox path of cox.cpp): begin() evaluates the
+  // coefficients given to start(), and point() solves lambda from there.
+  // `before` holds the coefficients two points back, or is empty.
+  bool begin() {
+    a0_ = 0.0;
+    recompute();
+    if (!derivatives()) return false;
+    see();
+    all_scores();
+    return true;
+  }
+  bool point(double lambda, double prev, double tol, const VectorXd& before, double by, VectorXd& b, double& kkt) {
+    if (before.size()) extrapolate(lambda, before, 0.0, by);
+    if (!solve(lambda, prev, tol, kkt)) return false;
+    b = VectorXd::Zero(P_);
+    for (int g : act_) for (int t = 0; t < size(g); ++t) b(grp_[g][t]) = x_[g](t);
+    return true;
   }
 
   // Fits the path; returns the number of points solved.
@@ -115,6 +141,7 @@ class GlmGroupNewton {
   using ConstBlock = Eigen::Map<const MatrixXd>;
   const Eigen::Ref<const MatrixXd> X_;
   const VectorXd &y_, &pw_, &off_;
+  CoxLoss* const cox_;                     // the partial likelihood, or null
   const int code_, n_, G_;
   const double one_, alpha_, gamma_;       // one_ = 0 without an intercept
   const bool mcp_;
@@ -141,6 +168,17 @@ class GlmGroupNewton {
   std::vector<int> kept_, where_;
   MatrixXd K_;
   VectorXd Wk_;
+  std::shared_ptr<CoxLoss> coxk_;          // the same for the partial likelihood
+
+  void recompute() {
+    eta_ = off_; eta_.array() += a0_;
+    for (int g : act_) eta_.noalias() += block(g) * x_[g];
+  }
+  // H v / n for the Hessian H in the linear predictor.
+  VectorXd weigh(const VectorXd& v) const {
+    if (cox_) return cox_->apply_t(cox_->apply(v)) / n_;
+    return (v.array() * (W_.array() / n_)).matrix();
+  }
 
   // Starts lambda from the line through the last two solutions, over the
   // groups nonzero in both, when that lowers the objective.
@@ -206,6 +244,7 @@ class GlmGroupNewton {
   }
 
   double loss(const VectorXd& eta) const {
+    if (cox_) return cox_->value(eta);
     double s = 0.0;
     if (code_ == fglm::FAM_GAUSSIAN_IDENTITY) s = 0.5 * (pw_.array() * (y_ - eta).array().square()).sum();
     else if (code_ == fglm::FAM_BINOMIAL_LOGIT)
@@ -222,6 +261,14 @@ class GlmGroupNewton {
     return fglm::dev_sum(code_, params, y_.array(), m, e, pw_.array());
   }
   bool derivatives() {
+    if (cox_) {
+      CoxEval ev;
+      if (!cox_->eval(eta_, ev) || !cox_->refresh_curvature(eta_)) return false;
+      r_ = -(double)n_ * ev.grad;
+      W_ = cox_->h();
+      loss_ = ev.value;
+      return r_.allFinite() && W_.allFinite() && std::isfinite(loss_) && W_.sum() > 0.0;
+    }
     if (code_ == fglm::FAM_GAUSSIAN_IDENTITY) {
       r_ = pw_.array() * (y_ - eta_).array();
       W_ = pw_;
@@ -360,7 +407,9 @@ class GlmGroupNewton {
   bool descend(double lambda, const std::vector<int>& E, int round, double goal) {
     // Rounds after the first few run the descent longer and more accurately:
     // with more nonzero groups than rows the Newton system is singular.
-    const int most = round < 3 ? 40 : std::min(4000, 40 << std::min(round - 2, 7));
+    // For the partial likelihood with the MCP the Newton steps do that: near
+    // saturation the descent needs thousands of sweeps.
+    const int most = round < 3 || (cox_ && mcp_) ? 40 : std::min(4000, 40 << std::min(round - 2, 7));
     const double small = round < 3 ? 1e-3 : 1e-3 * std::pow(0.5, round - 2);
     const double top = W_.maxCoeff(), sw = W_.sum(), F0 = loss_ + penalty(lambda);
     VectorXd R = r_, d = VectorXd::Zero(n_), step(n_);
@@ -414,8 +463,9 @@ class GlmGroupNewton {
         move = std::max(move, m); size1 = std::max(size1, u.cwiseAbs().maxCoeff());
         xn[e] = u;
       }
-      const double a = one_ * R.sum() / sw;
-      da += a; d.array() += a; R.array() -= a * W_.array();
+      // The partial likelihood does not change with a shift of the predictor.
+      const double a = (cox_ ? 1.0 : one_) * R.sum() / sw;
+      da += one_ * a; d.array() += a; R.array() -= a * W_.array();
       if (exactly) {
         if (move <= 0.1 * goal) break;
         const double rate = before > 0.0 ? move / before : 1.0;
@@ -537,6 +587,7 @@ class GlmGroupNewton {
   struct Reduced {
     Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic> M, Q, C;
     Eigen::Matrix<T, Eigen::Dynamic, 1> s;
+    std::shared_ptr<CoxLoss> cox;   // its B / sqrt(n) takes the place of diag(s)
     MatrixXd U;            // A_b u_b
     VectorXd curv;
     std::vector<VectorXd> u;
@@ -550,6 +601,7 @@ class GlmGroupNewton {
     const T ridge = single ? T(1e-6) : T(1e-14);
     const int m = (int)act_.size();
     R.s = (W_ / n_).cwiseSqrt().template cast<T>();
+    if (cox_) R.cox = std::make_shared<CoxLoss>(*cox_);
     R.U.resize(n_, m); R.curv.resize(m); R.u.resize(m); R.at.resize(m); R.open.assign(m, 0);
     int wide = 1;
     for (int b = 0; b < m; ++b) {
@@ -605,13 +657,30 @@ class GlmGroupNewton {
     int c = 0;
     for (int b = 0; b < m; ++b) if (f.sz[b] > 1 && !R.open[b]) V.col(c++) = (R.U.col(b) / std::sqrt(R.curv(b))).template cast<T>();
     if (c) add_gram(R.M, V.leftCols(c), T(-1));
-    for (int j = 0; j < n_; ++j) R.M.col(j).tail(n_ - j).array() *= R.s(j) * R.s.tail(n_ - j).array();
+    if (cox_) {
+      MatrixXd K = R.M.template cast<double>(), BK(n_, n_);
+      K.template triangularView<Eigen::StrictlyUpper>() = K.transpose();
+      cox_->weighted_design(K, BK, true);
+      K = BK.transpose();
+      cox_->weighted_design(K, BK, true);
+      R.M = BK.template cast<T>();
+    } else
+      for (int j = 0; j < n_; ++j) R.M.col(j).tail(n_ - j).array() *= R.s(j) * R.s.tail(n_ - j).array();
     R.M.diagonal().array() += T(1) + ridge * R.M.diagonal().maxCoeff();
     ++factors;
     if (!factorize(R.M)) return false;
     R.Q.resize(n_, wide);
     R.Q.col(0) = T(one_) * R.s;
-    for (int b = 0; b < m; ++b) {
+    if (cox_) {
+      MatrixXd V(n_, wide), BV(n_, wide);
+      V.col(0).setZero();
+      for (int b = 0; b < m; ++b) {
+        if (!R.open[b]) V.col(R.at[b]) = R.U.col(b);
+        else for (int t = 0; t < f.sz[b]; ++t) V.col(R.at[b] + t) = f.D.col(f.copy[f.at[b] + t]);
+      }
+      cox_->weighted_design(V, BV, true);
+      R.Q = BV.template cast<T>();
+    } else for (int b = 0; b < m; ++b) {
       if (!R.open[b]) R.Q.col(R.at[b]) = R.s.cwiseProduct(R.U.col(b).template cast<T>());
       else for (int t = 0; t < f.sz[b]; ++t)
         R.Q.col(R.at[b] + t) = R.s.cwiseProduct(f.D.col(f.copy[f.at[b] + t]).template cast<T>());
@@ -640,14 +709,17 @@ class GlmGroupNewton {
       rhs(R.at[b]) = c;
       if (hb.size() > 1) fv.segment(f.at[b], hb.size()) = (hb - c * R.u[b]) / R.curv(b);
     }
-    Eigen::Matrix<T, Eigen::Dynamic, 1> e = R.s.cwiseProduct(product(f, fv).template cast<T>());
+    Eigen::Matrix<T, Eigen::Dynamic, 1> e;
+    if (R.cox) e = (R.cox->apply(product(f, fv)) / std::sqrt((double)n_)).template cast<T>();
+    else e = R.s.cwiseProduct(product(f, fv).template cast<T>());
     R.M.template triangularView<Eigen::Lower>().solveInPlace(e);
     Eigen::Matrix<T, Eigen::Dynamic, 1> z = rhs.template cast<T>() - R.Q.transpose() * e;
     R.C.template triangularView<Eigen::Lower>().solveInPlace(z);
     R.C.template triangularView<Eigen::Lower>().transpose().solveInPlace(z);
     e.noalias() += R.Q * z;
     R.M.template triangularView<Eigen::Lower>().transpose().solveInPlace(e);
-    const VectorXd w = tproduct(f, R.s.cwiseProduct(e).template cast<double>());
+    const VectorXd w = tproduct(f, R.cox ? VectorXd(R.cox->apply_t(e.template cast<double>()) / std::sqrt((double)n_))
+                                         : VectorXd(R.s.cwiseProduct(e).template cast<double>()));
     VectorXd d(f.k + 1);
     d(0) = z(0);
     for (int b = 0; b < m; ++b) {
@@ -665,7 +737,7 @@ class GlmGroupNewton {
   void multiply(const Face& f, double lambda, const VectorXd& q, VectorXd& out) const {
     VectorXd e = product(f, q.tail(f.k));
     e.array() += one_ * q(0);
-    e.array() *= W_.array() / n_;
+    e = weigh(e);
     out.resize(f.k + 1);
     out(0) = one_ * e.sum();
     out.tail(f.k) = tproduct(f, e);
@@ -718,7 +790,12 @@ class GlmGroupNewton {
       const VectorXd s = (W_ / n_).cwiseSqrt();
       MatrixXd B(n_, kd + 1);
       B.col(0) = one_ * s;
-      B.rightCols(kd) = s.asDiagonal() * f.D;
+      if (cox_) {
+        coxk_ = std::make_shared<CoxLoss>(*cox_);
+        MatrixXd BD(n_, kd);
+        cox_->weighted_design(f.D, BD, true);
+        B.rightCols(kd) = BD;
+      } else B.rightCols(kd) = s.asDiagonal() * f.D;
       K_.setZero(kd + 1, kd + 1);
       add_gram(K_, B.transpose());
       K_.triangularView<Eigen::StrictlyUpper>() = K_.transpose();
@@ -732,7 +809,10 @@ class GlmGroupNewton {
       }
       if (!add.empty()) {
         MatrixXd WA(n_, add.size());
-        for (int c = 0; c < (int)add.size(); ++c) WA.col(c) = f.D.col(add[c]).cwiseProduct(Wk_) / n_;
+        for (int c = 0; c < (int)add.size(); ++c) {
+          if (cox_) WA.col(c) = coxk_->apply_t(coxk_->apply(f.D.col(add[c]))) / n_;
+          else WA.col(c) = f.D.col(add[c]).cwiseProduct(Wk_) / n_;
+        }
         const MatrixXd Y = f.D.transpose() * WA;
         for (int c = 0; c < (int)add.size(); ++c) {
           const int j = add[c] + 1;
@@ -860,7 +940,7 @@ class GlmGroupNewton {
         if (along >= -0.5) continue;
         VectorXd Ax = VectorXd::Zero(n_), c = s.segment(f.at[b], f.sz[b]);
         for (int t = 0; t < f.sz[b]; ++t) Ax += x(t) * f.D.col(f.copy[f.at[b] + t]);
-        Ax.array() *= W_.array() / n_;
+        Ax = weigh(Ax);
         for (int t = 0; t < f.sz[b]; ++t) c(t) += f.D.col(f.copy[f.at[b] + t]).dot(Ax);
         if (along <= -1.0 || shrunk(c, alpha_ * lambda) <= level(act_[b], lambda)) { zero[b] = 1; any = true; }
       }
@@ -939,8 +1019,7 @@ class GlmGroupNewton {
       Rcpp::checkUserInterrupt();
       if (!E.empty()) descend(lambda, E, round, goal);
       const bool ok = polish(lambda, goal, 30);
-      eta_ = off_; eta_.array() += a0_;
-      for (int g : act_) eta_.noalias() += block(g) * x_[g];
+      recompute();
       if (!derivatives()) return false;
       see();
       scores(lambda, &in);

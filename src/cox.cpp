@@ -19,10 +19,16 @@
 // violator tests of the sparse group lasso, and the local model gap of
 // COEF_GROUPMCP. Every penalty takes Newton steps on the true objective over
 // the support between the subproblems (inst/include/eta_support_newton.h).
+// Lasso, MCP and TWIN paths are computed first by the active-set Newton solver
+// of inst/include/cox_active_newton.h, and the group penalties by the group
+// Newton solver of inst/include/glm_group_newton.h (group MCP: unless n > 3 p).
+// The driver takes the points that these do not finish.
 #define SPARSENAL_DEFINE_ETA
 #include "sparsenal_types.h"
 #include "eta_solve.h"
 #include "cox_loss.h"
+#include "cox_active_newton.h"
+#include "glm_group_newton.h"
 #include "path_stop.h"
 #include "penalty_lasso.h"
 #include "penalty_mcp.h"
@@ -31,6 +37,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <vector>
 
 using namespace sparsenal;
@@ -212,6 +219,78 @@ bool twin_zero_violates(const TwinPenalty& pen, double gj, double lam, double f,
   return pen.prox_scalar(std::abs(gj) / dj, lam * f * (1.0 + 1e-9) / dj) != 0.0;
 }
 
+// Lower bound of the loss along one coordinate, phi(t) = L(eta + t s A_j) for
+// t >= 0 and a sign s, from its value v, slope m and curvature d at a few
+// points c. The second derivative of phi is a weighted sum of variances of the
+// entries of A_j over the risk sets, and the third derivative is at most the
+// range M of these entries times the second. Hence phi''(t) >= d exp(-M |t - c|)
+// and
+//   phi(t) >= v + m (t - c) + d psi(M |t - c|) / M^2,  psi(u) = exp(-u) + u - 1.
+// raises() uses the largest of these bounds to show that
+//   phi(t) - phi(0) + level rho(t) >= -eps  for 0 <= t <= hi,
+// and evaluates phi where the bound is lowest while this is not shown. On an
+// interval of the grid, phi is at least the larger of the two tangents of the
+// bound at the ends, and rho is at least its smaller end value, because rho
+// rises, falls and is then flat (on the first interval, where rho is concave,
+// it is at least its chord).
+class CoxLineBound {
+ public:
+  CoxLineBound(const MatrixXd& As_, const CoxLoss& loss, const VectorXd& eta_, const TwinPenalty& pen_, double hi)
+      : As(As_), lc(loss), eta(eta_), pen(pen_), L0(loss.value(eta_)) {
+    const double lo = pen.tau / 50.0;
+    for (int i = 0; i < G; ++i) { t[i + 1] = lo * std::pow(hi / lo, i / (G - 1.0)); rh[i + 1] = pen.rho(t[i + 1]); }
+  }
+  bool raises(int j, double g, double d, double level, double eps, int evals) {
+    const auto a = As.col(j);
+    const double M = a.maxCoeff() - a.minCoeff(), s = g > 0.0 ? -1.0 : 1.0;
+    if (!(M > 0.0) || !std::isfinite(L0)) return false;
+    at = {0.0}; v = {0.0}; m = {-std::abs(g)}; dd = {std::max(0.0, d)};
+    for (int k = 0; ; ++k) {
+      double worst = std::numeric_limits<double>::infinity(), where = 0.0, f0 = 0.0, s0 = 0.0;
+      for (int i = 0; i <= G; ++i) {
+        double f = -std::numeric_limits<double>::infinity(), sl = 0.0;
+        for (size_t c = 0; c < at.size(); ++c) {
+          const double u = M * std::abs(t[i] - at[c]), e = std::exp(-u), side = t[i] >= at[c] ? 1.0 : -1.0;
+          const double b = v[c] + m[c] * (t[i] - at[c]) + dd[c] * (e + u - 1.0) / (M * M);
+          if (b > f) { f = b; sl = m[c] + side * dd[c] * (1.0 - e) / M; }
+        }
+        if (i > 0) {
+          const double w = t[i] - t[i - 1];
+          double h;
+          if (i == 1) {             // phi above its tangent at 0, rho above its chord
+            h = s0 * w + level * rh[1] >= 0.0 ? 0.0 : s0 * w + level * rh[1];
+          } else {
+            // minimum of the larger tangent over the interval
+            double low = std::min(f0, f);
+            if (s0 < 0.0 && sl > 0.0) low = std::min(low, f0 + s0 * std::min(w, std::max(0.0, (f0 - f + sl * w) / (sl - s0))));
+            h = low + level * std::min(rh[i - 1], rh[i]);
+          }
+          if (h < worst) { worst = h; where = i == 1 ? t[1] : 0.5 * (t[i - 1] + t[i]); }
+        }
+        f0 = f; s0 = sl;
+      }
+      if (worst >= -eps) return true;
+      if (k >= evals || !lc.eval(eta + (s * where) * a, ev)) return false;
+      const double value = ev.value - L0;
+      if (value + level * pen.rho(where) < -eps) return false;
+      at.push_back(where); v.push_back(value); m.push_back(s * a.dot(ev.grad));
+      dd.push_back(std::max(0.0, lc.coordinate_curvature(eta + (s * where) * a, a)(0)));
+    }
+  }
+  const double& base() const { return L0; }
+
+ private:
+  static constexpr int G = 120;
+  const MatrixXd& As;
+  CoxLoss lc;
+  VectorXd eta;
+  const TwinPenalty pen;
+  double L0;
+  CoxEval ev;
+  double t[G + 1] = {0.0}, rh[G + 1] = {0.0};
+  std::vector<double> at, v, m, dd;
+};
+
 // Path head of a Cox TWIN fit from true-loss zero thresholds (the
 // rule of the GLM TWIN paths, src/utilities.cpp): zero is coordinate-
 // wise optimal for column j at lambda exactly when L(eta0) <= L(eta0 + b A_j)
@@ -219,53 +298,38 @@ bool twin_zero_violates(const TwinPenalty& pen, double gj, double lam, double f,
 // L(eta0 + b A_j)] / rho(|b|) / pf_j and the head is max_j lambda_j (eta0 the
 // head linear predictor). The supremum is searched as in the GLM code (120
 // log-spaced |b| in [1e-3 tau, max(5, 30 tau)], then golden-section search
-// around the best grid point), with two exact reductions:
-//  - only the sign b g_j < 0 can have a positive ratio: L is convex, so
-//    L(eta0 + b A_j) >= L(eta0) + g_j b;
-//  - a column is skipped when an upper bound of its ratio is at most the
-//    largest threshold found so far. With b1 = 2 |g_j| / d_j in the descent
-//    direction, if L increases there (the 1-D minimizer lies before b1), then
-//    for |b| <= b1 the ratio is at most |g_j| |b| / rho(|b|) <= |g_j| b1 /
-//    rho(b1) (b / rho(b) is nondecreasing for both shapes), and for |b| >= b1
-//    at most [L(eta0) - L(b1)] / inf_{b >= b1} rho (min(rho(b1), 1/2) for
-//    twin.b; 0 for twin.a, whose columns are never skipped). Columns are
-//    visited by decreasing bound, so the result is the one of the full search.
+// around the best grid point). Only the sign b g_j < 0 can have a positive
+// ratio, because L is convex. The columns are visited by decreasing value of
+// their quadratic model, and the search is skipped for a column when the bounds
+// of CoxLineBound show that its threshold is at most the largest one so far.
 double cox_twin_lambda_max(const MatrixXd& As, const CoxLoss& loss, const VectorXd& eta0,
                            const VectorXd& g0, const VectorXd& d0, const TwinPenalty& pen,
                            const VectorXd& pf) {
   const int p = As.cols();
   const double inf = std::numeric_limits<double>::infinity();
   const double L0 = loss.value(eta0);
-  CoxLoss lc = loss;
-  CoxEval ev;
+  const double bmin = 1e-3 * pen.tau, bmax = std::max(5.0, 30.0 * pen.tau);
   std::vector<std::pair<double, int>> ub;
   for (int j = 0; j < p; ++j) {
     const double f = pf.size() ? pf(j) : 1.0;
     if (!(f > 0.0) || g0(j) == 0.0) continue;
-    const double s = g0(j) > 0.0 ? -1.0 : 1.0;
-    double u = inf;
-    if (d0(j) > 0.0 && pen.variant == 1) {
-      const double b1 = 2.0 * std::abs(g0(j)) / d0(j);
-      const VectorXd e1 = eta0 + (s * b1) * As.col(j);
-      if (lc.eval(e1, ev)) {
-        const double slope = s * As.col(j).dot(ev.grad);
-        const double r1 = pen.rho(b1);
-        if (slope >= 0.0 && r1 > 0.0)
-          u = std::max(std::abs(g0(j)) * b1 / r1, (L0 - ev.value) / std::min(r1, 0.5));
-      }
+    double u = 0.0;
+    for (int k = 0; k < 40; ++k) {
+      const double b = bmin * std::pow(bmax / bmin, k / 39.0), r = pen.rho(b);
+      if (r > 0.0) u = std::max(u, b * (std::abs(g0(j)) - 0.5 * d0(j) * b) / r);
     }
     ub.push_back({u / f, j});
   }
   std::sort(ub.begin(), ub.end(), [](const std::pair<double, int>& a, const std::pair<double, int>& b) {
     return a.first > b.first || (a.first == b.first && a.second < b.second);
   });
-  const double bmin = 1e-3 * pen.tau, bmax = std::max(5.0, 30.0 * pen.tau);
+  CoxLineBound bound(As, loss, eta0, pen, 1.2 * bmax);
   const int G = 120;
   double best_all = 0.0;
   for (const auto& c : ub) {
-    if (c.first <= best_all) break;
     const int j = c.second;
     const double f = pf.size() ? pf(j) : 1.0;
+    if (best_all > 0.0 && bound.raises(j, g0(j), d0(j), best_all * f, 0.0, 8)) continue;
     const double s = g0(j) > 0.0 ? -1.0 : 1.0;
     auto ratio = [&](double b) -> double {
       const double r = pen.rho(b);
@@ -327,6 +391,7 @@ double cox_twin_true_certificate(const MatrixXd& As, const CoxLoss& loss, const 
   const double pen0 = pen.value(x, lam);
   const double F0 = loss.value(eta) + pen0;
   if (!std::isfinite(F0)) return km;
+  std::unique_ptr<CoxLineBound> bound;
   for (int k = 0; k < p; ++k) {
     const double dk = d(k) > 0.0 ? d(k) : 1.0;
     const double f = pen.fac(k);
@@ -334,6 +399,11 @@ double cox_twin_true_certificate(const MatrixXd& As, const CoxLoss& loss, const 
     if (std::abs(jt - x(k)) <= 1e-12 * (1.0 + std::abs(x(k)))) continue;   // not flagged
     const double B = std::max({3.0 * std::abs(x(k)), 6.0 * pen.tau, 2.0 * std::abs(jt), 1.0});
     const double rk = pen.rho(std::abs(x(k)));
+    // at zero, bounds of the loss can show that no move lowers the objective
+    if (x(k) == 0.0) {
+      if (!bound) bound.reset(new CoxLineBound(As, loss, eta, pen, std::max(1.0, 12.0 * pen.tau)));
+      if (B <= std::max(1.0, 12.0 * pen.tau) && bound->raises(k, g(k), d(k), lam * f, 1e-12 * (1.0 + std::abs(F0)), 8)) continue;
+    }
     auto improves = [&](double b) {
       const double Fb = loss.value(eta + (b - x(k)) * As.col(k)) + pen0 + lam * f * (pen.rho(std::abs(b)) - rk);
       return Fb < F0 - 1e-12 * (1.0 + std::abs(F0));
@@ -483,8 +553,10 @@ bool cox_twin_activation_move(const MatrixXd& As, const CoxLoss& loss, const Vec
   bool found = false;
   const double bmin = pen.tau / 8.0, bmax = std::max(6.0 * pen.tau, 1.0);
   const int G = 13;
+  CoxLineBound bound(As, loss, eta, pen, 1.5 * bmax);
   for (const auto& c : cand) {
     const int j = c.second;
+    if (bound.raises(j, g(j), d(j), lam * pen.fac(j), F0 - best, 8)) continue;
     const double s = g(j) > 0.0 ? -1.0 : 1.0, f = pen.fac(j);
     const double L0 = F0 - pen.value(x, lam);
     auto phi = [&](double lb) {   // change of F for x_j: 0 -> s exp(lb)
@@ -641,6 +713,12 @@ bool cox_twin_support_polish(const MatrixXd& As, const CoxLoss& loss_in, const V
   return std::isfinite(F1) && F1 < F0;
 }
 
+// SPARSENAL_NO_COX_GROUP_NEWTON=1 keeps the linear-predictor driver for group penalties.
+inline bool cox_group_newton_env() {
+  const char* e = std::getenv("SPARSENAL_NO_COX_GROUP_NEWTON");
+  return !(e && std::atoi(e) == 1);
+}
+
 // The penalty of a reduced solve on the columns W: the lasso and MCP keep
 // their factors of W; the sparse group lasso keeps the groups of W (always a
 // union of whole groups), renumbered in order of appearance.
@@ -776,6 +854,37 @@ void cox_path_run(const MatrixXd& As, CoxLoss& loss, const VectorXd& offs,
   // the next lambda starts there, so its strong rule reuses it instead of
   // evaluating the loss and A' grad again.
   VectorXd g_last, x_last;
+  // Lasso, MCP and TWIN: the active-set Newton solver (cox_active_newton.h). The
+  // engine below takes the points it does not finish; after three of them it is
+  // switched off.
+  std::unique_ptr<CoxActiveNewton> face;
+  int face_failures = 0;
+  constexpr bool kMcp = std::is_same<Penalty, MCPPenalty>::value;
+  constexpr bool kFace = std::is_same<Penalty, LassoPenalty>::value || kMcp || kTwin;
+  if (kFace && opt.glm_method == 2 && opt.exact && opt.max_irls > 0 && sieve && cox_active_newton_env()) {
+    const TwinPenalty* tw = nullptr;
+    if constexpr (kTwin) tw = &pen_full;
+    face.reset(new CoxActiveNewton(As, loss, offs, pf, kMcp ? gamma : std::numeric_limits<double>::infinity(), tw));
+    if (!face->start(x)) face.reset();
+  }
+  // Group penalties: the group Newton solver (glm_group_newton.h), with the
+  // same rule for the points it does not finish. For the group MCP with many
+  // more observations than predictors the engine below is faster (measured:
+  // equal times near n = 3 p, half the time at n = 5 p).
+  std::unique_ptr<GlmGroupNewton> blocks;
+  std::vector<int> flat;             // constant columns, which do not change the loss
+  CoxLoss bloss = loss;
+  VectorXd none;
+  if constexpr (kGrp) {
+    double al = 0.0, ga = std::numeric_limits<double>::infinity();
+    if constexpr (kGroup) al = pen_full.alpha; else ga = pen_full.gamma;
+    if (al < 1.0 && (!kGmcp || 3 * p >= n) && opt.glm_method == 2 && opt.exact && opt.max_irls > 0 && sieve && !x_start && cox_group_newton_env()) {
+      blocks.reset(new GlmGroupNewton(As, none, none, offs, -1, pen_full.groups, pen_full.w, al, nullptr, false, ga, &bloss));
+      blocks->start(x);
+      if (!blocks->begin()) blocks.reset();
+      for (int j = 0; j < p; ++j) if (As.col(j).maxCoeff() - As.col(j).minCoeff() <= 1e-12 * As.col(j).cwiseAbs().maxCoeff()) flat.push_back(j);
+    }
+  }
   for (int l = 0; l < (int)lams.size(); ++l) {
     check_interrupt();
     const double lam = lams[l];
@@ -786,9 +895,96 @@ void cox_path_run(const MatrixXd& As, CoxLoss& loss, const VectorXd& offs,
       for (int j = 0; j < p; ++j) ever[j] = (x(j) != 0.0 || (pf.size() && pf(j) == 0.0)) ? 1 : 0;
       lam_prev = -1.0; x_last.resize(0);
     }
+    bool face_done = false;
+    double face_kkt = 0.0;
+    int face_steps = 0;
+    bool face_tl = false, face_move = false;     // TWIN: the results of the certificate on the true loss
+    VectorXd face_g, face_dc;
+    auto run_face = [&](double from) {
+      double t = opt.tol;
+      const int tries = kTwin ? 4 : 3;
+      for (int k = 0; k < tries && !face_done; ++k, t *= 1e-2) {
+        const bool ok = face->solve(lam, k == 0 ? from : lam, t, opt.max_irls);
+        face_steps += face->steps;
+        if (!ok) break;
+        VectorXd xn;
+        face->coefficients(xn);
+        double gp = std::numeric_limits<double>::quiet_NaN();
+        if constexpr (kTwin) {
+          face->all_columns(face_g, face_dc);
+          face_kkt = pen_full.stationarity_map_curvature(xn, face_g, lam, face_dc).norm() / (1.0 + xn.norm() + face_g.norm());
+          if (certify) {
+            const double km = face_kkt;
+            face_kkt = cox_twin_true_certificate(As, loss, offs, xn, face_g, face_dc, lam, pen_full, km, opt.tol, &face_move);
+            face_tl = face_kkt != km;
+          }
+        } else {
+          const VectorXd& low = face->score_low();
+          face_kkt = original_stationarity_map(xn, low, lam, pen_full).norm() / (1.0 + xn.norm() + low.norm());
+        }
+        if (certify && face_kkt <= opt.tol) {
+          const double F = face->value + pen_full.value(xn, lam);
+          if constexpr (kTwin) {
+            CoefLocalModel M = coef_local_model(S, xn, lam, 0.0);
+            cox_twin_band_quad(M, S, xn, lam); cox_twin_kappa_floor(M, S, lam);
+            bool unpen = false;
+            for (int j = 0; j < p && !unpen; ++j) unpen = M.unpen[j];
+            gp = unpen ? eta_model_gap(As, loss, offs, S, M, xn, F, &rcache) : eta_model_gap_at(face->value, face_g, S, M, xn, F);
+          } else {
+            const VectorXd c = majorant_weights(pen_code, lam, gamma, pf, xn);
+            gp = c.minCoeff() > 0.0 ? eta_weighted_lasso_gap_at(face->value, face->score_high(), xn, c, F)
+                                    : eta_weighted_lasso_gap(As, loss, offs, xn, c, F, nullptr, &rcache);
+          }
+        }
+        // A stationary point of MCP or TWIN whose gap stays above the tolerance
+        // is returned as it is; it is not certified.
+        face_done = face_kkt <= opt.tol && (!certify || gp <= opt.tol || ((kMcp || kTwin) && k == tries - 1));
+        if (face_done) { x = xn; out.gap[l] = gp; x_last.resize(0); }
+      }
+    };
+    if (face && x_start && !face->start(x)) face.reset();
+    if (face) {
+      run_face(lam_prev > 0.0 ? lam_prev : lam);
+      if (!face_done && ++face_failures >= 3) face.reset();
+    }
+    double blocks_loss = 0.0;
+    if constexpr (kGrp) if (blocks) {
+      double t = opt.tol;
+      const int before = blocks->newton;
+      for (int k = 0; k < 3 && !face_done; ++k, t *= 1e-2) {
+        const bool line = k == 0 && l > 1 && lams[l - 2] > lams[l - 1];
+        VectorXd xn;
+        double kk = 0.0;
+        if (!blocks->point(lam, k == 0 && lam_prev > 0.0 ? lam_prev : lam, t, line ? VectorXd(out.beta.col(l - 2)) : VectorXd(),
+                           line ? (lams[l - 1] - lam) / (lams[l - 2] - lams[l - 1]) : 0.0, xn, kk)) break;
+        for (int j : flat) xn(j) = 0.0;
+        const VectorXd eta_n = As * xn + offs;
+        if (!loss.eval(eta_n, ev)) cox_eval_fail("the KKT check");
+        const VectorXd gn = As.transpose() * ev.grad;
+        face_kkt = original_stationarity_map(xn, gn, lam, pen_full).norm() / (1.0 + xn.norm() + gn.norm());
+        double gp = std::numeric_limits<double>::quiet_NaN();
+        if (certify && face_kkt <= opt.tol) {
+          const double F = ev.value + pen_full.value(xn, lam);
+          CoefLocalModel M = coef_local_model(S, xn, lam, 0.0);
+          bool unpen = false;
+          for (int j = 0; j < p && !unpen; ++j) unpen = M.unpen[j];
+          gp = unpen ? eta_model_gap(As, loss, offs, S, M, xn, F, &rcache) : eta_model_gap_at(ev.value, gn, S, M, xn, F);
+        }
+        // A stationary point whose gap stays above the tolerance is returned
+        // as it is; it is not certified.
+        face_done = face_kkt <= opt.tol && (!certify || gp <= opt.tol || (kGmcp && k == 1));
+        if (face_done) { x = xn; blocks_loss = ev.value; out.gap[l] = gp; x_last = x; g_last = gn; }
+      }
+      face_steps = blocks->newton - before;
+      if (!face_done && ++face_failures >= 3) blocks.reset();
+    }
     // gradient at the warm start (strong rule)
     VectorXd g;
-    if (x_last.size() == (Eigen::Index)p && x_last == x) {
+    if (face_done) {
+      if constexpr (kTwin) { g = face_g; dc = face_dc; }
+      else if (face) g = face->score_low();
+      else g = g_last;
+    } else if (x_last.size() == (Eigen::Index)p && x_last == x) {
       g = g_last;
       if constexpr (kTwin) dc = dc_last;
     } else {
@@ -830,8 +1026,8 @@ void cox_path_run(const MatrixXd& As, CoxLoss& loss, const VectorXd& offs,
       if (ever[j] || !sieve || std::abs(g(j)) >= thr) inW[j] = 1;
     }
     }
-    int rounds = 0, iters = 0, refresh = 0, dsteps = 0, nsteps = 0;
-    double kkt = std::numeric_limits<double>::infinity();
+    int rounds = 0, iters = face_done ? face_steps : 0, refresh = 0, dsteps = 0, nsteps = face_done ? face_steps : 0;
+    double kkt = face_done ? face_kkt : std::numeric_limits<double>::infinity();
     EtaSolveOptions o = opt;
     // Certificate state of this lambda: the number of tolerance tightenings
     // (at most two, by a factor 100 each) and the last full evaluation at a
@@ -927,9 +1123,10 @@ void cox_path_run(const MatrixXd& As, CoxLoss& loss, const VectorXd& offs,
     bool jrestored = false;    // a jump repair at this lambda was undone
     bool pol_now = false;      // the current x is the result of a support polish
     bool act_polished = false, pol_restored = false;
+    if (face_done) { tl = face_tl; tmove = face_move; }
     VectorXd act_x, act_g, act_dc; double act_kkt = 0.0, act_gap = 0.0, act_Fpre = 0.0;
   twin_resolve:
-    for (int pass = 0; pass < 3; ++pass) {
+    for (int pass = 0; pass < 3 && !face_done; ++pass) {
       while (true) {
         ++rounds;
         std::vector<int> W;
@@ -1095,15 +1292,22 @@ void cox_path_run(const MatrixXd& As, CoxLoss& loss, const VectorXd& offs,
         act_inW = inW; act_ever = ever; act_capped = capped; act_polished = pol_now; pol_now = false;
         x(km_) = kb_; inW[km_] = 1; ever[km_] = 1;
         o = opt; ntight = 0; cx.resize(0);
+        face_done = false;
+        if (face && face->start(x)) {
+          run_face(lam);
+          if (face_done) { g = face_g; dc = face_dc; kkt = face_kkt; tl = face_tl; tmove = face_move; }
+        }
         goto twin_resolve;
       }
     }
     // g is the full gradient at x here: the last round of the loop above
     // either recomputed it at x or took it from the check at cx == x
-    g_last = g; x_last = x;
+    if (!face_done || kTwin) { g_last = g; x_last = x; }
+    if (face && (!face_done || restored || jrestored) && !face->start(x)) face.reset();
+    if constexpr (kGrp) if (blocks && !face_done) { blocks->start(x); if (!blocks->begin()) blocks.reset(); }
     if constexpr (kTwin) dc_last = dc;
     for (int j = 0; j < p; ++j) if (x(j) != 0.0) ever[j] = 1;
-    const double Lx = loss.value(As * x + offs);
+    const double Lx = face_done && !restored && !jrestored ? (face ? face->value : blocks_loss) : loss.value(As * x + offs);
     out.beta.col(l) = x;
     out.lambda.push_back(lam);
     out.kkt[l] = kkt;

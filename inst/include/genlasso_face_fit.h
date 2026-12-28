@@ -65,6 +65,10 @@ inline bool genlasso_face_gram_pays(int n, int p, int nlambda) {
   return n >= 2 * p && p <= 2000 && p <= 25.0 * nlambda;
 }
 
+// Whether a design has a bound `longest` for the norms of its columns.
+template <class Model> constexpr auto genlasso_model_longest(int) -> decltype((void)std::declval<Model>().longest, true) { return true; }
+template <class Model> constexpr bool genlasso_model_longest(long) { return false; }
+
 template <class Model>
 bool genlasso_face_fit(GenlassoFaces& faces, const Model& model,
                        const Eigen::SparseMatrix<double>& D, const GraphRows& edges, const VectorXd& x,
@@ -113,10 +117,14 @@ bool genlasso_face_fit(GenlassoFaces& faces, const Model& model,
     // entry is then off by more than 1e-3 tol of the certificate's scale.
     VectorXd grad;
     double rss = -1.0;
-    if constexpr (std::is_same<Model, FaceDesign<DenseDesignMap>>::value) if (faces.longest > 0.0 && !model.sw) {
+    constexpr bool dense = std::is_same<Model, FaceDesign<DenseDesignMap>>::value;
+    double longest = 0.0;
+    if constexpr (dense) longest = model.sw ? 0.0 : faces.longest;
+    else if constexpr (genlasso_model_longest<Model>(0)) longest = model.longest;
+    if constexpr (dense || genlasso_model_longest<Model>(0)) if (longest > 0.0) {
       const VectorXd r = model.residual(face.x);
       rss = r.squaredNorm();
-      if ((r - face.resid).norm() * faces.longest <= 1e-3 * tol * scale) grad.swap(face.grad);
+      if (face.resid.size() == r.size() && face.grad.size() == p && (r - face.resid).norm() * longest <= 1e-3 * tol * scale) grad.swap(face.grad);
       else grad = model.transpose(r);
     }
     if (rss < 0.0) rss = model.score(face.x, grad);
