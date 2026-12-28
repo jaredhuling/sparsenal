@@ -378,9 +378,9 @@ a:focus-visible, summary:focus-visible { outline: 2px solid #006c77; outline-off
 coefficients, or for fused regions of a signal, that were selected by
 fitting a penalized model to the same data. It is written for analysts
 who want to report uncertainty after selection, and we assume the model,
-notation and <a href="https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#glossary">glossary</a>
-of <a href="https://jaredhuling.github.io/sparsenal/articles/sparsenal.html">Getting
-started</a> and the tuning methods of <a href="https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html">Hyperparameter
+notation and <a href="https://jaredhuling.org/sparsenal/articles/sparsenal.html#glossary">glossary</a>
+of <a href="https://jaredhuling.org/sparsenal/articles/sparsenal.html">Getting
+started</a> and the tuning methods of <a href="https://jaredhuling.org/sparsenal/articles/choosing-lambda.html">Hyperparameter
 tuning and checking a fit</a>.</p>
 <div id="selection-and-the-validity-of-ordinary-intervals" class="section level2">
 <h2>Selection and the validity of ordinary intervals</h2>
@@ -699,7 +699,7 @@ share a side.</p>
 <span id="cb5-11"><a href="#cb5-11" tabindex="-1"></a>  <span class="fu">cbind</span>(<span class="fu">as.vector</span>(<span class="fu">outer</span>(<span class="dv">1</span><span class="sc">:</span>(nr <span class="sc">-</span> <span class="dv">1</span>), <span class="dv">1</span><span class="sc">:</span>nc, pixel)), <span class="fu">as.vector</span>(<span class="fu">outer</span>(<span class="dv">2</span><span class="sc">:</span>nr, <span class="dv">1</span><span class="sc">:</span>nc, pixel))))</span>
 <span id="cb5-12"><a href="#cb5-12" tabindex="-1"></a>D <span class="ot">&lt;-</span> <span class="fu">graph_diff_matrix</span>(edges, <span class="at">p =</span> nr <span class="sc">*</span> nc)</span></code></pre></div>
 <p>Tune the graph fused lasso by data thinning with the known noise
-level, as described in <a href="https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html">Hyperparameter
+level, as described in <a href="https://jaredhuling.org/sparsenal/articles/choosing-lambda.html">Hyperparameter
 tuning and checking a fit</a>, and pass the tuned fit to
 <code>infer()</code>.</p>
 <div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a>cv_img <span class="ot">&lt;-</span> <span class="fu">cv.sparsenal</span>(<span class="at">x =</span> <span class="cn">NULL</span>, <span class="at">y =</span> y_img, <span class="at">penalty =</span> <span class="st">&quot;genlasso&quot;</span>, <span class="at">D =</span> D,</span>
@@ -1059,7 +1059,7 @@ regression fits with offsets, for the inverse Gaussian, negative
 binomial and Tweedie families, for Cox models and for multi-response
 Gaussian models. For sparse additive models, <code>infer()</code> on a
 <code>fit_additive()</code> result reports tests from a Gaussian refit
-on an independent set of rows reserved during fitting, which the <a href="https://jaredhuling.github.io/sparsenal/articles/spirometry.html">lung
+on an independent set of rows reserved during fitting, which the <a href="https://jaredhuling.org/sparsenal/articles/spirometry.html">lung
 function study</a> illustrates.</p>
 </div>
 <div id="type-i-error-under-a-global-null" class="section level2">

@@ -221,7 +221,7 @@ On a sequence, or on any other graph without cycles, there is only one such flow
 
 ## Appendix: derivations for special cases {#appendix}
 
-The main text explains the calculations for the lasso. This appendix extends them to the other penalties and gives the details that were omitted. Each part can be read separately. The appendix uses the notation of [Mathematical details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#notation). In particular, $f_j$ is the penalty factor of predictor $j$, $D$ the matrix of penalized differences, $z$ the vector of dual variables, $w_g$ the weight of group $g$, $N$ the matrix whose columns are the indicators of the sets of equal coefficients, and $W$ the diagonal matrix of working weights.
+The main text explains the calculations for the lasso. This appendix extends them to the other penalties and gives the details that were omitted. Each part can be read separately. The appendix uses the notation of [Mathematical details](https://jaredhuling.org/sparsenal/articles/mathematical-details.html#notation). In particular, $f_j$ is the penalty factor of predictor $j$, $D$ the matrix of penalized differences, $z$ the vector of dual variables, $w_g$ the weight of group $g$, $N$ the matrix whose columns are the indicators of the sets of equal coefficients, and $W$ the diagonal matrix of working weights.
 
 ### A. Bounds on scores {#glm-bounds}
 
@@ -288,7 +288,7 @@ To justify the signs in the third case, minimize over $t_2$ for each $t_1$. The 
 
 ### C. Fusion penalties on graphs {#group-fusion-cycles}
 
-Section 7 describes the verification of the sets for single differences. The first three paragraphs of this part consider groups of differences, weights and penalties on single coefficients. There, $D_{\mathcal Z}$ contains the rows of $D$ for the differences that are zero, and $h$ is the part of the score that these differences have to balance. The later paragraphs concern the equations of the [semismooth Newton method](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#selection-newton), which is used for trend filtering and some other penalties. Its matrix $H=X^\top WX+\omega^{-1}I$ has a separate equation for each penalized difference.
+Section 7 describes the verification of the sets for single differences. The first three paragraphs of this part consider groups of differences, weights and penalties on single coefficients. There, $D_{\mathcal Z}$ contains the rows of $D$ for the differences that are zero, and $h$ is the part of the score that these differences have to balance. The later paragraphs concern the equations of the [semismooth Newton method](https://jaredhuling.org/sparsenal/articles/mathematical-details.html#selection-newton), which is used for trend filtering and some other penalties. Its matrix $H=X^\top WX+\omega^{-1}I$ has a separate equation for each penalized difference.
 
 **Groups of differences.** When several series change together, the capacity of an edge applies to the length of a vector, and the maximum flow algorithms no longer apply. The problem can instead be stated as finding a point that belongs to two convex sets. Let $\mathcal A$ be the set of vectors with $D_{\mathcal Z}^\top z=h$ and $\mathcal B$ the set with $\lVert z_g\rVert_2\le\lambda w_g$ for all zero groups. A point in both sets is found with the Douglas-Rachford iteration
 
@@ -366,7 +366,7 @@ The projection on the vectors with $D\beta=0$ itself uses unit weights.
 
 When groups share predictors, the number of dual variables can be much larger than the number of coefficients. The following calculation reduces the size of the equations.
 
-The number of equations can be reduced because each row of $D$ selects a single coefficient. For a penalty on overlapping groups the Newton system of the [semismooth Newton method](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#selection-newton) has one equation for each row of $D$. We show that it is equivalent to a system in the coefficients. Let $D_g$ select the coefficients of group $g$, let $\beta(z)$ be the coefficients at the current dual vector, and write $v=H^{-1}D^\top d$ for the change in the coefficients caused by the direction $d$. For a block with an outward gradient let $P_g=I-v_gv_g^\top$ be the projection on its tangent space, with $v_g=z_g/\lVert z_g\rVert_2$. For the other blocks $P_g=I$ and $c_g=0$. The equations are
+The number of equations can be reduced because each row of $D$ selects a single coefficient. For a penalty on overlapping groups the Newton system of the [semismooth Newton method](https://jaredhuling.org/sparsenal/articles/mathematical-details.html#selection-newton) has one equation for each row of $D$. We show that it is equivalent to a system in the coefficients. Let $D_g$ select the coefficients of group $g$, let $\beta(z)$ be the coefficients at the current dual vector, and write $v=H^{-1}D^\top d$ for the change in the coefficients caused by the direction $d$. For a block with an outward gradient let $P_g=I-v_gv_g^\top$ be the projection on its tangent space, with $v_g=z_g/\lVert z_g\rVert_2$. For the other blocks $P_g=I$ and $c_g=0$. The equations are
 
 $$
 P_gD_gv+c_gd_g=P_gD_g\beta(z),\qquad P_gd_g=d_g .
@@ -386,7 +386,7 @@ The matrix is positive definite, and its order is at most the number of coeffici
 
 A path starts at the smallest $\lambda$ for which all penalized quantities are zero. For the lasso this is the largest score. For penalties on differences and overlapping groups it requires a calculation of its own.
 
-By Proposition 4 of the [companion article](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#constrained-fit), the first value of $\lambda$ for a penalty on $D\beta$ is the minimum of $\max_g\lVert z_g\rVert_2/w_g$ over all $z$ with $D^\top z=h$. For independent rows this requires one linear system, and for single differences on a graph a sequence of maximum flow problems. Two further cases have a special structure.
+By Proposition 4 of the [companion article](https://jaredhuling.org/sparsenal/articles/mathematical-details.html#constrained-fit), the first value of $\lambda$ for a penalty on $D\beta$ is the minimum of $\max_g\lVert z_g\rVert_2/w_g$ over all $z$ with $D^\top z=h$. For independent rows this requires one linear system, and for single differences on a graph a sequence of maximum flow problems. Two further cases have a special structure.
 
 <span id="nested-groups"></span>**Nested groups.** Suppose the groups are pairwise disjoint or nested. For a fixed $\lambda$ let $R_g$ be the smallest norm of the part of $h$ that remains on group $g$ after the dual variables of $g$ and of all groups contained in $g$ have been used. If $a_g$ is the sum of $h_j^2$ over the coefficients of $g$ that belong to no smaller group, and $\mathcal C_g$ are the largest groups contained in $g$, then
 

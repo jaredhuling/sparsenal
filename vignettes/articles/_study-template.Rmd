@@ -25,7 +25,7 @@ library(sparsenal)
 
 ## Structure encoded by regularization
 
-<!-- What structure the penalty encodes and why it matches the question; link to the penalty guide (https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#structure-encoded-by-each-penalty) rather than repeat it. -->
+<!-- What structure the penalty encodes and why it matches the question; link to the penalty guide (https://jaredhuling.org/sparsenal/articles/sparsenal.html#structure-encoded-by-each-penalty) rather than repeat it. -->
 
 ## Fits
 

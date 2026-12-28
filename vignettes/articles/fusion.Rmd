@@ -212,7 +212,7 @@ ggplot(paths, aes(lambda, change, color = penalty)) +
   labs(x = expression(lambda), y = "estimated change") + plain
 ```
 
-The MCP problem can have several local minima, and the estimate can depend on the starting value. The solutions in sparsenal start from the solution at the previous value of $\lambda$, and `certified` in the fitted object reports whether each solution passes the check described in [Mathematical details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html). For the MCP the check establishes that the solution is a stationary point, up to the tolerance. The lasso problem is convex, and its solutions are certified as global minima.
+The MCP problem can have several local minima, and the estimate can depend on the starting value. The solutions in sparsenal start from the solution at the previous value of $\lambda$, and `certified` in the fitted object reports whether each solution passes the check described in [Mathematical details](https://jaredhuling.org/sparsenal/articles/mathematical-details.html). For the MCP the check establishes that the solution is a stationary point, up to the tolerance. The lasso problem is convex, and its solutions are certified as global minima.
 
 ## Trends {#trends}
 
@@ -249,7 +249,7 @@ The cross-validation error is `r round(err[1])` for first differences, compared 
 
 ## Levels on a map: uninsured rates by state {#map}
 
-Neighbors can be given by any set of pairs. We consider the percentage of adults without health insurance in `r format(county$counties, big.mark = ",")` counties of `r county$states` states in 2023, from the Small Area Health Insurance Estimates of the U.S. Census Bureau. We ask which bordering states have the same uninsured rate, given six characteristics of their counties. The data are described in the article on [uninsured rates by state](https://jaredhuling.github.io/sparsenal/articles/stratified.html). The estimates are themselves based on a model that uses state-level information, so differences between states partly describe that model.
+Neighbors can be given by any set of pairs. We consider the percentage of adults without health insurance in `r format(county$counties, big.mark = ",")` counties of `r county$states` states in 2023, from the Small Area Health Insurance Estimates of the U.S. Census Bureau. We ask which bordering states have the same uninsured rate, given six characteristics of their counties. The data are described in the article on [uninsured rates by state](https://jaredhuling.org/sparsenal/articles/stratified.html). The estimates are themselves based on a model that uses state-level information, so differences between states partly describe that model.
 
 ```{r county}
 d <- read.csv("data/stratified/county_uninsured.csv")

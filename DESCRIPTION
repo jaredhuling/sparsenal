@@ -22,7 +22,7 @@ Description: Fits penalized regression models that select individual predictors,
     inference after selection are included.
 License: GPL (>= 2)
 URL: https://github.com/jaredhuling/sparsenal,
-    https://jaredhuling.github.io/sparsenal/
+    https://jaredhuling.org/sparsenal/
 BugReports: https://github.com/jaredhuling/sparsenal/issues
 Encoding: UTF-8
 LinkingTo: Rcpp, RcppEigen

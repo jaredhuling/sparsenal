@@ -76,7 +76,7 @@ fit <- cv.sparsenal(NULL, first, family = "poisson", penalty = "genlasso", D = D
                     nlambda = 30, lambda.min.ratio = 0.01)
 ```
 
-The value of $\lambda$ is chosen from the short observation alone. The photons of each pixel are divided at random into five parts, and each part is predicted from the others ([Hyperparameter tuning](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html)).
+The value of $\lambda$ is chosen from the short observation alone. The photons of each pixel are divided at random into five parts, and each part is predicted from the others ([Hyperparameter tuning](https://jaredhuling.org/sparsenal/articles/choosing-lambda.html)).
 
 The data are ten public observations from the [Chandra Data Archive](https://cxc.harvard.edu/cda/), with photons between 0.8 and 4 keV in pixels of 2 arcseconds. The first observation is from 2000 and has `r format(sum(first), big.mark = ",")` photons in the `r format(result$meta$p, big.mark = ",")` pixels. This research has made use of data obtained from the Chandra Data Archive provided by the Chandra X-ray Center (CXC).
 

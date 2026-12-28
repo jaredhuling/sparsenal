@@ -477,7 +477,7 @@ algorithms</a></td>
 </tr>
 </tbody>
 </table>
-<p>The companion article <a href="https://jaredhuling.github.io/sparsenal/articles/computational-details.html">Computational
+<p>The companion article <a href="https://jaredhuling.org/sparsenal/articles/computational-details.html">Computational
 details</a> explains how a path with many predictors is computed
 quickly. It is not needed to understand the estimates or their
 accuracy.</p>
@@ -1633,7 +1633,7 @@ predictors, and the predictors outside <span class="math inline">\(J\)</span> ar
 optimality conditions join the working set, and the problem is solved
 again. A predictor is therefore never excluded without a check. How the
 working set is chosen, and how most of the scores can be bounded without
-being computed, is described in <a href="https://jaredhuling.github.io/sparsenal/articles/computational-details.html#score-bounds">Computational
+being computed, is described in <a href="https://jaredhuling.org/sparsenal/articles/computational-details.html#score-bounds">Computational
 details</a>.</p>
 </div>
 </div>
@@ -1858,7 +1858,7 @@ long as the signs do not change, and after 50 sweeps about 37% of the
 initial error remains. The Newton steps of Section 4 update the
 coefficients jointly and are not affected by this. Coordinate descent is
 used where it is faster, for instance for sparse designs whose selected
-columns are nearly orthogonal (<a href="https://jaredhuling.github.io/sparsenal/articles/computational-details.html#sparse-lasso">Computational
+columns are nearly orthogonal (<a href="https://jaredhuling.org/sparsenal/articles/computational-details.html#sparse-lasso">Computational
 details</a>).</p>
 </div>
 <div id="ridge-part" class="section level3">
@@ -2278,7 +2278,7 @@ objective, and the step length is determined by a line search on the
 penalized likelihood. The matrix also changes with the estimates through
 <span class="math inline">\(W\)</span>, which would make each step
 expensive if it had to be computed and factored again. This can usually
-be avoided, and <a href="https://jaredhuling.github.io/sparsenal/articles/computational-details.html#preconditioning">Computational
+be avoided, and <a href="https://jaredhuling.org/sparsenal/articles/computational-details.html#preconditioning">Computational
 details</a> describes how an earlier factorization can be used to solve
 the current system.</p>
 <p>A predictor enters when its score exceeds its bound. A few cycles of
@@ -2510,8 +2510,8 @@ lower objective is returned. This is omitted for differences when recent
 solutions did not depend on the starting value. With many predictors the
 partial likelihood can approach its infimum along a direction that
 orders the events perfectly, and the path then ends as described <a href="#existence">below</a>.</p>
-<p>The <a href="https://jaredhuling.github.io/sparsenal/articles/cox.html">Cox
-regression</a> article demonstrates each penalty, and <a href="https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html#measures-of-prediction-error">Hyperparameter
+<p>The <a href="https://jaredhuling.org/sparsenal/articles/cox.html">Cox
+regression</a> article demonstrates each penalty, and <a href="https://jaredhuling.org/sparsenal/articles/choosing-lambda.html#measures-of-prediction-error">Hyperparameter
 tuning</a> defines the measures of prediction error for
 cross-validation.</p>
 </div>
@@ -3136,7 +3136,7 @@ satisfies all demands within the capacities.</p>
 <span id="cb8-8"><a href="#cb8-8" tabindex="-1"></a><span class="fu">c</span>(<span class="at">shared_coefficient =</span> overlap<span class="sc">$</span>lambda[<span class="dv">1</span>], <span class="at">ring =</span> regions<span class="sc">$</span>lambda[<span class="dv">1</span>]) <span class="sc">/</span> <span class="fl">1.005</span></span>
 <span id="cb8-9"><a href="#cb8-9" tabindex="-1"></a><span class="co">#&gt; shared_coefficient               ring </span></span>
 <span id="cb8-10"><a href="#cb8-10" tabindex="-1"></a><span class="co">#&gt;                  5                  2</span></span></code></pre></div>
-<p>The calculations for larger problems are given in <a href="https://jaredhuling.github.io/sparsenal/articles/computational-details.html#first-lambda">Computational
+<p>The calculations for larger problems are given in <a href="https://jaredhuling.org/sparsenal/articles/computational-details.html#first-lambda">Computational
 details</a>.</p>
 <p><strong>Nonconvex penalties.</strong> Proposition 4 concerns convex
 penalties, for which the condition on the score is sufficient. The MCP
@@ -3179,7 +3179,7 @@ well.</p>
 <p>The choice of <span class="math inline">\(\lambda\)</span> by
 cross-validation, approximate leave-one-out or data thinning is a
 statistical question that the certificates do not address. It is
-described in <a href="https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html">Hyperparameter
+described in <a href="https://jaredhuling.org/sparsenal/articles/choosing-lambda.html">Hyperparameter
 tuning</a>.</p>
 </div>
 </div>

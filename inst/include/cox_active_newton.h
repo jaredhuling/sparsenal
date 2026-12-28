@@ -76,8 +76,6 @@ class CoxActiveNewton {
     scores = X.transpose() * ev.grad;
     curv = dcol = loss.coordinate_curvature(eta, X);
   }
-  // Curvatures of the columns at a recent point, for the jumps.
-  void set_curvatures(const VectorXd& d) { dcol = d; }
 
   void coefficients(VectorXd& beta) const {
     beta.setZero(p);

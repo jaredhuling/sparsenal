@@ -18,7 +18,7 @@ if (gg) suppressWarnings(library(ggplot2))
 options(width = 100)
 ```
 
-This article describes how sparsenal fits the Cox proportional hazards model to censored survival times and demonstrates each penalty available for it on a clinical trial of 276 patients. The Cox model differs in structure from the other response families in the package: its loss is a partial likelihood built from risk sets, it has no intercept, tied event times need a convention, and strata replace a single baseline hazard by several. We assume familiarity with the Cox model and with [Getting started](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html), whose [glossary](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#glossary) defines terms such as certificate and solution path.
+This article describes how sparsenal fits the Cox proportional hazards model to censored survival times and demonstrates each penalty available for it on a clinical trial of 276 patients. The Cox model differs in structure from the other response families in the package: its loss is a partial likelihood built from risk sets, it has no intercept, tied event times need a convention, and strata replace a single baseline hazard by several. We assume familiarity with the Cox model and with [Getting started](https://jaredhuling.org/sparsenal/articles/sparsenal.html), whose [glossary](https://jaredhuling.org/sparsenal/articles/sparsenal.html#glossary) defines terms such as certificate and solution path.
 
 ## The model and its objective
 
@@ -50,7 +50,7 @@ $$
 $$
 where $s_j$ is the weighted standard deviation of column $j$ of $X$ and $P_\lambda$ is the chosen penalty. This is the objective that glmnet minimizes for `family = "cox"` with the same method for ties, so $\lambda$ values are on the same scale. The penalty acts on the standardized coefficients $\tilde\beta$ by default (`standardize = TRUE`), so that it does not depend on the units of the predictors; coefficients are reported in the original units. The columns are also centered, which leaves $\ell$ unchanged because a constant shift of $\eta$ within a stratum cancels between the two terms. The deviance reported by a fit is $2\{\ell(\beta) - c_{\mathrm{sat}}\}$ on the scale of the supplied weights, and the fraction of deviance explained compares it with the deviance at $\beta = 0$.
 
-The path starts at $\lambda_{\max}$, the smallest $\lambda$ at which $\beta = 0$ is optimal; for the lasso it is the largest absolute gradient of $\ell/n$ at zero with respect to the standardized coefficients. Each value of $\lambda$ is solved by Newton steps with the exact Hessian of $\ell$, as described in [Mathematical details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#cox-newton). The response is a `survival::Surv` object with right censoring (or a two-column matrix of time and status), `x` must be a dense numeric matrix, and `weights`, `offset` and `strata` are passed to `sparsenal()` and `cv.sparsenal()` by name. The penalties available for the Cox model are listed by `sparsenal_capabilities()`.
+The path starts at $\lambda_{\max}$, the smallest $\lambda$ at which $\beta = 0$ is optimal; for the lasso it is the largest absolute gradient of $\ell/n$ at zero with respect to the standardized coefficients. Each value of $\lambda$ is solved by Newton steps with the exact Hessian of $\ell$, as described in [Mathematical details](https://jaredhuling.org/sparsenal/articles/mathematical-details.html#cox-newton). The response is a `survival::Surv` object with right censoring (or a two-column matrix of time and status), `x` must be a dense numeric matrix, and `weights`, `offset` and `strata` are passed to `sparsenal()` and `cv.sparsenal()` by name. The penalties available for the Cox model are listed by `sparsenal_capabilities()`.
 
 ```{r capabilities}
 cap <- sparsenal_capabilities(family = "cox", engine = "cpp", design = "dense")
@@ -165,7 +165,7 @@ The fitted model does not estimate the baseline hazard, so absolute survival pro
 
 ### MCP and TWIN
 
-The minimax concave penalty (MCP) and the TWIN penalty reduce the shrinkage of large coefficients while still setting small ones to zero; [Getting started](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#mcp-ssl-and-twin) describes their shapes. Their objectives are not convex, so a fit is certified as a stationary point, not as the global minimizer (see [the section on certificates](#certificates)). Only the `"twin.b"` shape is offered for the Cox model.
+The minimax concave penalty (MCP) and the TWIN penalty reduce the shrinkage of large coefficients while still setting small ones to zero; [Getting started](https://jaredhuling.org/sparsenal/articles/sparsenal.html#mcp-ssl-and-twin) describes their shapes. Their objectives are not convex, so a fit is certified as a stationary point, not as the global minimizer (see [the section on certificates](#certificates)). Only the `"twin.b"` shape is offered for the Cox model.
 
 ```{r mcp}
 fit_mcp <- sparsenal(x, y, family = "cox", penalty = "mcp", gamma = 3)

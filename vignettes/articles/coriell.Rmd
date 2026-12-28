@@ -71,7 +71,7 @@ fit <- cv.sparsenal(NULL, y, penalty = "genlasso", D = D, method = "thin", sigma
 copy_number <- coef(fit, s = "lambda.1se")
 ```
 
-With `penalty = "genmcp"` large jumps are not shrunk. With one observation at each location, $\lambda$ cannot be chosen by leaving out locations. The option `method = "thin"` instead divides each observation into independent parts with the help of added noise ([Hyperparameter tuning](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html)), which requires the noise level `sigma`.
+With `penalty = "genmcp"` large jumps are not shrunk. With one observation at each location, $\lambda$ cannot be chosen by leaving out locations. The option `method = "thin"` instead divides each observation into independent parts with the help of added noise ([Hyperparameter tuning](https://jaredhuling.org/sparsenal/articles/choosing-lambda.html)), which requires the noise level `sigma`.
 
 ## Comparison with the karyotype {#comparison}
 

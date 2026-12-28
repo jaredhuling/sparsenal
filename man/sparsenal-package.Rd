@@ -24,7 +24,7 @@ conditions of the original problem.
 Useful links:
 \itemize{
   \item \url{https://github.com/jaredhuling/sparsenal}
-  \item \url{https://jaredhuling.github.io/sparsenal/}
+  \item \url{https://jaredhuling.org/sparsenal/}
   \item Report bugs at \url{https://github.com/jaredhuling/sparsenal/issues}
 }
 

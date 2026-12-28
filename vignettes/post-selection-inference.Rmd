@@ -22,7 +22,7 @@ source("_style.R")
 
 `r sn_page_style()`
 
-This document describes confidence intervals and p-values for coefficients, or for fused regions of a signal, that were selected by fitting a penalized model to the same data. It is written for analysts who want to report uncertainty after selection, and we assume the model, notation and [glossary](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#glossary) of [Getting started](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html) and the tuning methods of [Hyperparameter tuning and checking a fit](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html).
+This document describes confidence intervals and p-values for coefficients, or for fused regions of a signal, that were selected by fitting a penalized model to the same data. It is written for analysts who want to report uncertainty after selection, and we assume the model, notation and [glossary](https://jaredhuling.org/sparsenal/articles/sparsenal.html#glossary) of [Getting started](https://jaredhuling.org/sparsenal/articles/sparsenal.html) and the tuning methods of [Hyperparameter tuning and checking a fit](https://jaredhuling.org/sparsenal/articles/choosing-lambda.html).
 
 ## Selection and the validity of ordinary intervals
 
@@ -152,7 +152,7 @@ edges <- rbind(
 D <- graph_diff_matrix(edges, p = nr * nc)
 ```
 
-Tune the graph fused lasso by data thinning with the known noise level, as described in [Hyperparameter tuning and checking a fit](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html), and pass the tuned fit to `infer()`.
+Tune the graph fused lasso by data thinning with the known noise level, as described in [Hyperparameter tuning and checking a fit](https://jaredhuling.org/sparsenal/articles/choosing-lambda.html), and pass the tuned fit to `infer()`.
 
 ```{r image-infer}
 cv_img <- cv.sparsenal(x = NULL, y = y_img, penalty = "genlasso", D = D,
@@ -278,7 +278,7 @@ stopifnot(res_b$validity == "asymptotic Wald", res_b$thin_frac == 0.8,
 
 Both nonzero coefficients are selected, with intervals that exclude zero. The binomial result is labeled `"asymptotic Wald"` because the logistic refit relies on large-sample approximations. The binomial split has no nuisance parameter, so it requires no estimate of $\sigma$ or shape.
 
-No inference method is available for several kinds of fit. `infer()` stops with an error for Poisson denoising fits tuned by Poisson thinning, for Huber fits from `fit_robust()`, for fits with observation weights, for regression fits with offsets, for the inverse Gaussian, negative binomial and Tweedie families, for Cox models and for multi-response Gaussian models. For sparse additive models, `infer()` on a `fit_additive()` result reports tests from a Gaussian refit on an independent set of rows reserved during fitting, which the [lung function study](https://jaredhuling.github.io/sparsenal/articles/spirometry.html) illustrates.
+No inference method is available for several kinds of fit. `infer()` stops with an error for Poisson denoising fits tuned by Poisson thinning, for Huber fits from `fit_robust()`, for fits with observation weights, for regression fits with offsets, for the inverse Gaussian, negative binomial and Tweedie families, for Cox models and for multi-response Gaussian models. For sparse additive models, `infer()` on a `fit_additive()` result reports tests from a Gaussian refit on an independent set of rows reserved during fitting, which the [lung function study](https://jaredhuling.org/sparsenal/articles/spirometry.html) illustrates.
 
 ## Type I error under a global null
 

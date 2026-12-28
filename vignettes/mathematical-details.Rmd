@@ -43,7 +43,7 @@ Sections 1 and 2 define the notation and the optimization problems. We derive th
 | [10. The solution path](#solution-path) | The largest value of $\lambda$, starting values and stopping rules |
 | [11. Default algorithms](#default-algorithms) | The algorithm used for each penalty and family |
 
-The companion article [Computational details](https://jaredhuling.github.io/sparsenal/articles/computational-details.html) explains how a path with many predictors is computed quickly. It is not needed to understand the estimates or their accuracy.
+The companion article [Computational details](https://jaredhuling.org/sparsenal/articles/computational-details.html) explains how a path with many predictors is computed quickly. It is not needed to understand the estimates or their accuracy.
 
 ## 1. Notation {#notation}
 
@@ -514,7 +514,7 @@ The first column lists the positions after which the level changes, and the last
 
 ### Problems with many predictors
 
-With many predictors, evaluating the score of each excluded predictor can take more time than all other steps. The algorithm is then applied to a *working set* $J$ of predictors, and the predictors outside $J$ are examined after the problem on $J$ has been solved. Those that violate the optimality conditions join the working set, and the problem is solved again. A predictor is therefore never excluded without a check. How the working set is chosen, and how most of the scores can be bounded without being computed, is described in [Computational details](https://jaredhuling.github.io/sparsenal/articles/computational-details.html#score-bounds).
+With many predictors, evaluating the score of each excluded predictor can take more time than all other steps. The algorithm is then applied to a *working set* $J$ of predictors, and the predictors outside $J$ are examined after the problem on $J$ has been solved. Those that violate the optimality conditions join the working set, and the problem is solved again. A predictor is therefore never excluded without a check. How the working set is chosen, and how most of the scores can be bounded without being computed, is described in [Computational details](https://jaredhuling.org/sparsenal/articles/computational-details.html#score-bounds).
 
 ## 5. The semismooth Newton augmented Lagrangian method {#ssnal}
 
@@ -623,7 +623,7 @@ $$
 \beta_j\leftarrow\frac{S_{\lambda f_j}(v_j)}{\lVert X_j\rVert_2^2}.
 $$
 
-An update requires a single pass over one column. Many sweeps can be necessary when the selected predictors are strongly correlated. For two predictors of norm one with correlation 0.99, for example, each sweep multiplies the error by $0.99^2$ as long as the signs do not change, and after 50 sweeps about 37% of the initial error remains. The Newton steps of Section 4 update the coefficients jointly and are not affected by this. Coordinate descent is used where it is faster, for instance for sparse designs whose selected columns are nearly orthogonal ([Computational details](https://jaredhuling.github.io/sparsenal/articles/computational-details.html#sparse-lasso)).
+An update requires a single pass over one column. Many sweeps can be necessary when the selected predictors are strongly correlated. For two predictors of norm one with correlation 0.99, for example, each sweep multiplies the error by $0.99^2$ as long as the signs do not change, and after 50 sweeps about 37% of the initial error remains. The Newton steps of Section 4 update the coefficients jointly and are not affected by this. Coordinate descent is used where it is faster, for instance for sparse designs whose selected columns are nearly orthogonal ([Computational details](https://jaredhuling.org/sparsenal/articles/computational-details.html#sparse-lasso)).
 
 ### Elastic net {#ridge-part}
 
@@ -826,7 +826,7 @@ $$
 =\begin{pmatrix}\mathbf 1^\top r\\ X_S^\top r-\lambda\,(f_S\circ s_S)\end{pmatrix}.
 $$
 
-This system differs from that of the Gaussian model in two respects. Because the loss is not quadratic, a full step can increase the objective, and the step length is determined by a line search on the penalized likelihood. The matrix also changes with the estimates through $W$, which would make each step expensive if it had to be computed and factored again. This can usually be avoided, and [Computational details](https://jaredhuling.github.io/sparsenal/articles/computational-details.html#preconditioning) describes how an earlier factorization can be used to solve the current system.
+This system differs from that of the Gaussian model in two respects. Because the loss is not quadratic, a full step can increase the objective, and the step length is determined by a line search on the penalized likelihood. The matrix also changes with the estimates through $W$, which would make each step expensive if it had to be computed and factored again. This can usually be avoided, and [Computational details](https://jaredhuling.org/sparsenal/articles/computational-details.html#preconditioning) describes how an earlier factorization can be used to solve the current system.
 
 A predictor enters when its score exceeds its bound. A few cycles of coordinate descent on the quadratic approximation of the loss determine the signs of the entering coefficients, and the Newton steps continue with the larger set. Before a solution is accepted, the linear predictor is recomputed from the coefficients and the conditions are checked for all $p$ predictors.
 
@@ -935,7 +935,7 @@ where $\pi_{mr}$ contains the values $w_ke^{\eta_k}$ over the risk set, with tho
 
 **Paths for nonconvex penalties.** With an MCP penalty on $D\beta$, a second solution is computed from the solution with the convex penalty, and the one with the lower objective is returned. This is omitted for differences when recent solutions did not depend on the starting value. With many predictors the partial likelihood can approach its infimum along a direction that orders the events perfectly, and the path then ends as described [below](#existence).
 
-The [Cox regression](https://jaredhuling.github.io/sparsenal/articles/cox.html) article demonstrates each penalty, and [Hyperparameter tuning](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html#measures-of-prediction-error) defines the measures of prediction error for cross-validation.
+The [Cox regression](https://jaredhuling.org/sparsenal/articles/cox.html) article demonstrates each penalty, and [Hyperparameter tuning](https://jaredhuling.org/sparsenal/articles/choosing-lambda.html#measures-of-prediction-error) defines the measures of prediction error for cross-validation.
 
 ### Multi-response Gaussian model
 
@@ -1294,7 +1294,7 @@ stopifnot(max(abs(c(overlap$lambda[1], regions$lambda[1]) / 1.005 - c(5, 2))) < 
           overlap$certified[1], regions$certified[1])
 ```
 
-The calculations for larger problems are given in [Computational details](https://jaredhuling.github.io/sparsenal/articles/computational-details.html#first-lambda).
+The calculations for larger problems are given in [Computational details](https://jaredhuling.org/sparsenal/articles/computational-details.html#first-lambda).
 
 **Nonconvex penalties.** Proposition 4 concerns convex penalties, for which the condition on the score is sufficient. The MCP has the same slope at zero as the convex penalty, and its path starts at the same value of $\lambda$. For a generalized linear model whose curvature is below $1/\gamma$, and for TWIN, a nonzero coefficient can be optimal although the score is below the slope of the penalty at zero. For TWIN the first value of $\lambda$ is therefore the smallest value found for which the model without penalized predictors cannot be improved by changing one coefficient.
 
@@ -1306,7 +1306,7 @@ The values of $\lambda$ should be close enough that each solution is a good star
 
 A path that continues to very small values of $\lambda$ can spend most of its time on models that explain almost the same fraction of the deviance. On a default grid the path ends early when the fraction of deviance explained exceeds `devmax` or its relative increase falls below `fdev`. A solution that is not certified is not used to conclude that the increase is small. The arguments `dfmax` and `pmax` limit the number of nonzero coefficients at one $\lambda$ and over the entire path. For the nonconvex penalties several consecutive solutions can be identical before the model changes, and the rules differ accordingly (`?sparsenal.control`). When `lambda` is supplied, the path does not end early unless one of these arguments is supplied as well.
 
-The choice of $\lambda$ by cross-validation, approximate leave-one-out or data thinning is a statistical question that the certificates do not address. It is described in [Hyperparameter tuning](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html).
+The choice of $\lambda$ by cross-validation, approximate leave-one-out or data thinning is a statistical question that the certificates do not address. It is described in [Hyperparameter tuning](https://jaredhuling.org/sparsenal/articles/choosing-lambda.html).
 
 ## 11. Default algorithms {#default-algorithms}
 

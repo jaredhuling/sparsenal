@@ -382,8 +382,8 @@ a:focus-visible, summary:focus-visible { outline: 2px solid #006c77; outline-off
 <p>This document compares the ways sparsenal estimates prediction error
 along a solution path in order to choose the tuning parameter <span class="math inline">\(\lambda\)</span>, and it describes how to check
 that a returned fit solves its optimization problem. It is written for
-readers who have worked through <a href="https://jaredhuling.github.io/sparsenal/articles/sparsenal.html">Getting
-started</a>, and it uses the notation and the <a href="https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#glossary">glossary</a>
+readers who have worked through <a href="https://jaredhuling.org/sparsenal/articles/sparsenal.html">Getting
+started</a>, and it uses the notation and the <a href="https://jaredhuling.org/sparsenal/articles/sparsenal.html#glossary">glossary</a>
 of that document.</p>
 <div id="estimates-of-prediction-error" class="section level2">
 <h2>Estimates of prediction error</h2>
@@ -534,7 +534,7 @@ linear predictor, and larger values are better.
 <code>&quot;deviance.lp&quot;</code> collects the held-out linear predictors of
 all folds and evaluates the deviance of the full data at them (Dai and
 Breheny, 2024). For the Cox model the folds are balanced on event status
-within strata, and only exact cross-validation is available. The <a href="https://jaredhuling.github.io/sparsenal/articles/cox.html">Cox
+within strata, and only exact cross-validation is available. The <a href="https://jaredhuling.org/sparsenal/articles/cox.html">Cox
 regression</a> article compares the deviance and the C index on a
 clinical trial.</p>
 </div>
@@ -820,14 +820,14 @@ must be removed before fitting, and predictions of expected counts from
 <code>cv_pois$sparsenal.fit</code> need
 <code>newoffset = log(exposure)</code>; without it,
 <code>predict()</code> returns rates per unit exposure.
-<code>infer()</code> is not available for Poisson thinning fits; <a href="https://jaredhuling.github.io/sparsenal/articles/post-selection-inference.html">Inference
+<code>infer()</code> is not available for Poisson thinning fits; <a href="https://jaredhuling.org/sparsenal/articles/post-selection-inference.html">Inference
 after selection</a> describes the inference available for Gaussian
 denoising fits.</p>
 </div>
 </div>
 <div id="numerical-certificates" class="section level2">
 <h2>Numerical certificates</h2>
-<p>Each fitted point of a path has a <a href="https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#glossary">certificate</a>,
+<p>Each fitted point of a path has a <a href="https://jaredhuling.org/sparsenal/articles/sparsenal.html#glossary">certificate</a>,
 which records whether its KKT residual is below the requested tolerance
 (<code>tol</code>, <span class="math inline">\(10^{-6}\)</span> by
 default) and, for the lasso and the sparse group lasso, whether its
@@ -857,7 +857,7 @@ of a certified fit to within about the fraction <code>tol</code> of the
 minimum, whatever the conditioning of the design, except for the
 binomial log and Poisson identity and square-root links, whose fits have
 the KKT-only certificate and report <code>relative_gap</code> as
-<code>NA</code> (the <a href="https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#optimality-conditions-and-certificates">Mathematical
+<code>NA</code> (the <a href="https://jaredhuling.org/sparsenal/articles/mathematical-details.html#optimality-conditions-and-certificates">Mathematical
 details</a> derive the bound). For the generalized and group fused lasso
 the residual bounds the error of the objective only through the
 conditioning of the problem (the generalized lasso adds a partial bound,
@@ -868,14 +868,14 @@ objective noticeably above the minimum; a fit with a smaller
 nonconvex penalties, and for the links whose loss is nonconvex (the
 Gaussian family with the log or inverse link and the Gamma family with
 the identity link), it is <code>&quot;stationarity&quot;</code>, and the
-coefficients are a <a href="https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#glossary">stationary
+coefficients are a <a href="https://jaredhuling.org/sparsenal/articles/sparsenal.html#glossary">stationary
 point</a>, which need not be the global minimum. For the nonconvex
 coefficient penalties with a convex loss, the local-model gap also
 establishes that a certified point minimizes, to within about the
 fraction <code>tol</code> of its objective, the convex model that lies
 above the objective and touches it at the point; this does not bound how
 much the objective itself can fall, and the point need not be a local
-minimum (the <a href="https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#nonconvex-penalties">Mathematical
+minimum (the <a href="https://jaredhuling.org/sparsenal/articles/mathematical-details.html#nonconvex-penalties">Mathematical
 details</a> state the majorants). The other columns report the
 objective, the algorithms used (<code>solver_route</code>), the reason
 the solver stopped (<code>stopping_reason</code>) and iteration counts

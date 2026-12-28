@@ -11,6 +11,12 @@ permissions:
 jobs:
   asan-ubsan:
     runs-on: ubuntu-latest
+    # Each part runs every second test file, to stay well below the time limit of a job.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    name: asan-ubsan (${{ matrix.part }} of 2)
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
@@ -36,6 +42,12 @@ jobs:
             echo 'LDFLAGS=-fsanitize=address,undefined'
           } > "${HOME}/.R/Makevars"
           echo "LD_PRELOAD=$(gcc -print-file-name=libasan.so)" >> "${GITHUB_ENV}"
+      - name: Keep the tests of this part
+        run: |
+          ls tests/testthat/test-*.R | awk "NR % 2 != ${{ matrix.part }} - 1" | xargs rm
+          ls tests/testthat/test-*.R | wc -l
       - uses: r-lib/actions/check-r-package@v2
         with:
+          # Without vignettes in the build the package is compiled once instead of twice; the check still runs their code.
+          build_args: 'c("--no-manual", "--no-build-vignettes")'
           error-on: '"error"'

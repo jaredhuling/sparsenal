@@ -1,8 +1,8 @@
 #' Post-selection inference by randomized-response splitting (data fission)
 #'
 #' Selects a model on one randomized copy of the response and performs
-#' ordinary inference on an independent copy, following the randomized-
-#' response / data-fission construction of Rasines & Young (2023, Biometrika).
+#' ordinary inference on an independent copy, following the randomized-response
+#' (data fission) construction of Rasines & Young (2023, Biometrika).
 #' With correct nuisance inputs, Gaussian, Poisson, and Gamma splitting gives
 #' independent selection and inference responses; binomial splitting uses
 #' a conditional model with a known offset. Estimated Gaussian noise or Gamma

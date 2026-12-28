@@ -12,8 +12,8 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.path = "man/figures/R
 facts <- readRDS(file.path("vignettes", "articles", "results", "readme", "facts.rds"))
 source(file.path("vignettes", "_style.R"))   # shared palette and theme
 rj <- round(100 * facts$reject)
-site <- "https://jaredhuling.github.io/sparsenal/articles/"
-ref <- "https://jaredhuling.github.io/sparsenal/reference/"
+site <- "https://jaredhuling.org/sparsenal/articles/"
+ref <- "https://jaredhuling.org/sparsenal/reference/"
 fn <- function(f) sprintf("[`%s()`](%s%s.html)", f, ref, f)   # link to a reference page
 # Guard the capability table below against the package's own matrix.
 cap_all <- sparsenal::sparsenal_capabilities(); cap_all <- cap_all[cap_all$fit, ]
@@ -402,7 +402,7 @@ Each fit reports whether its coefficients satisfy the optimality (Karush-Kuhn-Tu
 
 *Each dot is one simulated data set and compares sparsenal with the fastest other package at that size, for a path of 50 values of λ on one core of an Apple M4 Max. The vertical bar marks the median, and sparsenal is faster to the right of the line at 1. The panels differ in the accuracy at which the packages are timed. Left: each package at its default settings, which differ in accuracy; default paths that ended before the last λ are left out. Middle: each package at the first setting at which its objective is within 10⁻⁶ of the exact solution. Right: as in the middle, with the KKT residual also within 10⁻⁶ (for MCP, only the KKT residual is compared). Open circles: no other package reached the accuracy at any setting tried, and the time is that of the quickest failed run. Gray names are the packages that were fastest at one size or more. Dots that would overlap are shifted up or down.*
 
-The packages in this benchmark are `r knitr::combine_words(sort(setdiff(unique(ms$solver), "sparsenal")))`; the [table below](#structured-penalties-and-cox-models) has further packages for the fused lasso and overlapping groups. Over all sizes (n from 1,000 to 300,000, p from 100 to 30,000, and signals up to length 100,000), sparsenal is faster at this accuracy at all `r nrow(both)` sizes at which another package reaches it, and at least ten times as fast at `r n_ten` of them. The differences tend to be smallest for the largest data sets. When only the objective has to match, which is a weaker requirement, it is faster at `r sum(ob_c$ratio > 1)` of `r nrow(ob_c)` sizes.
+The packages in this benchmark are `r knitr::combine_words(sort(setdiff(unique(ms$solver), "sparsenal")))`; the [figure below](#structured-penalties-and-cox-models) has further packages for the fused lasso and overlapping groups. Over all sizes (n from 1,000 to 300,000, p from 100 to 30,000, and signals up to length 100,000), sparsenal is faster at this accuracy at all `r nrow(both)` sizes at which another package reaches it, and at least ten times as fast at `r n_ten` of them. The differences tend to be smallest for the largest data sets. When only the objective has to match, which is a weaker requirement, it is faster at `r sum(ob_c$ratio > 1)` of `r nrow(ob_c)` sizes.
 
 The default settings of the coordinate descent packages stop at a looser accuracy, which saves them time. sparsenal, at its own default settings, is nevertheless faster at every size of the lasso and the logistic lasso: glmnet takes `r rng("lasso_gaussian")` times as long for the lasso, and the faster of glmnet and adelie takes `r pct("lasso_binomial")` percent longer for the logistic lasso. The order depends on the design, however. On `r nrow(cen)` other simulated designs in the benchmark article, with linear, logistic and Poisson models, glmnet is faster at its default settings on `r nrow(cen_g)`. These include the designs with sparse predictor matrices and most of the designs with n = 500 and p = 100 or n = 200 and p = 5,000. sparsenal is also faster than genlasso for the fused lasso, and faster than ncvreg for MCP at every size where ncvreg returns the full path. With n = p = 1,000 the path of ncvreg ends early, after `r secs(mcp_out$other)` seconds, and sparsenal needs `r secs(mcp_out$seconds_s)` seconds for the full path. For the group lasso with n up to 30,000, sparsenal is slower and takes `r sprintf("%.1f", min(1 / grp_slow$ratio))` to `r sprintf("%.1f", max(1 / grp_slow$ratio))` times as long as adelie or grpreg; at the two larger values of n it is faster. For the Huber lasso hqreg is faster at `r hub_slow` of `r nrow(of("huber_lasso"))` sizes, but its default solutions are far from optimal, with KKT residuals above 0.05. Solutions at a looser accuracy often predict about as well, but the selected predictors can differ, which matters for inference after selection. The [benchmark](`r paste0(site, "benchmark.html")`) shows every package and size.
 
@@ -422,7 +422,14 @@ knitr::kable(data.frame(pen[keys], ifelse(keys == "fused_signal", "length 3,000"
 
 ### Structured penalties and Cox models
 
-The penalties on differences and on overlapping groups are fit by solvers written for them, so they can be used at sizes at which general solvers are slow. The table also has the lasso for Cox models, and gives times in seconds for a path of 30 values of λ, with every package at its default settings.
+The penalties on differences and on overlapping groups are fit by solvers written for them, so they can be used at sizes at which general solvers are slow. The figure compares the times with those of other packages for a path of 30 values of λ, with every package at its default settings. It also has the lasso for Cox models.
+
+<img src="man/figures/README-structured-speed.png" alt="Time of each other package divided by the time of sparsenal in 19 problems with fusion penalties, overlapping groups, groups, and Cox models." width="100%" />
+
+*Each dot is one other package, and its position is the time of that package divided by the time of sparsenal. sparsenal is faster to the right of the line at 1. Where one label has several names, they are in the order of the dots. For overlapping groups, the direct form sets groups of coefficients to zero, and the latent form selects groups.*
+
+<details>
+<summary>Times in seconds</summary>
 
 ```{r structured-speed, echo = FALSE}
 str_t <- readRDS(file.path("vignettes", "articles", "results", "benchmark", "structured.rds"))
@@ -446,15 +453,26 @@ knitr::kable(do.call(rbind, lapply(show, function(k) {
 })), col.names = c("Model", "Size", "sparsenal", "Other packages"), align = "llrl")
 ```
 
-sparsenal is not the fastest in every row: fusednet and flsa are faster for a long signal, genlasso for linear trend filtering, adelie for the latent overlapping group lasso with more predictors than observations, and vennLasso for the direct form when n is much larger than p. The group MCP objective has several local solutions, and at one value of λ sparsenal stopped at one whose objective was `r sprintf("%.0f", 100 * gmw)` percent higher than that of grpreg. The times for the direct form with p = 2,000 vary between data sets, from `r sec3(dw$low[dw$solver == "sparsenal"])` to `r sec3(dw$high[dw$solver == "sparsenal"])` seconds for sparsenal and from `r sec3(dw$low[dw$solver == "vennLasso"])` to `r sec3(dw$high[dw$solver == "vennLasso"])` for vennLasso over `r dw$sets[1]` data sets. Packages named in the [comparison of penalty structures](#penalty-structures-in-other-packages) are left out of the table when they do not fit these models as stated (smurf fuses only the levels of factors) or call a package that is already in it (MLGL uses gglasso).
+</details>
+
+sparsenal is not the fastest in every problem: fusednet and flsa are faster for a long signal, genlasso for linear trend filtering, adelie for the latent overlapping group lasso with more predictors than observations, and vennLasso for the direct form in a linear model with n much larger than p. The group MCP objective has several local solutions, and at one value of λ sparsenal stopped at one whose objective was `r sprintf("%.0f", 100 * gmw)` percent higher than that of grpreg. The times for the direct form with p = 2,000 vary between data sets, from `r sec3(dw$low[dw$solver == "sparsenal"])` to `r sec3(dw$high[dw$solver == "sparsenal"])` seconds for sparsenal and from `r sec3(dw$low[dw$solver == "vennLasso"])` to `r sec3(dw$high[dw$solver == "vennLasso"])` for vennLasso over `r dw$sets[1]` data sets. Packages named in the [comparison of penalty structures](#penalty-structures-in-other-packages) are left out of the figure when they do not fit these models as stated (smurf fuses only the levels of factors) or call a package that is already in it (MLGL uses gglasso).
 
 ## Inference after selection
 
-Ordinary tests are invalid when the predictors were selected from the same data, because a selected predictor looks associated with the response partly by chance. In the simulation below, the response is pure noise in each of 1,000 data sets (100 observations, 20 predictors); predictors are selected by the lasso and the first selected one is tested at the 5% level. A valid test rejects in about 5% of data sets.
+Ordinary tests are invalid when the predictors were selected from the same data, because a selected predictor looks associated with the response partly by chance. `r fn("infer")` computes intervals and p-values that account for the selection, for single predictors and also for merged levels and whole terms of a formula, as in the [example above](#four-kinds-of-structure-in-one-model).
+
+In the simulation below, the response is pure noise in each of 1,000 data sets (100 observations, 20 predictors). Predictors are selected by the lasso, and the first selected one is tested at the 5% level. The rates are for the data sets in which at least one predictor is selected, and a valid test rejects in about 5% of them.
 
 <img src="man/figures/README-inference.png" alt="Rejection rates of nominal 5% tests of a selected noise predictor: 53% for least squares and 3% for randomized splitting after cross-validation; 22% for least squares and 6% for conditional inference at a fixed value of lambda." width="100%" />
 
-The procedure used by `r fn("infer")` depends on the fit. For a cross-validated fit, noise is added to divide the response into two independent copies; the selection, including cross-validation, is repeated on one copy, and the estimates come from the other (`r fn("split_infer")`). This is available for Gaussian, binomial, Poisson and Gamma responses, for models with structured terms (except with Gamma responses), and for all penalties in the table except the generalized TWIN and, outside of overlapping groups, the group fused TWIN (the group fused lasso for Gaussian responses only). For a lasso or generalized lasso fit at a fixed λ with a Gaussian response, all the data are used and inference is conditioned on the event that this model was selected (`r fn("lasso_infer")`, `r fn("genlasso_infer")`). See [inference after selection](`r paste0(site, "post-selection-inference.html")`).
+`infer()` uses one of two methods, depending on the fit:
+
+| Method | Used for | How it works | Cost |
+|:---|:---|:---|:---|
+| Randomized splitting, `r fn("split_infer")` | cross-validated fits and most other fits | Noise is added to divide the response into two independent copies. The selection, including cross-validation, is repeated on one copy, and the estimates come from the other. | Each step uses a noisier response, so weak effects are missed more often. |
+| Conditional inference, `r fn("lasso_infer")` and `r fn("genlasso_infer")` | the lasso and generalized lasso for a Gaussian response, at a value of λ fixed in advance | All the data are used, and inference is conditioned on the event that this model was selected. | Intervals can be very long. |
+
+Randomized splitting is available for linear, logistic, Poisson and Gamma regression with all penalties except the generalized TWIN and some group fused models, but not for Cox models. The results are approximate when the noise level is estimated from the data. The article on [inference after selection](`r paste0(site, "post-selection-inference.html")`) explains both methods and their assumptions.
 
 ## Nonlinear effects
 

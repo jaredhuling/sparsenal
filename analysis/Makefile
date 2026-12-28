@@ -373,12 +373,14 @@ benchmark-selection:
 # inference figure (its null simulation takes about 10 minutes) and writes the
 # facts the README reads; structures_fig.R draws the opening figure;
 # penalty_icons.R the pictures in the penalty table;
-# speed_fig.R draws the speed figure from the benchmark-scaling results.
+# speed_fig.R draws the speed figure from the benchmark-scaling results, and
+# structured_fig.R the figure of structured penalties from those of structured.R.
 readme:
 	$(GUARD) Rscript analysis/readme/figures.R
 	$(GUARD) Rscript analysis/readme/structures_fig.R
 	$(GUARD) Rscript analysis/readme/penalty_icons.R
 	$(GUARD) Rscript analysis/readme/speed_fig.R
+	$(GUARD) Rscript analysis/readme/structured_fig.R
 	$(GUARD) Rscript -e 'rmarkdown::render("README.Rmd", output_format = rmarkdown::github_document(html_preview = FALSE), quiet = TRUE)'
 
 readme-render:

@@ -160,10 +160,9 @@ few more examples:
 | `y ~ group(dose, by = site, direction = "common") + age` | slopes at several sites that tend to have the same sign |
 | `Surv(time, status) ~ fuse(stage) + hierarchy((x1 + x2)^2)` | Cox model, with `family = "cox"` |
 
-The
-[fusion](https://jaredhuling.github.io/sparsenal/articles/fusion.html)
-and [overlapping
-groups](https://jaredhuling.github.io/sparsenal/articles/overlapping-groups.html)
+The [fusion](https://jaredhuling.org/sparsenal/articles/fusion.html) and
+[overlapping
+groups](https://jaredhuling.org/sparsenal/articles/overlapping-groups.html)
 articles explain these penalties with pictures and show how to choose
 among them.
 
@@ -318,7 +317,7 @@ changed for a term, as in `fuse(age, multiplier = 2)`, or estimated from
 the data with `multipliers = "estimated"`. Variables that should be
 adjusted for without selection are not penalized with
 `other = "unpenalized"`. All options are listed on the [help page for
-formulas](https://jaredhuling.github.io/sparsenal/reference/formula_terms.html).
+formulas](https://jaredhuling.org/sparsenal/reference/formula_terms.html).
 
 ## Penalties
 
@@ -357,7 +356,7 @@ versions, which shrink large coefficients or jumps less.
 </tbody>
 </table>
 
-[`sparsenal_capabilities()`](https://jaredhuling.github.io/sparsenal/reference/sparsenal_capabilities.html)
+[`sparsenal_capabilities()`](https://jaredhuling.org/sparsenal/reference/sparsenal_capabilities.html)
 lists every available combination of response, link and penalty.
 
 ### Penalty structures in other packages
@@ -421,7 +420,7 @@ glmnet and adelie.
 | Nonnegative with exact zeros | Tweedie regression | `statmod::tweedie(1.5, 0)` |
 | Censored survival times | [Cox proportional hazards](#survival-data) | `"cox"` |
 | Several continuous responses | multi-response linear regression, with the lasso | `"mgaussian"` |
-| Continuous with outliers | [Huber regression](#outlying-responses) | [`fit_robust()`](https://jaredhuling.github.io/sparsenal/reference/fit_robust.html), [`cv_robust()`](https://jaredhuling.github.io/sparsenal/reference/cv_robust.html) |
+| Continuous with outliers | [Huber regression](#outlying-responses) | [`fit_robust()`](https://jaredhuling.org/sparsenal/reference/fit_robust.html), [`cv_robust()`](https://jaredhuling.org/sparsenal/reference/cv_robust.html) |
 
 The binomial, Poisson, negative binomial, Gamma, inverse Gaussian and
 Tweedie models are the “other GLMs” in the [table of
@@ -432,10 +431,10 @@ penalties](#penalties).
 Each fit reports whether its coefficients satisfy the optimality
 (Karush-Kuhn-Tucker, KKT) conditions to within `tol` (set to 10⁻⁶ by
 default), and
-[`sparsenal_diagnostics()`](https://jaredhuling.github.io/sparsenal/reference/sparsenal_diagnostics.html)
+[`sparsenal_diagnostics()`](https://jaredhuling.org/sparsenal/reference/sparsenal_diagnostics.html)
 shows the check for every λ. Stopping rules differ across packages, so
 the
-[benchmark](https://jaredhuling.github.io/sparsenal/articles/benchmark.html)
+[benchmark](https://jaredhuling.org/sparsenal/articles/benchmark.html)
 compares speed at matched accuracy: each package runs at successively
 tighter thresholds, and its time is that of the first run whose
 objective and KKT residual are both within 10⁻⁶ of the exact solution at
@@ -460,7 +459,7 @@ quickest failed run. Gray names are the packages that were fastest at
 one size or more. Dots that would overlap are shifted up or down.*
 
 The packages in this benchmark are adelie, biglasso, genlasso, gglasso,
-glmnet, grpreg, hqreg, ncvreg, and sparsegl; the [table
+glmnet, grpreg, hqreg, ncvreg, and sparsegl; the [figure
 below](#structured-penalties-and-cox-models) has further packages for
 the fused lasso and overlapping groups. Over all sizes (n from 1,000 to
 300,000, p from 100 to 30,000, and signals up to length 100,000),
@@ -490,7 +489,7 @@ lasso hqreg is faster at 4 of 9 sizes, but its default solutions are far
 from optimal, with KKT residuals above 0.05. Solutions at a looser
 accuracy often predict about as well, but the selected predictors can
 differ, which matters for inference after selection. The
-[benchmark](https://jaredhuling.github.io/sparsenal/articles/benchmark.html)
+[benchmark](https://jaredhuling.org/sparsenal/articles/benchmark.html)
 shows every package and size.
 
 The table gives the times in seconds at n = 3,000, with the largest KKT
@@ -510,9 +509,24 @@ residual over the path in parentheses for the default settings.
 
 The penalties on differences and on overlapping groups are fit by
 solvers written for them, so they can be used at sizes at which general
-solvers are slow. The table also has the lasso for Cox models, and gives
-times in seconds for a path of 30 values of λ, with every package at its
-default settings.
+solvers are slow. The figure compares the times with those of other
+packages for a path of 30 values of λ, with every package at its default
+settings. It also has the lasso for Cox models.
+
+<img src="man/figures/README-structured-speed.png" alt="Time of each other package divided by the time of sparsenal in 19 problems with fusion penalties, overlapping groups, groups, and Cox models." width="100%" />
+
+*Each dot is one other package, and its position is the time of that
+package divided by the time of sparsenal. sparsenal is faster to the
+right of the line at 1. Where one label has several names, they are in
+the order of the dots. For overlapping groups, the direct form sets
+groups of coefficients to zero, and the latent form selects groups.*
+
+<details>
+
+<summary>
+
+Times in seconds
+</summary>
 
 | Model | Size | sparsenal | Other packages |
 |:---|:---|---:|:---|
@@ -536,53 +550,60 @@ default settings.
 | Lasso for a Cox model | n = 2,000, p = 500 | 0.093 | glmnet 0.12, adelie 0.20, ncvreg 0.59 |
 | Lasso for a Cox model | n = 300, p = 2,000 | 0.016 | glmnet 0.037, adelie 0.050, ncvreg 0.14 |
 
-sparsenal is not the fastest in every row: fusednet and flsa are faster
-for a long signal, genlasso for linear trend filtering, adelie for the
-latent overlapping group lasso with more predictors than observations,
-and vennLasso for the direct form when n is much larger than p. The
-group MCP objective has several local solutions, and at one value of λ
-sparsenal stopped at one whose objective was 1 percent higher than that
-of grpreg. The times for the direct form with p = 2,000 vary between
-data sets, from 0.51 to 7.5 seconds for sparsenal and from 3.3 to 3.9
-for vennLasso over 20 data sets. Packages named in the [comparison of
-penalty structures](#penalty-structures-in-other-packages) are left out
-of the table when they do not fit these models as stated (smurf fuses
-only the levels of factors) or call a package that is already in it
-(MLGL uses gglasso).
+</details>
+
+sparsenal is not the fastest in every problem: fusednet and flsa are
+faster for a long signal, genlasso for linear trend filtering, adelie
+for the latent overlapping group lasso with more predictors than
+observations, and vennLasso for the direct form in a linear model with n
+much larger than p. The group MCP objective has several local solutions,
+and at one value of λ sparsenal stopped at one whose objective was 1
+percent higher than that of grpreg. The times for the direct form with p
+= 2,000 vary between data sets, from 0.51 to 7.5 seconds for sparsenal
+and from 3.3 to 3.9 for vennLasso over 20 data sets. Packages named in
+the [comparison of penalty
+structures](#penalty-structures-in-other-packages) are left out of the
+figure when they do not fit these models as stated (smurf fuses only the
+levels of factors) or call a package that is already in it (MLGL uses
+gglasso).
 
 ## Inference after selection
 
 Ordinary tests are invalid when the predictors were selected from the
 same data, because a selected predictor looks associated with the
-response partly by chance. In the simulation below, the response is pure
-noise in each of 1,000 data sets (100 observations, 20 predictors);
-predictors are selected by the lasso and the first selected one is
-tested at the 5% level. A valid test rejects in about 5% of data sets.
+response partly by chance.
+[`infer()`](https://jaredhuling.org/sparsenal/reference/infer.html)
+computes intervals and p-values that account for the selection, for
+single predictors and also for merged levels and whole terms of a
+formula, as in the [example
+above](#four-kinds-of-structure-in-one-model).
+
+In the simulation below, the response is pure noise in each of 1,000
+data sets (100 observations, 20 predictors). Predictors are selected by
+the lasso, and the first selected one is tested at the 5% level. The
+rates are for the data sets in which at least one predictor is selected,
+and a valid test rejects in about 5% of them.
 
 <img src="man/figures/README-inference.png" alt="Rejection rates of nominal 5% tests of a selected noise predictor: 53% for least squares and 3% for randomized splitting after cross-validation; 22% for least squares and 6% for conditional inference at a fixed value of lambda." width="100%" />
 
-The procedure used by
-[`infer()`](https://jaredhuling.github.io/sparsenal/reference/infer.html)
-depends on the fit. For a cross-validated fit, noise is added to divide
-the response into two independent copies; the selection, including
-cross-validation, is repeated on one copy, and the estimates come from
-the other
-([`split_infer()`](https://jaredhuling.github.io/sparsenal/reference/split_infer.html)).
-This is available for Gaussian, binomial, Poisson and Gamma responses,
-for models with structured terms (except with Gamma responses), and for
-all penalties in the table except the generalized TWIN and, outside of
-overlapping groups, the group fused TWIN (the group fused lasso for
-Gaussian responses only). For a lasso or generalized lasso fit at a
-fixed λ with a Gaussian response, all the data are used and inference is
-conditioned on the event that this model was selected
-([`lasso_infer()`](https://jaredhuling.github.io/sparsenal/reference/lasso_infer.html),
-[`genlasso_infer()`](https://jaredhuling.github.io/sparsenal/reference/genlasso_infer.html)).
-See [inference after
-selection](https://jaredhuling.github.io/sparsenal/articles/post-selection-inference.html).
+`infer()` uses one of two methods, depending on the fit:
+
+| Method | Used for | How it works | Cost |
+|:---|:---|:---|:---|
+| Randomized splitting, [`split_infer()`](https://jaredhuling.org/sparsenal/reference/split_infer.html) | cross-validated fits and most other fits | Noise is added to divide the response into two independent copies. The selection, including cross-validation, is repeated on one copy, and the estimates come from the other. | Each step uses a noisier response, so weak effects are missed more often. |
+| Conditional inference, [`lasso_infer()`](https://jaredhuling.org/sparsenal/reference/lasso_infer.html) and [`genlasso_infer()`](https://jaredhuling.org/sparsenal/reference/genlasso_infer.html) | the lasso and generalized lasso for a Gaussian response, at a value of λ fixed in advance | All the data are used, and inference is conditioned on the event that this model was selected. | Intervals can be very long. |
+
+Randomized splitting is available for linear, logistic, Poisson and
+Gamma regression with all penalties except the generalized TWIN and some
+group fused models, but not for Cox models. The results are approximate
+when the noise level is estimated from the data. The article on
+[inference after
+selection](https://jaredhuling.org/sparsenal/articles/post-selection-inference.html)
+explains both methods and their assumptions.
 
 ## Nonlinear effects
 
-[`fit_additive()`](https://jaredhuling.github.io/sparsenal/reference/fit_additive.html)
+[`fit_additive()`](https://jaredhuling.org/sparsenal/reference/fit_additive.html)
 fits a smooth curve for each selected predictor. The predictors and the
 flexibility of the curves are chosen by cross-validation on half of the
 rows, and the selected curves are refit on the other half, so the
@@ -615,7 +636,7 @@ plot(fit, terms = c("lstat", "rm", "dis", "crim"), target = "inference", interva
 
 Under squared-error loss, a few extreme responses can distort the whole
 fit.
-[`cv_robust()`](https://jaredhuling.github.io/sparsenal/reference/cv_robust.html)
+[`cv_robust()`](https://jaredhuling.org/sparsenal/reference/cv_robust.html)
 uses Huber loss instead, which is quadratic for small residuals and
 linear for large ones, so the influence of any one observation is
 bounded. The Huber threshold is set from a robust estimate of the noise
@@ -679,8 +700,8 @@ Observation weights, offsets and strata (a separate baseline hazard in
 each stratum) are supported, and λ is chosen by the cross-validated
 partial likelihood or by the concordance index (`type.measure = "C"`).
 The [Cox
-regression](https://jaredhuling.github.io/sparsenal/articles/cox.html)
-article demonstrates each penalty on these data.
+regression](https://jaredhuling.org/sparsenal/articles/cox.html) article
+demonstrates each penalty on these data.
 
 ## Algorithms
 
@@ -712,10 +733,10 @@ algorithms do not compute to the required accuracy.
 Every solution is subject to the same check of the optimality
 conditions, and the algorithm used at each λ is reported by
 `sparsenal_diagnostics(fit)`. The article on [mathematical
-details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html)
+details](https://jaredhuling.org/sparsenal/articles/mathematical-details.html)
 defines the estimates and derives the algorithms, and the article on
 [computational
-details](https://jaredhuling.github.io/sparsenal/articles/computational-details.html)
+details](https://jaredhuling.org/sparsenal/articles/computational-details.html)
 explains how the paths are computed quickly.
 
 <details>
@@ -803,58 +824,54 @@ arXiv:1110.0413. <https://doi.org/10.48550/arXiv.1110.0413>
 
 ## Documentation
 
-The
-[gallery](https://jaredhuling.github.io/sparsenal/articles/gallery.html)
+The [gallery](https://jaredhuling.org/sparsenal/articles/gallery.html)
 applies the penalties to data from several fields, including [births on
 each day of the
-year](https://jaredhuling.github.io/sparsenal/articles/births.html),
+year](https://jaredhuling.org/sparsenal/articles/births.html),
 [insurance coverage across
-counties](https://jaredhuling.github.io/sparsenal/articles/county.html)
-and [across
-states](https://jaredhuling.github.io/sparsenal/articles/stratified.html),
-[an X-ray image of a galaxy
-cluster](https://jaredhuling.github.io/sparsenal/articles/bullet-cluster.html)
+counties](https://jaredhuling.org/sparsenal/articles/county.html) and
+[across
+states](https://jaredhuling.org/sparsenal/articles/stratified.html), [an
+X-ray image of a galaxy
+cluster](https://jaredhuling.org/sparsenal/articles/bullet-cluster.html)
 and [lung
-function](https://jaredhuling.github.io/sparsenal/articles/spirometry.html).
+function](https://jaredhuling.org/sparsenal/articles/spirometry.html).
 
 [Getting
-started](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html)
-·
-[Gallery](https://jaredhuling.github.io/sparsenal/articles/gallery.html)
-· [Fusion
-penalties](https://jaredhuling.github.io/sparsenal/articles/fusion.html)
-· [Overlapping
-groups](https://jaredhuling.github.io/sparsenal/articles/overlapping-groups.html)
+started](https://jaredhuling.org/sparsenal/articles/sparsenal.html) ·
+[Gallery](https://jaredhuling.org/sparsenal/articles/gallery.html) ·
+[Fusion
+penalties](https://jaredhuling.org/sparsenal/articles/fusion.html) ·
+[Overlapping
+groups](https://jaredhuling.org/sparsenal/articles/overlapping-groups.html)
 · [Hyperparameter
-tuning](https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html)
+tuning](https://jaredhuling.org/sparsenal/articles/choosing-lambda.html)
 · [Inference after
-selection](https://jaredhuling.github.io/sparsenal/articles/post-selection-inference.html)
-· [Cox
-regression](https://jaredhuling.github.io/sparsenal/articles/cox.html) ·
-[Benchmark](https://jaredhuling.github.io/sparsenal/articles/benchmark.html)
+selection](https://jaredhuling.org/sparsenal/articles/post-selection-inference.html)
+· [Cox regression](https://jaredhuling.org/sparsenal/articles/cox.html)
+· [Benchmark](https://jaredhuling.org/sparsenal/articles/benchmark.html)
 · [Mathematical
-details](https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html)
+details](https://jaredhuling.org/sparsenal/articles/mathematical-details.html)
 · [Computational
-details](https://jaredhuling.github.io/sparsenal/articles/computational-details.html)
-· [Function
-reference](https://jaredhuling.github.io/sparsenal/reference/)
+details](https://jaredhuling.org/sparsenal/articles/computational-details.html)
+· [Function reference](https://jaredhuling.org/sparsenal/reference/)
 
 ### Main functions
 
 | Task | Functions |
 |:---|:---|
-| Fit a path of λ values | [`sparsenal()`](https://jaredhuling.github.io/sparsenal/reference/sparsenal.html) |
-| Choose λ by cross-validation | [`cv.sparsenal()`](https://jaredhuling.github.io/sparsenal/reference/cv.sparsenal.html) |
-| Write penalties in a formula | [`fuse()`, `group()`, `hierarchy()`, `lasso()`](https://jaredhuling.github.io/sparsenal/reference/formula_terms.html) |
-| Use the fit | [`coef()`](https://jaredhuling.github.io/sparsenal/reference/coef.cv.sparsenal.html), [`predict()`](https://jaredhuling.github.io/sparsenal/reference/predict.cv.sparsenal.html), [`plot()`](https://jaredhuling.github.io/sparsenal/reference/plot.cv.sparsenal.html) |
-| Build a difference penalty | [`fusion_matrix_1d()`](https://jaredhuling.github.io/sparsenal/reference/fusion_matrix_1d.html), [`trendfilter_matrix()`](https://jaredhuling.github.io/sparsenal/reference/trendfilter_matrix.html), [`graph_diff_matrix()`](https://jaredhuling.github.io/sparsenal/reference/graph_diff_matrix.html) |
-| Nonlinear effects | [`fit_additive()`](https://jaredhuling.github.io/sparsenal/reference/fit_additive.html) |
-| Effects shared across subpopulations | `fuse(x, by = group)` in a formula; [`sharing_model()`](https://jaredhuling.github.io/sparsenal/reference/sharing_model.html), [`fit_sharing()`](https://jaredhuling.github.io/sparsenal/reference/fit_sharing.html) |
-| Outlying responses | [`cv_robust()`](https://jaredhuling.github.io/sparsenal/reference/cv_robust.html), [`fit_robust()`](https://jaredhuling.github.io/sparsenal/reference/fit_robust.html) |
-| Censored survival times | [`sparsenal()`](https://jaredhuling.github.io/sparsenal/reference/sparsenal.html) and [`cv.sparsenal()`](https://jaredhuling.github.io/sparsenal/reference/cv.sparsenal.html) with `family = "cox"` |
-| Intervals and p-values after selection | [`infer()`](https://jaredhuling.github.io/sparsenal/reference/infer.html) |
-| Check a fit | [`sparsenal_diagnostics()`](https://jaredhuling.github.io/sparsenal/reference/sparsenal_diagnostics.html) |
-| See which penalties are available for each response type | [`sparsenal_capabilities()`](https://jaredhuling.github.io/sparsenal/reference/sparsenal_capabilities.html) |
+| Fit a path of λ values | [`sparsenal()`](https://jaredhuling.org/sparsenal/reference/sparsenal.html) |
+| Choose λ by cross-validation | [`cv.sparsenal()`](https://jaredhuling.org/sparsenal/reference/cv.sparsenal.html) |
+| Write penalties in a formula | [`fuse()`, `group()`, `hierarchy()`, `lasso()`](https://jaredhuling.org/sparsenal/reference/formula_terms.html) |
+| Use the fit | [`coef()`](https://jaredhuling.org/sparsenal/reference/coef.cv.sparsenal.html), [`predict()`](https://jaredhuling.org/sparsenal/reference/predict.cv.sparsenal.html), [`plot()`](https://jaredhuling.org/sparsenal/reference/plot.cv.sparsenal.html) |
+| Build a difference penalty | [`fusion_matrix_1d()`](https://jaredhuling.org/sparsenal/reference/fusion_matrix_1d.html), [`trendfilter_matrix()`](https://jaredhuling.org/sparsenal/reference/trendfilter_matrix.html), [`graph_diff_matrix()`](https://jaredhuling.org/sparsenal/reference/graph_diff_matrix.html) |
+| Nonlinear effects | [`fit_additive()`](https://jaredhuling.org/sparsenal/reference/fit_additive.html) |
+| Effects shared across subpopulations | `fuse(x, by = group)` in a formula; [`sharing_model()`](https://jaredhuling.org/sparsenal/reference/sharing_model.html), [`fit_sharing()`](https://jaredhuling.org/sparsenal/reference/fit_sharing.html) |
+| Outlying responses | [`cv_robust()`](https://jaredhuling.org/sparsenal/reference/cv_robust.html), [`fit_robust()`](https://jaredhuling.org/sparsenal/reference/fit_robust.html) |
+| Censored survival times | [`sparsenal()`](https://jaredhuling.org/sparsenal/reference/sparsenal.html) and [`cv.sparsenal()`](https://jaredhuling.org/sparsenal/reference/cv.sparsenal.html) with `family = "cox"` |
+| Intervals and p-values after selection | [`infer()`](https://jaredhuling.org/sparsenal/reference/infer.html) |
+| Check a fit | [`sparsenal_diagnostics()`](https://jaredhuling.org/sparsenal/reference/sparsenal_diagnostics.html) |
+| See which penalties are available for each response type | [`sparsenal_capabilities()`](https://jaredhuling.org/sparsenal/reference/sparsenal_capabilities.html) |
 
 ## Development
 

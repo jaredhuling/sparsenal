@@ -428,12 +428,12 @@ differently (see the section on Huber loss below). For penalties on
 coefficients, the columns of <span class="math inline">\(X\)</span> are
 standardized to unit variance before fitting by default, so that the
 penalty does not depend on the units in which the predictors are
-measured; coefficients are reported in the original units. <a href="https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html">Mathematical
+measured; coefficients are reported in the original units. <a href="https://jaredhuling.org/sparsenal/articles/mathematical-details.html">Mathematical
 details</a> gives the exact objective for each penalty. Two models
 replace <span class="math inline">\(L\)</span>. For censored survival
 times, <code>family = &quot;cox&quot;</code> uses the negative log partial
 likelihood of the Cox proportional hazards model, which has no intercept
-(<a href="https://jaredhuling.github.io/sparsenal/articles/cox.html">Cox
+(<a href="https://jaredhuling.org/sparsenal/articles/cox.html">Cox
 regression</a>), and for several continuous responses,
 <code>family = &quot;mgaussian&quot;</code> sums the squared errors over the
 responses and penalizes the coefficients of each predictor on all
@@ -456,8 +456,8 @@ accuracy. When it is not, as for the nonconvex penalties described
 below, a passed certificate means that the coefficients are a stationary
 point, which need not be the global minimizer.</p>
 <p>The symbols used across the sparsenal documents are collected in the
-<a href="https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html#notation">notation
-table</a> of <a href="https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html">Mathematical
+<a href="https://jaredhuling.org/sparsenal/articles/mathematical-details.html#notation">notation
+table</a> of <a href="https://jaredhuling.org/sparsenal/articles/mathematical-details.html">Mathematical
 details</a>.</p>
 </div>
 <div id="a-lasso-analysis-of-fuel-economy" class="section level2">
@@ -536,7 +536,7 @@ estimated error is close to the best. Here 5 predictors are selected at
 <code>lambda.min</code> and 3 at <code>lambda.1se</code>. Because the
 cross-validated errors at the two values differ by less than one
 standard error, we use the sparser <code>lambda.1se</code> model below.
-<a href="https://jaredhuling.github.io/sparsenal/articles/choosing-lambda.html">Hyperparameter
+<a href="https://jaredhuling.org/sparsenal/articles/choosing-lambda.html">Hyperparameter
 tuning and checking a fit</a> compares cross-validation with faster
 alternatives.</p>
 </div>
@@ -580,7 +580,7 @@ is also sensitive to the data: displacement, cylinders, horsepower and
 weight are strongly correlated, so a different fold assignment or sample
 of cars could exchange one for another. The selected set describes
 associations in these 26 cars and does not establish which attributes
-cause lower fuel consumption. <a href="https://jaredhuling.github.io/sparsenal/articles/post-selection-inference.html">Inference
+cause lower fuel consumption. <a href="https://jaredhuling.org/sparsenal/articles/post-selection-inference.html">Inference
 after selection</a> describes confidence intervals that account for the
 selection step.</p>
 </div>
@@ -621,7 +621,7 @@ and the number of carburetors contain it. The intervals are wide for two
 reasons: the inference copy has twice the error variance at the default
 noise ratio, and 26 cars provide little information about ten correlated
 predictors. This loss of precision is the price of using the same data
-for selection and inference. <a href="https://jaredhuling.github.io/sparsenal/articles/post-selection-inference.html">Inference
+for selection and inference. <a href="https://jaredhuling.org/sparsenal/articles/post-selection-inference.html">Inference
 after selection</a> describes the construction, the conditions under
 which the intervals are exact, and polyhedral intervals at a fixed <span class="math inline">\(\lambda\)</span>.</p>
 </div>
@@ -676,7 +676,7 @@ problems have more structure, such as an ordering of the predictors, a
 spatial layout or known groups, and a penalty that encodes that
 structure can give more accurate and more interpretable estimates. The
 table lists common data structures, the penalty that encodes each, and a
-worked analysis in the <a href="https://jaredhuling.github.io/sparsenal/articles/gallery.html">gallery</a>.</p>
+worked analysis in the <a href="https://jaredhuling.org/sparsenal/articles/gallery.html">gallery</a>.</p>
 <table>
 <colgroup>
 <col width="33%" />
@@ -702,7 +702,7 @@ continuous, binary, count or positive response</td>
 <td align="left">Time to an event, censored for some observations</td>
 <td align="left">Cox model with the lasso, MCP, TWIN, group, generalized
 lasso or group fused penalties (<code>family = &quot;cox&quot;</code>)</td>
-<td align="left"><a href="https://jaredhuling.github.io/sparsenal/articles/cox.html">Cox
+<td align="left"><a href="https://jaredhuling.org/sparsenal/articles/cox.html">Cox
 regression</a></td>
 </tr>
 <tr class="odd">
@@ -719,7 +719,7 @@ one variable</td>
 <td align="left">Group lasso, group MCP or group TWIN on whole functions
 (<code>fit_additive()</code> with <code>penalty = &quot;lasso&quot;</code>,
 <code>&quot;mcp&quot;</code> or <code>&quot;twin.b&quot;</code>)</td>
-<td align="left"><a href="https://jaredhuling.github.io/sparsenal/articles/spirometry.html">Lung
+<td align="left"><a href="https://jaredhuling.org/sparsenal/articles/spirometry.html">Lung
 function in NHANES</a></td>
 </tr>
 <tr class="odd">
@@ -735,7 +735,7 @@ abrupt changes in level</td>
 <td align="left">Fused lasso, generalized MCP or TWIN on differences,
 with <code>x = NULL</code> (<code>&quot;genlasso&quot;</code>,
 <code>&quot;genmcp&quot;</code>, <code>&quot;gentwin.b&quot;</code>)</td>
-<td align="left"><a href="https://jaredhuling.github.io/sparsenal/articles/coriell.html">Coriell
+<td align="left"><a href="https://jaredhuling.org/sparsenal/articles/coriell.html">Coriell
 copy number</a></td>
 </tr>
 <tr class="odd">
@@ -743,7 +743,7 @@ copy number</a></td>
 gradually</td>
 <td align="left">Poisson fused lasso or trend filtering
 (<code>&quot;genlasso&quot;</code>, <code>family = &quot;poisson&quot;</code>)</td>
-<td align="left"><a href="https://jaredhuling.github.io/sparsenal/articles/coal.html">Coal-mining
+<td align="left"><a href="https://jaredhuling.org/sparsenal/articles/coal.html">Coal-mining
 disasters</a></td>
 </tr>
 <tr class="even">
@@ -751,7 +751,7 @@ disasters</a></td>
 <td align="left">Poisson fused lasso on the grid
 (<code>&quot;genlasso&quot;</code>, <code>family = &quot;poisson&quot;</code>, with an
 exposure <code>offset</code>)</td>
-<td align="left"><a href="https://jaredhuling.github.io/sparsenal/articles/bullet-cluster.html">Bullet
+<td align="left"><a href="https://jaredhuling.org/sparsenal/articles/bullet-cluster.html">Bullet
 Cluster X-ray image</a></td>
 </tr>
 <tr class="odd">
@@ -761,7 +761,7 @@ adjacent counties</td>
 edges, with <code>x = NULL</code> (<code>&quot;genlasso&quot;</code>,
 <code>&quot;genmcp&quot;</code>, <code>&quot;gentwin.b&quot;</code> with a graph
 <code>D</code>)</td>
-<td align="left"><a href="https://jaredhuling.github.io/sparsenal/articles/county.html">County
+<td align="left"><a href="https://jaredhuling.org/sparsenal/articles/county.html">County
 Medicaid borders</a></td>
 </tr>
 <tr class="even">
@@ -772,14 +772,14 @@ subpopulations</td>
 <code>&quot;genmcp&quot;</code>, <code>&quot;groupfused&quot;</code> and
 <code>&quot;groupfusedmcp&quot;</code> with a difference matrix
 <code>D</code>)</td>
-<td align="left"><a href="https://jaredhuling.github.io/sparsenal/articles/stratified.html">Stratified
+<td align="left"><a href="https://jaredhuling.org/sparsenal/articles/stratified.html">Stratified
 regression</a></td>
 </tr>
 <tr class="odd">
 <td align="left">Responses with outlying values</td>
 <td align="left">Huber loss with a sparse penalty
 (<code>fit_robust()</code>)</td>
-<td align="left"><a href="https://jaredhuling.github.io/sparsenal/articles/house-prices.html">House
+<td align="left"><a href="https://jaredhuling.org/sparsenal/articles/house-prices.html">House
 prices</a></td>
 </tr>
 <tr class="even">
@@ -795,8 +795,8 @@ below</a></td>
 <h2>Structure encoded by each penalty</h2>
 <p>Each section below states the structure a penalty encodes, when that
 structure tends to help, and where it does not. The exact objectives are
-in <a href="https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html">Mathematical
-details</a>, and the <a href="https://jaredhuling.github.io/sparsenal/articles/benchmark.html">benchmark</a>
+in <a href="https://jaredhuling.org/sparsenal/articles/mathematical-details.html">Mathematical
+details</a>, and the <a href="https://jaredhuling.org/sparsenal/articles/benchmark.html">benchmark</a>
 reports computing time against other packages at matched accuracy.</p>
 <div id="lasso" class="section level3">
 <h3>Lasso</h3>
@@ -824,7 +824,7 @@ until it reaches zero at <span class="math inline">\(\lvert \beta_j
 spike-and-slab lasso (SSL) penalizes each coefficient at a rate between
 a slab rate <span class="math inline">\(\lambda_1\)</span> and a spike
 rate <span class="math inline">\(\lambda_0\)</span>, lower for
-coefficients more likely to be nonzero; <a href="https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html">Mathematical
+coefficients more likely to be nonzero; <a href="https://jaredhuling.org/sparsenal/articles/mathematical-details.html">Mathematical
 details</a> gives the prior behind it. The TWIN penalties rise from zero
 to a maximum at <span class="math inline">\(\lvert \beta_j \rvert =
 \tau\)</span> and then decrease, toward zero (<code>&quot;twin.a&quot;</code>) or
@@ -1156,7 +1156,7 @@ just before a given time.
 A second-order optimization method for penalized regression that solves
 the dual problem. It is the main method for several penalties, and it
 completes solution paths for others when the default algorithm does not
-reach the tolerance. <a href="https://jaredhuling.github.io/sparsenal/articles/mathematical-details.html">Mathematical
+reach the tolerance. <a href="https://jaredhuling.org/sparsenal/articles/mathematical-details.html">Mathematical
 details</a> describes it.
 </dd>
 <dt>Standardization</dt>

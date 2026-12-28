@@ -43,7 +43,7 @@ hl$label <- dz$label[match(hl$design, dz$design)]
 row <- function(nm) hl[hl$design == nm, ]
 ```
 
-This article compares how long sparsenal and other R packages take to compute a solution path to the same numerical accuracy. It assumes familiarity with the penalties described in [Getting started](https://jaredhuling.github.io/sparsenal/articles/sparsenal.html#structure-encoded-by-each-penalty); the designs, the objectives of the other packages and the timing rules are listed under [Benchmark details](#benchmark-details) at the end.
+This article compares how long sparsenal and other R packages take to compute a solution path to the same numerical accuracy. It assumes familiarity with the penalties described in [Getting started](https://jaredhuling.org/sparsenal/articles/sparsenal.html#structure-encoded-by-each-penalty); the designs, the objectives of the other packages and the timing rules are listed under [Benchmark details](#benchmark-details) at the end.
 
 ## Accuracy of a solution path
 
