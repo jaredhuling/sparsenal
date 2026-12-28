@@ -186,7 +186,13 @@ score_point <- function(pr, a0, beta, pen) {
   if (pen$name == "huber_lasso") return(score_huber(pr, a0, beta, lam))
   if (pen$name == "fusedreg") {
     r <- drop(pr$x %*% beta) - pr$y
-    return(score_fused(pr, beta, lam, grad = drop(crossprod(pr$x, r)), loss = 0.5 * sum(r^2)))
+    # The residual compares the dual with the coefficients, so it is computed
+    # with the loss and lambda divided by n, as for the other penalties; on the
+    # raw scale the rounding error of the dual grows with n.
+    n <- pr$n; pr$Atb_scale <- pr$Atb_scale / n
+    s <- score_fused(pr, beta, lam / n, grad = drop(crossprod(pr$x, r)) / n, loss = 0.5 * sum(r^2) / n)
+    s[["objective"]] <- n * s[["objective"]]
+    return(s)
   }
   b <- beta * pr$scale
   if (pr$family == "gaussian") {

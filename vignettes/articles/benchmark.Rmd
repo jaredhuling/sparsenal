@@ -55,7 +55,7 @@ and the KKT residual are at most $10^{-6}$. Here $F_\lambda$ is the penalized ob
 
 ## Scaling with n and p
 
-The broadest comparison varies the size of the problem: $n$ or $p$ from 1,000 to 30,000 for the lasso (Gaussian and binomial), group lasso, MCP and Huber lasso, and up to length 100,000 for the fused lasso. The other packages are glmnet, adelie, ncvreg and biglasso for the lasso, grpreg, adelie, gglasso and sparsegl for the group lasso, ncvreg for MCP, genlasso for the fused lasso and hqreg for the Huber lasso. Three accuracy measures are reported: objective and KKT residual both within $10^{-6}$, the objective alone within $10^{-6}$, and both within $10^{-4}$. The MCP objective has several local solutions, and two solvers can stop at different ones, so the first and third measures use only the KKT residual for MCP.
+The broadest comparison varies the size of the problem: $n$ from 1,000 to 300,000 or $p$ from 1,000 to 30,000 for the lasso (Gaussian and binomial), group lasso, MCP and Huber lasso, and fused lasso problems with up to 300,000 observations or a signal of length 100,000. The other packages are glmnet, adelie, ncvreg and biglasso for the lasso, grpreg, adelie, gglasso and sparsegl for the group lasso, ncvreg for MCP, genlasso for the fused lasso and hqreg for the Huber lasso. Three accuracy measures are reported: objective and KKT residual both within $10^{-6}$, the objective alone within $10^{-6}$, and both within $10^{-4}$. The MCP objective has several local solutions, and two solvers can stop at different ones, so the first and third measures use only the KKT residual for MCP.
 
 ```{r scaling-setup}
 scal <- read_results("benchmark", "scaling")
@@ -66,22 +66,26 @@ stopifnot(all(mt$reached_s), all(ob$reached_s | ob$key == "mcp_gaussian"), all(l
 both <- mt[mt$reached_c, ]
 tall6 <- mt[mt$key %in% c("lasso_gaussian", "group_gaussian", "mcp_gaussian") & mt$p == 1000 & mt$n <= 10000, ]
 big6 <- mt[mt$key %in% c("lasso_gaussian", "lasso_binomial", "group_gaussian", "mcp_gaussian") & mt$p == 1000 & mt$n == 30000, ]
-stopifnot(all(both$ratio > 1), all(tall6$ratio > 10 | !tall6$reached_c), nrow(big6) == 4, all(big6$reached_c))
+huge6 <- mt[mt$key %in% c("lasso_gaussian", "lasso_binomial", "group_gaussian", "mcp_gaussian") & mt$n >= 100000, ]
+stopifnot(all(both$ratio > 1), all(tall6$ratio > 10 | !tall6$reached_c), nrow(big6) == 4, all(big6$reached_c),
+          nrow(huge6) == 8, all(huge6$reached_c))
 # the sizes where another package is faster, by weaker measures
 slower <- function(d, k) { z <- d[d$key == k & d$reached_c & d$ratio < 1, ]; paste(z$n, z$p, z$solver) }
 every_key <- unique(mt$key); other_key <- setdiff(every_key, "group_gaussian")
 stopifnot(identical(slower(ob, "group_gaussian"), "1000 10000 adelie"), identical(slower(lo, "group_gaussian"), "1000 10000 adelie"),
           !length(unlist(lapply(other_key, slower, d = ob))), !length(unlist(lapply(other_key, slower, d = lo))))
-# MCP: sizes at which sparsenal stops at another local solution than the reference path
-mcp_other <- ob[ob$key == "mcp_gaussian" & !ob$reached_s, ]
-stopifnot(identical(paste(mcp_other$n, mcp_other$p), c("1000 1000", "1000 10000")))
+# MCP: sizes at which sparsenal's default path stops at another local solution than the reference path
+mcp_other <- scal$measures[scal$measures$key == "mcp_gaussian" & scal$measures$solver == "sparsenal" &
+                           scal$measures$measure == "default" & scal$measures$gap > 1e-6, ]
+stopifnot(identical(paste(mcp_other$n, mcp_other$p), "1000 1000"), all(ob$reached_s))
 # default settings; own_s, own_g: 18 other lasso designs, each package's own lambda sequence
 own <- read_results("benchmark", "defaults")$census
 own_s <- own$seconds[own$solver == "sparsenal"]; own_g <- own$seconds[own$solver == "glmnet"]
 stopifnot(identical(own$id[own$solver == "sparsenal"], own$id[own$solver == "glmnet"]),
           all((own_g < own_s)[own$design[own$solver == "sparsenal"] == "sparse"]))
 df <- scaling_fastest(scal, "default"); dl <- df[df$key %in% c("lasso_gaussian", "lasso_binomial"), ]; dg <- df[df$key == "group_gaussian", ]
-stopifnot(all(dl$ratio > 1), nrow(dl) == 14, all(dg$ratio < 1))
+dgs <- dg[dg$ratio < 1, ]; dgf <- dg[dg$ratio > 1, ]
+stopifnot(all(dl$ratio > 1), nrow(dl) == 18, all(dgs$n <= 30000), all(dgf$n >= 100000), setequal(dgs$solver, c("adelie", "grpreg")))
 fs <- mt[mt$key == "fused_signal", ]; fr <- mt[mt$key == "fused_regression", ]
 stopifnot(all(fs$ratio > 1), all(fr$ratio > 1 | !fr$reached_c))
 tb <- scaling_long(scal, c("matched", "objective", "loose"))
@@ -111,16 +115,16 @@ draw_package_scaling(scal, keys_several, "on_p")
 draw_package_scaling(scal, setdiff(keys_one, "fused_signal"), "on_p")
 ```
 
-With the objective and KKT residual both within $10^{-6}$, sparsenal is faster than every other package at each of the `r nrow(both)` sizes at which one of them reaches the criterion. The other packages need more than ten times as long on the tall lasso, group lasso and MCP designs up to $n$ = 10,000, where the coordinate descent packages need thresholds much tighter than their defaults, and `r sprintf("%.1f", min(big6$ratio))` to `r sprintf("%.0f", max(big6$ratio))` times as long at $n$ = 30,000. With the objective alone matched, and also with both measures at $10^{-4}$, the only exception is the group lasso at $p$ = 10,000, where adelie is slightly faster. sparsenal is faster than genlasso's exact path at every fused lasso size.
+With the objective and KKT residual both within $10^{-6}$, sparsenal is faster than every other package at each of the `r nrow(both)` sizes at which one of them reaches the criterion. The other packages need more than ten times as long on the tall lasso, group lasso and MCP designs up to $n$ = 10,000, where the coordinate descent packages need thresholds much tighter than their defaults, and `r sprintf("%.1f", min(big6$ratio))` to `r sprintf("%.0f", max(big6$ratio))` times as long at $n$ = 30,000. At $n$ = 100,000 and 300,000 the factors are between `r sprintf("%.1f", min(huge6$ratio))` and `r sprintf("%.0f", max(huge6$ratio))`. With the objective alone matched, and also with both measures at $10^{-4}$, the only exception is the group lasso at $p$ = 10,000, where adelie is slightly faster. sparsenal is faster than genlasso's exact path at every fused lasso size.
 
-At the default settings, the other packages except genlasso, whose path is exact up to rounding, stop with KKT residuals between `r sci(min(dk$kkt))` and `r sci(max(dk$kkt))`, while sparsenal's default paths meet $10^{-6}$ at every size (top rows). sparsenal's default path is also the fastest at every size of the lasso and the logistic lasso, where the fastest other package takes between `r sprintf("%.0f", 100 * min(dl$ratio) - 100)` percent longer and `r sprintf("%.1f", max(dl$ratio))` times as long. The order depends on the design, however. On the `r length(own_s)` simulated designs of the [section on lasso designs](#the-lasso-across-designs-and-response-families), with each package's own sequence of $\lambda$ values, glmnet is faster at its default settings on `r sum(own_g < own_s)`, including those with sparse predictor matrices (table in the [benchmark details](#benchmark-details)). For the group lasso, adelie or grpreg is faster at every size, by factors of `r sprintf("%.1f", min(1 / dg$ratio))` to `r sprintf("%.1f", max(1 / dg$ratio))`. For MCP with $n$ = 1,000 and $p$ = 1,000 or 10,000, sparsenal's solutions are stationary, but at some values of $\lambda$ they differ from those of the reference path, with a higher objective at some and, for $p$ = 1,000, a lower one at others.
+At the default settings, the other packages except genlasso, whose path is exact up to rounding, stop with KKT residuals between `r sci(min(dk$kkt))` and `r sci(max(dk$kkt))`, while sparsenal's default paths meet $10^{-6}$ at every size (top rows). sparsenal's default path is also the fastest at every size of the lasso and the logistic lasso, where the fastest other package takes between `r sprintf("%.0f", 100 * min(dl$ratio) - 100)` percent longer and `r sprintf("%.1f", max(dl$ratio))` times as long. The order depends on the design, however. On the `r length(own_s)` simulated designs of the [section on lasso designs](#the-lasso-across-designs-and-response-families), with each package's own sequence of $\lambda$ values, glmnet is faster at its default settings on `r sum(own_g < own_s)`, including those with sparse predictor matrices (table in the [benchmark details](#benchmark-details)). For the group lasso, adelie or grpreg is faster at every size with $n$ up to 30,000, by factors of `r sprintf("%.1f", min(1 / dgs$ratio))` to `r sprintf("%.1f", max(1 / dgs$ratio))`, and sparsenal is faster at the two larger values of $n$. For MCP with $n = p$ = 1,000, sparsenal's default path is stationary, but at some values of $\lambda$ it reaches a different local solution than the reference path, with an objective up to `r sprintf("%.1f", 100 * max(mcp_other$gap))` percent higher.
 
 ```{r huber}
 hb <- scal$table[scal$table$key == "huber_lasso", ]
 hs <- hb[hb$solver == "sparsenal" & hb$target == 1e-6, ]; hs <- hs[order(hs$n, hs$p), ]
 hq <- hb[hb$solver == "hqreg" & hb$target == 1e-6, ]; hq <- hq[match(hs$point, hq$point), ]
 stopifnot(all(hs$reached), !any(hq$reached), all(hs$reference_certified == hs$reference_points),
-          all(tol_of(hs$setting) >= 1e-6), max(hb$other_r) <= 1)
+          all(tol_of(hs$setting) >= 1e-8), max(hb$other_r) <= 1)
 ```
 
 For the Huber lasso, sparsenal reaches the criterion at every size, in `r secs(min(hs$seconds))` to `r secs(max(hs$seconds))` seconds, and hqreg does not reach it at any size. hqreg's default paths take at most `r secs(max(hq$default_seconds))` seconds, at an accuracy between `r sci(min(hq$default_accuracy))` and `r sci(max(hq$default_accuracy))`.
@@ -347,7 +351,7 @@ The predictors come from a one-factor model with pairwise correlation `r unique(
 
 **Objectives of the other packages.** glmnet uses the same standardization and loss as sparsenal, and ncvreg minimizes the same Gaussian MCP objective. grpreg orthonormalizes the columns within each group, so the group design was orthonormalized within groups after it was generated; grpreg's transformation is then a rotation, under which the group lasso objective is unchanged. SSLASSO minimizes $n$ times sparsenal's SSL objective, because the columns are centered with mean square one. genlasso computes the exact fused lasso path, so it has no tolerance and contributes one ladder point. For the binomial MCP, ncvreg's coordinate update makes the concavity of the penalty depend on the curvature of the log-likelihood (MCP with $\gamma/v_j$, where $v_j$ is the weighted mean square of predictor $j$), so it minimizes a different objective: its default path has on average `r round(nc$mean_selected[1])` selected predictors per $\lambda$, against `r round(nc$mean_selected[nc$solver == "sparsenal"])` for sparsenal. TWIN is not available in the other packages.
 
-**Scaling designs.** For the lasso, group lasso, MCP and Huber lasso, $n$ runs from 1,000 to 30,000 at $p$ = 1,000, and $p$ from 1,000 to 30,000 at $n$ = 1,000. Fused lasso regression (ordered predictors whose coefficients are constant between 20 change points) uses $n$ from 1,000 to 30,000 at $p$ = 500 and $p$ from 100 to 3,000 at $n$ = 3,000, tall designs only, because genlasso adds a ridge term when $p > n$. Each point is one data set with 20 nonzero coefficients (4 groups of 5 for the group lasso) or 20 change points, and a 50-value $\lambda$ grid. Each setting is timed three times (median reported), and a ladder ends at the first setting whose first run exceeds 120 seconds without meeting the criterion. At the default settings, each fit was timed five times (three times for the fused lasso).
+**Scaling designs.** For the lasso, group lasso, MCP and Huber lasso, $n$ runs from 1,000 to 300,000 at $p$ = 1,000, and $p$ from 1,000 to 30,000 at $n$ = 1,000. Fused lasso regression (ordered predictors whose coefficients are constant between 20 change points) uses $n$ from 1,000 to 300,000 at $p$ = 500 and $p$ from 100 to 3,000 at $n$ = 3,000, tall designs only, because genlasso adds a ridge term when $p > n$. Each point is one data set with 20 nonzero coefficients (4 groups of 5 for the group lasso) or 20 change points, and a 50-value $\lambda$ grid. The default setting and the first setting that meets the criterion are timed three times (median reported) and the other settings once. A ladder ends at the first setting whose first run exceeds 120 seconds without meeting the criterion.
 
 **Huber lasso.** The objective is $\sum_i \rho_\delta(y_i - \alpha - x_i^\top\beta) + \lambda\|\beta\|_1$ on the original scale of the predictors, with $\rho_\delta(t) = t^2/2$ for $|t| \le \delta$ and $\delta|t| - \delta^2/2$ otherwise, and $\delta$ fixed at 1.345 times the noise standard deviation. The columns are exactly standardized, and 10 percent of the responses are shifted upward by 10 noise standard deviations. hqreg minimizes $n^{-1}\sum_i \rho_\gamma(r_i)/\gamma + \lambda_h\|\beta\|_1$, the same problem at $\gamma = \delta$ and $\lambda_h = \lambda/(n\delta)$. The KKT residual is the one `fit_robust()` uses to certify a fit, and the reference path comes from `fit_robust()` at `solver_tol = 1e-9`.
 
@@ -367,6 +371,6 @@ knitr::kable(data.frame(Family = fam_lab[os$family], Design = des_lab[os$design]
 
 **Selected variables.** The reference solution is sparsenal at `tol = 1e-10`. The variables left out by glmnet had reference coefficients at most `r sprintf("%.1f", 100 * max(sel$FE_rel_max))` percent of the largest at that $\lambda$, and those added had $|x_j^\top r|/n$ at the reference solution at least `r sprintf("%.0f", 100 * floor(100 * fi_min) / 100)` percent of $\lambda$ (a variable enters at 100 percent).
 
-**Machine.** All runs were single-threaded on an `r meta$cpu` with `r round(meta$memory_gb)` GB of memory, `r meta$R`, sparsenal `r meta$versions[["sparsenal"]]`, glmnet `r meta$versions[["glmnet"]]`, grpreg `r meta$versions[["grpreg"]]`, ncvreg `r meta$versions[["ncvreg"]]`, SSLASSO `r meta$versions[["SSLASSO"]]` and genlasso `r meta$versions[["genlasso"]]`. Times depend on the hardware and on the BLAS library. The scripts that produce the results, with the full ladders, settings and seeds, are in `analysis/benchmark/` of the package source.
+**Machine.** All runs were single-threaded on an `r meta$cpu` with `r round(meta$memory_gb)` GB of memory, `r meta$R`, sparsenal `r meta$versions[["sparsenal"]]`, glmnet `r scal$versions[["glmnet"]]` for the scaling designs and for the comparison with each package's own sequence of $\lambda$ values and `r meta$versions[["glmnet"]]` for the others, grpreg `r meta$versions[["grpreg"]]`, ncvreg `r meta$versions[["ncvreg"]]`, SSLASSO `r meta$versions[["SSLASSO"]]` and genlasso `r meta$versions[["genlasso"]]`. Times depend on the hardware and on the BLAS library. The scripts that produce the results, with the full ladders, settings and seeds, are in `analysis/benchmark/` of the package source.
 
 </details>

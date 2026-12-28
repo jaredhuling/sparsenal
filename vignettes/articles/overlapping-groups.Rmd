@@ -703,13 +703,13 @@ sec <- function(p, s) times$seconds[times$problem == p & times$solver == s]
 ratio <- function(p) sec(p, "vennLasso") / sec(p, "sparsenal")
 span <- times[times$problem == "overlap_direct_wide" & times$solver == "sparsenal", c("low", "high")]
 stopifnot(nrow(times) == 18, all(times$excess < 1e-3), ratio("overlap_direct_wide") > 2, ratio("overlap_direct_logistic") > 10,
-          ratio("overlap_direct_tall") < 1, sec("overlap_direct_tall", "sparsenal") < 0.1, all(sapply(c("overlap_latent_tall", "overlap_latent_wide"), function(p) sec(p, "adelie") == min(times$seconds[times$problem == p]))),
-          abs(log(sec("overlap_latent_logistic", "adelie") / sec("overlap_latent_logistic", "sparsenal"))) < log(1.25),
+          ratio("overlap_direct_tall") < 1, sec("overlap_direct_tall", "sparsenal") < 0.1, sec("overlap_latent_wide", "adelie") == min(times$seconds[times$problem == "overlap_latent_wide"]),
+          all(sapply(c("overlap_latent_tall", "overlap_latent_logistic"), function(p) abs(log(sec(p, "adelie") / sec(p, "sparsenal"))) < log(1.25))),
           all(sapply(grep("latent", problems, value = TRUE), function(p) sec(p, "sparsenal") < min(sec(p, "gglasso"), sec(p, "sparsegl")))),
           all(times$excess[times$solver == "sparsenal"] < 1e-12))
 ```
 
-For the direct penalty and a linear model, vennLasso is faster when there are many more observations than predictors, although both packages take less than 0.1 seconds. With 2,000 predictors, sparsenal is `r round(ratio("overlap_direct_wide"))` times as fast in the median dataset, and its times range from `r sprintf("%.1f", span[["low"]])` to `r sprintf("%.1f", span[["high"]])` seconds. For logistic regression it is `r round(ratio("overlap_direct_logistic"))` times as fast. For the latent penalty, the problem is a group lasso with repeated columns, for which several packages are fast. adelie is the fastest for the two linear models, and adelie and sparsenal take similar times for logistic regression. sparsenal is faster than gglasso and sparsegl in all three comparisons. The solutions of sparsenal had the smallest objective, up to rounding, and the objectives of the other packages at their default tolerances exceeded it by at most `r sprintf("%.2f", 100 * max(times$excess))` percent.
+For the direct penalty and a linear model, vennLasso is faster when there are many more observations than predictors, although both packages take less than 0.1 seconds. With 2,000 predictors, sparsenal is `r round(ratio("overlap_direct_wide"))` times as fast in the median dataset, and its times range from `r sprintf("%.1f", span[["low"]])` to `r sprintf("%.1f", span[["high"]])` seconds. For logistic regression it is `r round(ratio("overlap_direct_logistic"))` times as fast. For the latent penalty, the problem is a group lasso with repeated columns, for which several packages are fast. adelie is the fastest with 2,000 predictors, and adelie and sparsenal take similar times for the two problems with 200 predictors. sparsenal is faster than gglasso and sparsegl in all three comparisons. The solutions of sparsenal had the smallest objective, up to rounding, and the objectives of the other packages at their default tolerances exceeded it by at most `r sprintf("%.2f", 100 * max(times$excess))` percent.
 
 ## Explicit forms {#forms}
 

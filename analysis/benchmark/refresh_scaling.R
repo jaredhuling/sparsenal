@@ -63,6 +63,22 @@ for (point in unique(ms$point)) {
     i <- which(tab$point == point & tab$solver == solver)
     tab[i, c("default_setting", "default_seconds", "default_accuracy", "default_gap", "default_kkt", "default_missing", "default_source")] <-
       list(d$setting, d$seconds, accuracy(point, d$max_gap, d$max_kkt), d$max_gap, d$max_kkt, d$n_missing, "defaults.R")
+    if (solver == "sparsenal") next
+    # As for sparsenal, the default setting counts toward the same-accuracy times.
+    a <- accuracy(point, d$max_gap, d$max_kkt)
+    ok <- list(matched = within_tol(a, 1e-6), objective = within_tol(d$max_gap, 1e-6), stationary = within_tol(d$max_kkt, 1e-6))
+    for (m in names(ok)[unlist(ok)]) {
+      i <- which(ms$point == point & ms$solver == solver & ms$measure == m); stopifnot(length(i) == 1L)
+      if (!ms$reached[i] || d$seconds < ms$seconds[i])
+        ms[i, c("reached", "seconds", "setting", "gap", "kkt", "missing", "n_higher_stationary", "source")] <-
+          list(TRUE, d$seconds, d$setting, d$max_gap, d$max_kkt, d$n_missing, d$n_higher_stationary, "defaults.R")
+    }
+    for (target in unique(tab$target)) if (within_tol(a, target)) {
+      i <- which(tab$point == point & tab$solver == solver & tab$target == target); stopifnot(length(i) == 1L)
+      if (!tab$reached[i] || d$seconds < tab$seconds[i])
+        tab[i, c("reached", "seconds", "runs", "setting", "accuracy", "n_higher_stationary")] <-
+          list(TRUE, d$seconds, d$runs, d$setting, a, d$n_higher_stationary)
+    }
   }
 }
 # The other packages' times for MCP, by the KKT residual alone. The 1e-4 target

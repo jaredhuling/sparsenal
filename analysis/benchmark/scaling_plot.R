@@ -157,7 +157,7 @@ draw_package_scaling <- function(scal, keys, axis, measures = c("matched", "obje
       geom_blank(data = l, aes(x = xmax, y = y)) +
       facet_grid(row ~ panel, scales = "free_x") + sn_package_scales(used) +
       scale_x_log10(if (first) NULL else c(on_n = "Number of observations n (log scale)", on_p = "Number of predictors p (log scale)")[[axis]],
-                    breaks = function(l) { b <- 10^(2:5) %o% c(1, 3); b <- sort(b[b <= 1e5]); b[b >= l[1] & b <= 1.05 * l[1] * (l[2] / l[1])^(1.1 / (1 + room))] }, minor_breaks = NULL,
+                    breaks = function(l) { b <- 10^(2:5) %o% c(1, 3); b <- sort(b); b[b >= l[1] & b <= 1.05 * l[1] * (l[2] / l[1])^(1.1 / (1 + room))] }, minor_breaks = NULL,
                     labels = if (first) NULL else function(b) format(b, big.mark = ",", scientific = FALSE, trim = TRUE),
                     guide = guide_axis(angle = 45)) +
       theme_sn(11) + theme(strip.text.y = element_text(angle = 0, hjust = 0), panel.grid.minor = element_blank())
