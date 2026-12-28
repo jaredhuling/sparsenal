@@ -175,7 +175,23 @@ interactions and effects of a given direction.
 
 Below, the response depends on the state and age group of each person,
 on a dose, and on two of four biomarkers and their interaction. One
-formula describes all of it.
+formula describes all of it, and `penalty = "mcp"` applies the minimax
+concave penalty (MCP) to every term.
+
+Each term defines its own blocks of coefficients, and the penalty
+applies to the size of each block: the absolute value of a single
+number, or the Euclidean norm of several. Small blocks are set exactly
+to zero, and what that means depends on the term. The lasso
+(`penalty = "lasso"`, the default) also shrinks the large blocks. The
+MCP sets small blocks to zero in the same way, but levels off as a block
+grows, so that a block beyond a threshold is not shrunk at all.
+
+| Term | One block | A block set to zero | A large block with the MCP |
+|:---|:---|:---|:---|
+| `fuse(state, neighbors = borders)` | the difference between two states that share a border | the two states have the same coefficient | a clear difference between regions is not shrunk, so the regions are not pulled toward each other |
+| `fuse(age)` | the difference between two adjacent age groups | the two groups have the same coefficient | a large jump between age groups is not shrunk |
+| `group(splines::bs(dose, df = 6))` | all six spline coefficients of dose | dose is not selected | the curve is not flattened |
+| `hierarchy((x1 + x2 + x3 + x4)^2)` | each interaction, and each main effect together with all of its interactions | the interaction is not selected, or the predictor is not selected in any form | strong main effects and interactions are not shrunk, and an interaction is still selected only with both main effects |
 
 <details>
 
@@ -265,6 +281,29 @@ x4 have no effect. The fit recovers the three regions except for
 Oklahoma and New Mexico, which lie where the regions meet and are given
 values of their own. It also finds the two changes in age, and selects
 only x1, x2 and their interaction.
+
+The next table compares the MCP with the lasso for the same formula and
+the same cross-validation folds, each at the λ with the smallest
+cross-validation error (`s = "lambda.min"`).
+
+| Term          | Quantity                                  | Lasso |   MCP | Truth |
+|:--------------|:------------------------------------------|------:|------:|------:|
+| `fuse(state)` | sets of states with one coefficient       |    17 |     5 |     3 |
+|               | western minus southern states, average    |  1.94 |  1.96 |  2.00 |
+| `fuse(age)`   | sets of age groups with one coefficient   |     3 |     3 |     3 |
+|               | ages 70-79 minus 18-29                    |  1.59 |  1.66 |  1.60 |
+| `group(dose)` | largest minus smallest value of the curve |  1.94 |  2.04 |  2.00 |
+| `hierarchy()` | x1                                        |  0.69 |  0.70 |  0.70 |
+|               | x2                                        | -0.62 | -0.64 | -0.70 |
+|               | interaction of x1 and x2                  |  0.56 |  0.60 |  0.60 |
+|               | selected effects that involve x3 or x4    |     7 |     0 |     0 |
+
+Because the lasso shrinks every difference and every effect, accurate
+estimates of the large ones require a small λ, at which many small ones
+are also nonzero. The MCP does not have to make this tradeoff, so it can
+estimate the large effects accurately with a larger λ and a simpler
+model. The MCP objective can have several local minima, whereas the
+lasso objective is convex.
 
 `infer()` gives intervals for the differences between the merged levels
 and tests for whole terms. Noise is added to divide the response into

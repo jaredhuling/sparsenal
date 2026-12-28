@@ -204,7 +204,16 @@ Penalties in formulas are also available in smurf, mainly for the levels of fact
 
 ### Four kinds of structure in one model
 
-Below, the response depends on the state and age group of each person, on a dose, and on two of four biomarkers and their interaction. One formula describes all of it.
+Below, the response depends on the state and age group of each person, on a dose, and on two of four biomarkers and their interaction. One formula describes all of it, and `penalty = "mcp"` applies the minimax concave penalty (MCP) to every term.
+
+Each term defines its own blocks of coefficients, and the penalty applies to the size of each block: the absolute value of a single number, or the Euclidean norm of several. Small blocks are set exactly to zero, and what that means depends on the term. The lasso (`penalty = "lasso"`, the default) also shrinks the large blocks. The MCP sets small blocks to zero in the same way, but levels off as a block grows, so that a block beyond a threshold is not shrunk at all.
+
+| Term | One block | A block set to zero | A large block with the MCP |
+|:---|:---|:---|:---|
+| `fuse(state, neighbors = borders)` | the difference between two states that share a border | the two states have the same coefficient | a clear difference between regions is not shrunk, so the regions are not pulled toward each other |
+| `fuse(age)` | the difference between two adjacent age groups | the two groups have the same coefficient | a large jump between age groups is not shrunk |
+| `group(splines::bs(dose, df = 6))` | all six spline coefficients of dose | dose is not selected | the curve is not flattened |
+| `hierarchy((x1 + x2 + x3 + x4)^2)` | each interaction, and each main effect together with all of its interactions | the interaction is not selected, or the predictor is not selected in any form | strong main effects and interactions are not shrunk, and an interaction is still selected only with both main effects |
 
 <details>
 <summary>Code for the simulated data</summary>
@@ -272,6 +281,35 @@ wrap_plots(lapply(g, function(p) wrap_elements(full = p)), ncol = 2, widths = c(
 *Estimated effects in the fitted model. State: dark lines enclose the states that share a coefficient. Age group: a line joins the groups that share a coefficient. Biomarkers: main effects are on the diagonal and interactions below it, and white cells are not selected.*
 
 In the simulation, the states form three regions with equal coefficients, the coefficient of age changes at 40 and at 70, and x3 and x4 have no effect. The fit recovers the three regions except for Oklahoma and New Mexico, which lie where the regions meet and are given values of their own. It also finds the two changes in age, and selects only x1, x2 and their interaction.
+
+The next table compares the MCP with the lasso for the same formula and the same cross-validation folds, each at the λ with the smallest cross-validation error (`s = "lambda.min"`).
+
+```{r structured-lasso, echo = FALSE}
+lasso_fit <- cv.sparsenal(y ~ fuse(state, neighbors = borders) + fuse(age) + group(splines::bs(dose, df = 6)) +
+                            hierarchy((x1 + x2 + x3 + x4)^2), data = people, penalty = "lasso", foldid = cvfit$workflow_spec$foldid)
+mcp_effects <- function(fit) {
+  b <- as.matrix(coef(fit, s = "lambda.min"))[, 1]
+  at <- function(term, l) { v <- setNames(b[paste0(term, l)], l); v[is.na(v)] <- 0; v }
+  st <- at("state", unique(unlist(borders))); ag <- at("age", levels(people$age))
+  curve <- people[rep(1, 200), ]; curve$dose <- seq(0.05, 2.95, length.out = 200)
+  c(sets = length(unique(round(st, 5))), region = mean(st[west]) - mean(st[south]), age_sets = length(unique(round(ag, 5))),
+    age = ag[["70-79"]] - ag[["18-29"]], dose = diff(range(predict(fit, curve, s = "lambda.min"))), x1 = b[["x1"]], x2 = b[["x2"]], x1x2 = b[["x1:x2"]],
+    extra = sum(abs(b[grep("^x.*[34]", names(b))]) > 1e-8))
+}
+mcp_table <- cbind(mcp_effects(lasso_fit), mcp_effects(cvfit), c(3, 2, 3, 1.6, 2, 0.7, -0.7, 0.6, 0))
+stopifnot(cvfit$lambda.min > lasso_fit$lambda.min, mcp_table["sets", 2] < mcp_table["sets", 1] / 2, mcp_table["extra", 2] == 0, mcp_table["extra", 1] > 0,
+          abs(mcp_table["x1x2", 2] - 0.6) < abs(mcp_table["x1x2", 1] - 0.6), abs(mcp_table["dose", 2] - 2) < abs(mcp_table["dose", 1] - 2))
+mcp_counts <- rownames(mcp_table) %in% c("sets", "age_sets", "extra")
+knitr::kable(data.frame(
+  c("`fuse(state)`", "", "`fuse(age)`", "", "`group(dose)`", "`hierarchy()`", "", "", ""),
+  c("sets of states with one coefficient", "western minus southern states, average", "sets of age groups with one coefficient", "ages 70-79 minus 18-29",
+    "largest minus smallest value of the curve", "x1", "x2", "interaction of x1 and x2", "selected effects that involve x3 or x4"),
+  ifelse(mcp_counts, sprintf("%.0f", mcp_table[, 1]), sprintf("%.2f", mcp_table[, 1])), ifelse(mcp_counts, sprintf("%.0f", mcp_table[, 2]), sprintf("%.2f", mcp_table[, 2])),
+  ifelse(mcp_counts, sprintf("%.0f", mcp_table[, 3]), sprintf("%.2f", mcp_table[, 3]))),
+  col.names = c("Term", "Quantity", "Lasso", "MCP", "Truth"), align = "llrrr", row.names = FALSE)
+```
+
+Because the lasso shrinks every difference and every effect, accurate estimates of the large ones require a small λ, at which many small ones are also nonzero. The MCP does not have to make this tradeoff, so it can estimate the large effects accurately with a larger λ and a simpler model. The MCP objective can have several local minima, whereas the lasso objective is convex.
 
 `infer()` gives intervals for the differences between the merged levels and tests for whole terms. Noise is added to divide the response into two independent copies: the structure is selected again on one copy, which can merge the levels slightly differently, and the coefficients are estimated from the other, so the intervals account for the selection.
 
