@@ -28,6 +28,13 @@ make_seed <- function(study, ...) {
   file.path(root, "vignettes", "articles", "results", study, paste0(name, ".rds"))
 }
 
+# Session information without the folders in which packages are installed.
+.sn_session <- function(s = utils::sessionInfo()) {
+  for (k in intersect(c("otherPkgs", "loadedOnly"), names(s)))
+    s[[k]] <- lapply(s[[k]], function(d) { attr(d, "file") <- NULL; d })
+  s
+}
+
 write_results <- function(obj, study, name, root = .sn_find_root(),
                           seed_info = NULL) {
   path <- .sn_results_path(study, name, root)
@@ -35,8 +42,8 @@ write_results <- function(obj, study, name, root = .sn_find_root(),
   attr(obj, "sparsenal_version") <- as.character(utils::packageVersion("sparsenal"))
   attr(obj, "seed_info") <- seed_info
   attr(obj, "date") <- format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")
-  attr(obj, "machine") <- unname(Sys.info()[c("sysname", "release", "machine", "nodename")])
-  attr(obj, "sessionInfo") <- utils::sessionInfo()
+  attr(obj, "machine") <- unname(Sys.info()[c("sysname", "release", "machine")])
+  attr(obj, "sessionInfo") <- .sn_session()
   saveRDS(obj, path)
   invisible(path)
 }

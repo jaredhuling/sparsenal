@@ -15,6 +15,7 @@ GUARD = $(call guard,4000)
 	stratified stratified-data stratified-thumb \
 	overlap overlap-quick \
 	fusion fusion-quick \
+	penalties penalties-quick \
 	overlapping-groups overlapping-groups-quick \
 	benchmark benchmark-quick benchmark-summary benchmark-scaling benchmark-scaling-quick \
 	benchmark-census-cell benchmark-census-import benchmark-defaults benchmark-defaults-quick \
@@ -55,6 +56,8 @@ help:
 	@echo "  overlap-quick       three-split smoke run, output to analysis/overlap/output/"
 	@echo "  fusion              fusion penalties: county prediction, heart image, joint fusion, words on a tree"
 	@echo "  fusion-quick        two replicates, output to analysis/fusion/output/"
+	@echo "  penalties           lasso, MCP and TWIN by correlation pattern and sample size (about 40 minutes)"
+	@echo "  penalties-quick     two datasets, output to analysis/penalties/output/"
 	@echo "  overlapping-groups  overlapping group penalties: rectangle, image, sets of genes, concrete strength"
 	@echo "  overlapping-groups-quick reduced smoke run, output to analysis/overlapping-groups/output/"
 	@echo "  benchmark           matched-accuracy speed benchmark against glmnet, grpreg, ncvreg, SSLASSO and genlasso, then its summary"
@@ -220,6 +223,20 @@ fusion:
 
 fusion-quick:
 	$(GUARD) Rscript analysis/fusion/run.R --quick
+
+# Comparison of the lasso, MCP and TWIN (vignettes/articles/penalties.Rmd). Four
+# processes share the datasets; each part continues where it stopped.
+PARTS = 1 2 3 4
+penalties:
+	for m in "" "--many"; do \
+	  for i in $(PARTS); do $(GUARD) Rscript analysis/penalties/run.R $$m --part=$$i/4 & done; wait; \
+	  $(GUARD) Rscript analysis/penalties/run.R $$m --merge=4 || exit 1; \
+	done
+	$(GUARD) Rscript analysis/penalties/minima.R
+
+penalties-quick:
+	$(GUARD) Rscript analysis/penalties/run.R --quick
+	$(GUARD) Rscript analysis/penalties/run.R --quick --merge=1
 
 # Overlapping group penalties (vignettes/articles/overlapping-groups.Rmd).
 overlapping-groups:

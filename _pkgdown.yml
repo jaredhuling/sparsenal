@@ -23,6 +23,8 @@ navbar:
         - text: "---------"
         - text: Cox regression
           href: articles/cox.html
+        - text: Lasso, MCP and TWIN
+          href: articles/penalties.html
         - text: Fusion penalties
           href: articles/fusion.html
         - text: Overlapping group penalties
@@ -123,6 +125,7 @@ articles:
       - choosing-lambda
       - post-selection-inference
       - articles/cox
+      - articles/penalties
       - articles/fusion
       - articles/overlapping-groups
   - title: Methods and evidence

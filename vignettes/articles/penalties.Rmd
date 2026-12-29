@@ -1,0 +1,366 @@
+---
+title: "Comparison of the lasso, MCP and TWIN"
+description: "Prediction error and selection of the lasso, MCP and TWIN for five correlation patterns as the sample size grows, with guidance on the choice of a penalty and its tuning parameters."
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", dpi = 130, message = FALSE, warning = FALSE)
+source("../_style.R")
+source("../../analysis/_common.R")
+source("_article.R")
+library(sparsenal)
+study <- read_results("penalties", "simulation")
+many <- read_results("penalties", "many")
+minima <- read_results("penalties", "minima")
+```
+
+This article compares the lasso, the minimax concave penalty (MCP; Zhang, 2010) and TWIN (Dai and Huling, 2018) in simulated regressions with 200 predictors, of which 12 have nonzero coefficients. We consider five correlation patterns and sample sizes from 100 to 3,200, and we compare prediction error, true positives and false positives. The main results are as follows.
+
+```{r main-numbers, include=FALSE}
+f <- study$fits; at <- function(m, t) f[f$method == m & f$tuning == t, ]
+f$exact <- f$false == 0 & f$found == 12
+cell <- aggregate(cbind(risk, false, found, exact) ~ pattern + n + method + tuning, f, mean)
+val <- function(v, p, n, m, t = "minimum") cell[[v]][cell$pattern == p & cell$n == n & cell$method == m & cell$tuning == t]
+grid <- expand.grid(pattern = study$patterns, n = study$ns, stringsAsFactors = FALSE)
+rel <- function(m) mapply(function(p, n) val("risk", p, n, m) / val("risk", p, n, "true predictors", "none"), grid$pattern, grid$n)
+R <- data.frame(grid, lasso = rel("lasso"), mcp = rel("mcp"), twin = rel("twin"))
+W <- data.frame(grid, sapply(c(lasso = "lasso", mcp = "mcp", twin = "twin"), function(m) mapply(function(p, n) val("false", p, n, m), grid$pattern, grid$n)))
+big <- R$n >= 400
+key <- c("pattern", "n", "rep")
+pair <- merge(at("twin", "minimum")[c(key, "risk")], at("mcp", "minimum")[c(key, "risk")], by = key, suffixes = c(".twin", ".mcp"))
+ratio <- exp(mean(log(pair$risk.twin / pair$risk.mcp)))
+gap <- study$paired[study$paired$wrong == 1, ]
+g <- function(p, n) gap$difference.mean[gap$pattern == p & gap$n == n]
+g_se <- function(p, n) gap$difference.se[gap$pattern == p & gap$n == n]
+stopifnot(min(R$lasso[big]) > 3.7, max(R$mcp[R$n == 3200]) < 1.6, max(R$twin[R$n == 3200]) < 1.8, all(R$lasso[big] > 1.25 * pmax(R$mcp, R$twin)[big]),
+          ratio > 1, ratio < 1.12, min(W$lasso[big]) > 25,
+          all(sapply(c(400, 800, 1600, 3200), function(n) g("opposite", n) > 2 * g_se("opposite", n))), g("tracking", 400) < -2 * g_se("tracking", 400))
+```
+
+- With 400 or more observations, the prediction error of MCP and TWIN is smaller than that of the lasso in each pattern. The error of the lasso remains about `r one(min(R$lasso[big]), 0)` to `r one(max(R$lasso[big]), 0)` times that of the oracle least squares fit at every sample size, while for MCP and TWIN the ratio decreases toward one.
+- When $\lambda$ minimizes the cross-validation error, the lasso has at least `r floor(min(W$lasso[big]))` false positives on average at each of these sample sizes. MCP and TWIN have far fewer.
+- MCP predicts slightly better than TWIN. The prediction error of TWIN is `r one(100 * (ratio - 1), 0)` percent larger on average over all settings.
+- For selection, neither is uniformly better. At the same number of false positives, TWIN has more true positives when correlated predictors have opposite effects, and MCP has more when a null predictor is highly correlated with several signals and the sample size is moderate.
+
+| Section | Content |
+|:-----------------|:------------------------------------------------|
+| [Three penalties](#penalties) | Shapes of the penalties and the resulting estimates |
+| [Five correlation patterns](#patterns) | Simulated data and the reason for each pattern |
+| [Prediction](#prediction) | Prediction error with tuning by cross-validation |
+| [Selection with tuning for prediction](#selection) | True and false positives at the $\lambda$ that minimizes the cross-validation error |
+| [Selection with few false positives](#few-errors) | True positives with at most one false positive |
+| [A less sparse model](#many) | The same comparison with 40 signals |
+| [Choice of a penalty](#choice) | Recommendations and an example with code |
+| [Scope of the comparison](#scope) | Limitations, including local minima |
+
+The code for the figures and tables is in the dropdowns, and the button opens or closes all of them.
+
+```{r button, echo=FALSE}
+article_button()
+```
+
+```{r figure-settings, fold="Packages and settings for the figures"}
+library(sparsenal)
+library(ggplot2)
+library(patchwork)
+# study, many and minima are the saved results of analysis/penalties/run.R and
+# analysis/penalties/minima.R in the repository.
+methods <- c(lasso = "Lasso", mcp = "MCP", twin = "TWIN")
+color <- c(Lasso = "#0B5394", MCP = "#B3261E", TWIN = "#18987F")
+shape <- c(Lasso = 16, MCP = 17, TWIN = 15)
+line <- c(Lasso = "dotted", MCP = "dashed", TWIN = "solid")
+pattern_label <- c(independent = "Independent", neighbors = "Correlated\nneighbors", equal = "Equal\ncorrelation",
+                   tracking = "Proxy for\nthree signals", opposite = "Pairs with\nopposite signs")
+name_pattern <- function(x) factor(pattern_label[x], pattern_label)
+name_method <- function(x) factor(methods[x], methods)
+look <- list(
+  scale_color_manual(values = color, name = NULL), scale_shape_manual(values = shape, name = NULL), scale_linetype_manual(values = line, name = NULL),
+  theme_bw(13), theme(panel.grid.minor = element_blank(), panel.grid.major = element_line(color = "grey93", linewidth = 0.3),
+    panel.border = element_rect(color = "grey75"), strip.background = element_blank(), strip.text = element_text(size = 11.5),
+    panel.spacing.x = unit(9, "pt"), legend.position = "top", legend.key.width = unit(34, "pt"), legend.text = element_text(size = 12.5),
+    axis.text = element_text(color = "grey25"), plot.title = element_text(size = 13), plot.title.position = "plot"))
+n_axis <- scale_x_log10(breaks = c(100, 400, 1600), labels = c("100", "400", "1,600"), expand = expansion(mult = 0.07))
+```
+
+```{r check-colors, include=FALSE}
+stopifnot(identical(unname(color), unname(sn_family_colors[c("lasso", "mcp", "twin")])))
+```
+
+## Three penalties {#penalties}
+
+We consider estimates that minimize
+
+$$\frac{1}{2n}\lVert y - X\beta\rVert_2^2 + \sum_{j=1}^p p_\lambda(\lvert\beta_j\rvert),$$
+
+where the predictors are standardized and $p_\lambda$ is one of three functions.
+
+- **Lasso.** The penalty is $\lambda\lvert\beta_j\rvert$. All nonzero coefficients are shrunk by the same amount.
+- **MCP.** The penalty begins with the slope of the lasso, and the slope decreases to zero at $\lvert\beta_j\rvert=\gamma\lambda$. There is no shrinkage beyond this value. A smaller $\gamma$ gives less shrinkage and a more strongly nonconvex objective.
+- **TWIN.** The penalty increases to its largest value at $\lvert\beta_j\rvert=\tau$ and then decreases. Moderate coefficients are penalized more than large ones. The results here are for the version `"twin.b"`, for which the penalty is constant beyond $2\tau$.
+
+The figure shows the penalties and the resulting estimates with uncorrelated predictors, for $\lambda=1$, $\gamma=3$ and $\tau=1$.
+
+```{r shapes, fold="Code for the figure", fig.width=8.6, fig.height=4, fig.alt="Left: the lasso penalty increases linearly, MCP levels off at three, and TWIN rises to a peak at one and falls to half of its height. Right: the lasso estimate stays below the diagonal by one, the MCP estimate reaches the diagonal at three, and the TWIN estimate is zero up to about 1.2 and then jumps to values near the diagonal."}
+twin_penalty <- function(t, tau = 1) ifelse(t < 1.5 * tau, 1 - ((t - tau) / tau)^2, ifelse(t <= 2 * tau, ((t - 2 * tau) / tau)^2 + 0.5, 0.5))
+mcp_penalty <- function(t, gamma = 3) ifelse(t <= gamma, t - t^2 / (2 * gamma), gamma / 2)
+value <- seq(0, 4.5, 0.005)
+estimate <- function(v, penalty) value[which.min((value - v)^2 / 2 + penalty(value))]
+P <- rbind(data.frame(x = value, y = value, m = "Lasso"), data.frame(x = value, y = mcp_penalty(value), m = "MCP"), data.frame(x = value, y = twin_penalty(value), m = "TWIN"))
+E <- do.call(rbind, Map(function(m, penalty) data.frame(x = value, y = vapply(value, estimate, 0, penalty = penalty), m = m), names(color), list(identity, mcp_penalty, twin_penalty)))
+E$part <- paste(E$m, E$m == "TWIN" & E$y > 0)
+left <- ggplot(P, aes(x, y, color = m, linetype = m)) + geom_line(linewidth = 1) + coord_cartesian(xlim = c(0, 4.2), ylim = c(0, 3.2)) +
+  annotate("text", x = c(2.2, 3.6, 3.6), y = c(2.75, 1.72, 0.72), label = names(color), color = color, fontface = "bold", size = 4.4) +
+  labs(title = "Penalty", x = "size of the coefficient", y = NULL)
+right <- ggplot(E, aes(x, y, color = m, linetype = m, group = part)) + geom_abline(color = "grey75") + geom_line(linewidth = 1) + coord_cartesian(xlim = c(0, 4.2), ylim = c(0, 4.2)) +
+  annotate("text", x = c(3.75, 2.56, 0.95), y = c(2.25, 1.86, 1.95), label = names(color), color = color, fontface = "bold", size = c(4.4, 3.5, 4.4)) +
+  annotate("text", x = 0.46, y = 1.15, label = "no\nshrinkage", color = "grey40", size = 3.9, lineheight = 0.9) +
+  labs(title = "Estimate", x = "least squares estimate", y = NULL)
+(left + right) & look & theme(legend.position = "none")
+```
+
+The TWIN estimate is discontinuous. Between the jump and $2\tau$ it exceeds the least squares estimate, because the penalty is decreasing there. The formulas are in [Mathematical details](https://jaredhuling.org/sparsenal/articles/mathematical-details.html#nonconvex-penalties).
+
+## Five correlation patterns {#patterns}
+
+Each dataset has 200 normal predictors with mean zero and variance one, and the errors have variance one. Of the 12 nonzero coefficients, four each have a size near 1, 0.5 and 0.25, multiplied by a uniform random number between 0.7 and 1.3. We refer to the corresponding predictors as *signals* and to the others as *null predictors*.
+
+```{r patterns, fold="Code for the figure", fig.width=9, fig.height=2.4, fig.alt="Five schematic drawings of predictors as circles. Filled circles are signals. Independent: no lines. Correlated neighbors: circles in a row are joined, with thinner lines for more distant ones. Equal correlation: each pair is joined. Proxy for three signals: one open circle is joined to three filled circles with plus signs. Pairs with opposite signs: a filled circle with a plus sign is joined to a filled circle with a minus sign, twice."}
+ring <- data.frame(id = 1:6, x = sin(2 * pi * (0:5) / 6), y = cos(2 * pi * (0:5) / 6))
+row5 <- data.frame(id = 1:5, x = seq(-1.24, 1.24, length.out = 5), y = 0)
+star <- data.frame(id = 1:6, x = c(0, -1, 0, 1, -0.65, 0.65), y = c(0.75, -0.55, -0.55, -0.55, 0.95, 0.95) + c(0, 0, 0, 0, 0.1, 0.1))
+duo <- data.frame(id = 1:6, x = c(-0.6, 0.6, -0.6, 0.6, -0.6, 0.6), y = c(0.9, 0.9, 0, 0, -0.9, -0.9))
+sketch <- list(independent = list(ring, NULL, c("", "+", "", "", "-", "")), neighbors = list(row5, rbind(cbind(1:4, 2:5, 3), cbind(1:3, 3:5, 1.2)), c("", "+", "", "-", "")),
+               equal = list(ring, cbind(t(combn(6, 2)), 1.3), c("", "+", "", "", "-", "")), tracking = list(star, cbind(1, 2:4, 3), c("", "+", "+", "+", "", "")),
+               opposite = list(duo, cbind(c(1, 3), c(2, 4), 3), c("+", "-", "+", "-", "", "")))
+nodes <- do.call(rbind, lapply(names(sketch), function(k) data.frame(pattern = name_pattern(k), sketch[[k]][[1]], sign = sketch[[k]][[3]])))
+links <- do.call(rbind, lapply(names(sketch), function(k) { s <- sketch[[k]]; if (is.null(s[[2]])) return(NULL); a <- s[[1]][s[[2]][, 1], ]; b <- s[[1]][s[[2]][, 2], ]
+  data.frame(pattern = name_pattern(k), x = a$x, y = a$y, xend = b$x, yend = b$y, width = s[[2]][, 3], bend = k == "neighbors" & s[[2]][, 3] < 2) }))
+nodes$sign <- sub("-", "\u2212", nodes$sign)
+ggplot(nodes, aes(x, y)) + facet_wrap(~pattern, nrow = 1) +
+  geom_segment(data = links[!links$bend, ], aes(xend = xend, yend = yend, linewidth = width), color = "grey60") +
+  geom_curve(data = links[links$bend, ], aes(xend = xend, yend = yend, linewidth = width), color = "grey60", curvature = -0.75) +
+  geom_point(aes(fill = sign != ""), shape = 21, size = 7, color = "grey20", stroke = 0.8) + geom_text(aes(label = sign), color = "white", fontface = "bold", size = 5) +
+  scale_fill_manual(values = c("white", "grey20")) + scale_linewidth_identity() + coord_fixed(xlim = c(-1.45, 1.45), ylim = c(-1.2, 1.2)) +
+  theme_void(13) + theme(legend.position = "none", strip.text = element_text(size = 12, margin = margin(b = 4)), panel.spacing = unit(6, "pt"))
+```
+
+Filled circles are signals, with the sign of the coefficient, and line width represents the correlation.
+
+| Pattern | Correlation | Reason for including it |
+|:-------------------|:----------------------------|:--------------------------------|
+| Independent | None | Reference |
+| Correlated neighbors | $0.8^{\lvert j-k\rvert}$ between predictors $j$ and $k$ | Measurements along a sequence, such as wavelengths or genetic markers |
+| Equal correlation | 0.6 between all pairs | Predictors with a common source of variation |
+| Proxy for three signals | For each set of three signals with the same sign, one null predictor has correlation 0.9 with their sum | The null predictor has a higher marginal correlation with the response than any of the three signals |
+| Pairs with opposite signs | 0.8 within six pairs of signals, whose coefficients have equal size and opposite signs | The effects partly cancel, so the marginal association of each signal is weak |
+
+The positions, sizes and signs of the signals are random in each dataset. Random positions are necessary for a fair comparison, since the coordinate descent updates follow the order of the columns and the solution for a nonconvex penalty can depend on it.
+
+There are `r study$reps` datasets for each pattern and sample size, and the three penalties are applied to the same datasets. Tuning parameters are selected by five-fold cross-validation with the same folds for all penalties. For the lasso this is $\lambda$. For MCP we also select $\gamma$ among `r length(study$gammas)` values from 1.5 to 100, and for TWIN we select $\tau$ among `r length(study$multiples)` values. The values of $\tau$ are 0.5, 1, 2, 4, 8, 16 and 32 times $\hat\sigma\sqrt{\log(p)/n}$, where $\hat\sigma^2$ is the minimum cross-validation error of the lasso. At the largest values both penalties are close to the lasso.
+
+## Prediction {#prediction}
+
+The prediction error is $(\hat\beta-\beta)^\top\Sigma(\hat\beta-\beta)$, where $\Sigma$ is the covariance matrix of the predictors. We report it relative to the oracle least squares fit on the 12 signals.
+
+```{r prediction-figure, fold="Code for the figure", fig.width=9, fig.height=3.9, fig.alt="Relative prediction error against the sample size in five panels. The lasso remains between about four and nine for 400 or more observations. MCP and TWIN decrease from between four and eight at 100 observations to between one and two at 3,200, and are close to each other except in the pattern of a null predictor correlated with three signals, where TWIN is higher."}
+average <- function(z, v) { a <- aggregate(z[[v]], z[c("pattern", "n", "method")], mean); names(a)[4] <- "y"; a }
+relative_error <- function(z) {
+  best <- average(z[z$method == "true predictors", ], "risk"); a <- average(z[z$tuning == "minimum", ], "risk")
+  a$y <- a$y / best$y[match(paste(a$pattern, a$n), paste(best$pattern, best$n))]
+  transform(a, pattern = name_pattern(pattern), method = name_method(method))
+}
+tag <- function(panel, n, y) data.frame(pattern = name_pattern(panel), method = factor(methods, methods), n = n, y = y)
+errors <- relative_error(study$fits)
+ggplot(errors, aes(n, y, color = method, shape = method, linetype = method)) + geom_hline(yintercept = 1, color = "grey55") +
+  geom_line(linewidth = 0.8) + geom_point(size = 2.5) + facet_wrap(~pattern, nrow = 1) + n_axis +
+  scale_y_log10(breaks = c(1, 2, 4, 8)) + look + theme(legend.position = "none") +
+  geom_text(data = tag("tracking", c(1300, 480, 2100), c(7.1, 1.75, 2.75)), aes(label = method), fontface = "bold", size = 4.3) +
+  labs(title = "Prediction error relative to the oracle least squares fit", x = "number of observations", y = NULL)
+```
+
+```{r prediction-numbers, include=FALSE}
+small_n <- R[R$n == 100, ]
+last <- R[R$n == 3200, ]
+stopifnot(all(abs(log(small_n$mcp / small_n$twin)) < 0.15), all(R$twin[big & R$pattern == "tracking"] > R$mcp[big & R$pattern == "tracking"]))
+low <- W[big, ]
+pair_ratio <- aggregate(log(risk.twin / risk.mcp) ~ pattern + n, pair, mean); names(pair_ratio)[3] <- "ratio"; pair_ratio$ratio <- exp(pair_ratio$ratio)
+stopifnot(pair_ratio$pattern[which.max(pair_ratio$ratio)] == "tracking", max(pair_ratio$ratio[pair_ratio$pattern != "tracking"]) < 1.13)
+val2 <- function(m) R[[m]][R$pattern == "tracking" & R$n == 400]
+factor_range <- function(n) { q <- (R$lasso / pmax(R$mcp, R$twin))[R$n == n]; paste(one(min(q)), "to", one(max(q))) }
+```
+
+At 100 observations the nonconvex penalties have a modest advantage over the lasso in most patterns. From 400 observations on, both have a clearly smaller error. The error of the lasso is `r factor_range(400)` times the larger of the two at 400 observations, depending on the pattern, and `r factor_range(3200)` times at 3,200. This reflects the bias of the lasso for large coefficients, which can be reduced only by a smaller $\lambda$ and more false positives.
+
+MCP and TWIN are close to each other, and MCP has the slightly smaller error in `r sum(pair_ratio$ratio > 1)` of the `r nrow(pair_ratio)` settings. The difference is largest in the pattern with a proxy for three signals. At 400 observations the relative error in this pattern is `r one(val2("mcp"))` for MCP and `r one(val2("twin"))` for TWIN.
+
+## Selection with tuning for prediction {#selection}
+
+The figure shows the average numbers of true and false positives for the same fits.
+
+```{r selection-figure, fold="Code for the figure", fig.width=9, fig.height=5.1, fig.alt="Two rows of five panels against the sample size. True positives rise to 12 for all three penalties, more slowly for pairs with opposite signs. The number of false positives stays near 30 for the lasso, and near 70 for pairs with opposite signs, while for MCP and TWIN it decreases toward zero to five at 3,200 observations."}
+chosen <- study$fits[study$fits$tuning == "minimum", ]
+counts <- function(v) transform(average(chosen, v), pattern = name_pattern(pattern), method = name_method(method))
+top <- ggplot(counts("found"), aes(n, y, color = method, shape = method, linetype = method)) + geom_hline(yintercept = 12, color = "grey55") + geom_line(linewidth = 0.8) + geom_point(size = 2.5) +
+  facet_wrap(~pattern, nrow = 1) + n_axis + scale_y_continuous(limits = c(0, 12.4), breaks = c(0, 4, 8, 12)) + look + labs(title = "True positives, out of 12", x = NULL, y = NULL)
+bottom <- ggplot(counts("false"), aes(n, y, color = method, shape = method, linetype = method)) + geom_line(linewidth = 0.8) + geom_point(size = 2.5) +
+  facet_wrap(~pattern, nrow = 1) + n_axis + scale_y_continuous(limits = c(0, NA)) + look + theme(strip.text = element_blank()) +
+  geom_text(data = tag("opposite", c(180, 1500, 210), c(66, 29, 2)), aes(label = method), fontface = "bold", size = 4.3, show.legend = FALSE) +
+  labs(title = "False positives", x = "number of observations", y = NULL)
+top / bottom & theme(legend.position = "none")
+```
+
+The three penalties have similar numbers of true positives in the larger samples, and the lasso has somewhat more in most of the smaller ones. The number of false positives of the lasso does not decrease with $n$. It is about `r one(min(low$lasso[low$pattern != "opposite"]), 0)` to `r one(max(low$lasso[low$pattern != "opposite"]), 0)` in the first four patterns and `r one(min(low$lasso[low$pattern == "opposite"]), 0)` to `r one(max(low$lasso[low$pattern == "opposite"]), 0)` for pairs with opposite signs. This agrees with Proposition 1 of Meinshausen and Bühlmann (2006), by which the prediction-optimal $\lambda$ does not give consistent selection for the lasso, even with a fixed number of predictors.
+
+```{r exact, echo=FALSE}
+show <- expand.grid(pattern = study$patterns, stringsAsFactors = FALSE)
+share <- function(n, m) sprintf("%.0f%%", 100 * vapply(show$pattern, function(p) val("exact", p, n, m), 0))
+tab <- data.frame(Pattern = gsub("\n", " ", pattern_label[show$pattern]), share(800, "lasso"), share(800, "mcp"), share(800, "twin"), share(3200, "lasso"), share(3200, "mcp"), share(3200, "twin"))
+names(tab) <- c("Pattern", paste(rep(methods, 2), rep(c("n = 800", "n = 3,200"), each = 3), sep = ", "))
+knitr::kable(tab, row.names = FALSE, align = "lrrrrrr", caption = "Percentage of datasets with 12 true positives and no false positives.")
+```
+
+The lasso does not recover the true model in any of these datasets. MCP and TWIN do so in most datasets with 3,200 observations, except for pairs with opposite signs.
+
+## Selection with few false positives {#few-errors}
+
+For selection, a larger $\lambda$ than the prediction-optimal one is appropriate. We therefore also compare the penalties over the whole path, which separates the penalty from the method of selecting $\lambda$. For each path we record the largest number of true positives among the models with at most one false positive. MCP and TWIN use the smallest candidate values, $\gamma=1.5$ and $\tau=0.5\,\hat\sigma\sqrt{\log(p)/n}$. A small $\tau$ was also better for selection in the simulations of Dai and Huling (2018).
+
+```{r few-errors-figure, fold="Code for the figure", fig.width=9, fig.height=3.9, fig.alt="True positives with at most one false positive, against the sample size. In the first three patterns the penalties are similar, with the lasso lower for correlated neighbors. When a null predictor is correlated with three signals, the lasso has between one and two true positives at each sample size, and MCP and TWIN have nearly 12 at 1,600. For pairs with opposite signs, TWIN is above MCP, and MCP is above the lasso."}
+path <- subset(study$curves, wrong == 1 & (method == "lasso" | (method == "mcp" & parameter == 1.5) | (method == "twin" & parameter == 0.5)))
+path <- transform(path, pattern = name_pattern(pattern), method = name_method(method), y = found.mean)
+ggplot(path, aes(n, y, color = method, shape = method, linetype = method)) + geom_hline(yintercept = 12, color = "grey55") + geom_line(linewidth = 0.8) +
+  geom_linerange(aes(ymin = y - 2 * found.se, ymax = y + 2 * found.se), linetype = "solid", linewidth = 0.6) + geom_point(size = 2.5) + facet_wrap(~pattern, nrow = 1) + n_axis +
+  scale_y_continuous(limits = c(0, 12.4), breaks = c(0, 4, 8, 12)) + look + theme(legend.position = "none") +
+  geom_text(data = tag("tracking", c(900, 190, 900), c(2.9, 8.6, 7.6)), aes(label = method), fontface = "bold", size = 4.3) +
+  labs(title = "True positives, out of 12, with at most one false positive", x = "number of observations", y = NULL)
+```
+
+Bars are two standard errors in each direction. MCP and TWIN differ little in the first three patterns.
+
+```{r path-numbers, include=FALSE}
+u <- function(p, m, n) path$y[path$pattern == name_pattern(p) & path$method == methods[m] & path$n == n]
+lasso_track <- sapply(study$ns, function(n) u("tracking", "lasso", n))
+stopifnot(max(lasso_track) < 2, u("tracking", "mcp", 3200) > 11.5, u("tracking", "twin", 3200) > 11.5, g("tracking", 800) < -2 * g_se("tracking", 800), abs(g("tracking", 1600)) < 2 * g_se("tracking", 1600), abs(g("tracking", 3200)) < 2 * g_se("tracking", 3200),
+          max(abs(gap$difference.mean[gap$pattern %in% c("neighbors", "equal", "independent") & gap$n >= 400])) < 0.1)
+opp <- gap[gap$pattern == "opposite" & gap$n >= 400, ]
+```
+
+**Proxy for three signals.** The lasso has between `r one(min(lasso_track))` and `r one(max(lasso_track))` true positives on average, regardless of the sample size, because the null predictor enters the model before the signals it is correlated with. The irrepresentable condition of Zhao and Yu (2006) is violated: the sum in this condition is $3\times0.9/\sqrt3=1.56$, and it must be below one. MCP and TWIN do not require it, and both have nearly 12 true positives at 3,200 observations. At 400 observations MCP has `r one(-g("tracking", 400))` more true positives than TWIN (standard error `r one(g_se("tracking", 400))`). At 800 observations the difference is `r one(-g("tracking", 800))` (`r one(g_se("tracking", 800))`), and at larger sample sizes it is not distinguishable from zero.
+
+**Pairs with opposite signs.** The marginal association of a signal is one fifth of its coefficient, which makes this the most difficult pattern. TWIN has between `r one(min(opp$difference.mean))` and `r one(max(opp$difference.mean))` more true positives than MCP at 400 or more observations, with standard errors of about `r one(mean(opp$difference.se))`. The advantage does not extend to prediction, for which MCP has the smaller error in this pattern as well.
+
+## A less sparse model {#many}
+
+We repeated the comparison for two of the patterns with 40 signals among the 200 predictors, `r many$reps` datasets for each setting and the same distribution of coefficient sizes.
+
+```{r many-figure, fold="Code for the figure", fig.width=8.2, fig.height=4, fig.alt="Results with 40 signals. Left pair of panels: relative prediction error, equal for the three penalties at 100 observations and smaller for MCP and TWIN at 400 and 1,600. Right pair: true positives with at most one false positive. With independent predictors the three penalties reach 40. With correlated neighbors MCP and TWIN reach 38 at 1,600 observations and the lasso 16."}
+many_error <- transform(relative_error(many$fits), panel = "error")
+many_path <- subset(many$curves, wrong == 1 & (method == "lasso" | (method == "mcp" & parameter == 1.5) | (method == "twin" & parameter == 0.5)))
+many_path <- transform(many_path, pattern = name_pattern(pattern), method = name_method(method), y = found.mean)
+many_axis <- scale_x_log10(breaks = c(100, 400, 1600), labels = c("100", "400", "1,600"), expand = expansion(mult = 0.12))
+error_plot <- ggplot(many_error, aes(n, y, color = method, shape = method, linetype = method)) + geom_hline(yintercept = 1, color = "grey55") + geom_line(linewidth = 0.8) + geom_point(size = 2.5) +
+  facet_wrap(~pattern, nrow = 1) + many_axis + scale_y_log10(breaks = c(1, 2, 4, 8)) + look + labs(title = "Relative prediction error", x = "number of observations", y = NULL) +
+  geom_text(data = tag("independent", c(1000, 165, 900), c(3.7, 2.2, 1.95)), aes(label = method), fontface = "bold", size = 4.2)
+found_plot <- ggplot(many_path, aes(n, y, color = method, shape = method, linetype = method)) + geom_hline(yintercept = 40, color = "grey55") + geom_line(linewidth = 0.8) +
+  geom_linerange(aes(ymin = y - 2 * found.se, ymax = y + 2 * found.se), linetype = "solid", linewidth = 0.6) + geom_point(size = 2.5) +
+  facet_wrap(~pattern, nrow = 1) + many_axis + scale_y_continuous(limits = c(0, 41.5), breaks = c(0, 10, 20, 30, 40)) + look +
+  labs(title = "True positives, at most one false positive", x = "number of observations", y = NULL) +
+  geom_text(data = tag("neighbors", c(1000, 260, 830), c(7.5, 23, 23.5)), aes(label = method), fontface = "bold", size = 4.2)
+(error_plot | found_plot) & theme(legend.position = "none")
+```
+
+```{r many-numbers, include=FALSE}
+me <- function(p, m, n) many_error$y[many_error$pattern == name_pattern(p) & many_error$method == methods[m] & many_error$n == n]
+mp <- function(p, m, n) many_path$y[many_path$pattern == name_pattern(p) & many_path$method == methods[m] & many_path$n == n]
+md <- function(p, n) many$paired[many$paired$pattern == p & many$paired$n == n & many$paired$wrong == 1, ]
+at100 <- sapply(c("independent", "neighbors"), function(p) sapply(names(methods), function(m) me(p, m, 100)))
+largest <- subset(many$fits, method == "mcp" & tuning == "minimum" & n == 100 & pattern == "neighbors")
+stopifnot(all(apply(at100, 2, function(v) max(v) / min(v)) < 1.03), md("independent", 100)$difference.mean < -2 * md("independent", 100)$difference.se,
+          all(sapply(c("independent", "neighbors"), function(p) sapply(c(400, 1600), function(n) abs(md(p, n)$difference.mean) < 2 * md(p, n)$difference.se | abs(md(p, n)$difference.mean) < 0.05))),
+          mean(largest$parameter >= 30) > 0.8)
+```
+
+At 100 observations the three penalties predict equally well, and cross-validation mostly selects values of $\gamma$ and $\tau$ for which MCP and TWIN are close to the lasso. From 400 observations on, the nonconvex penalties again have the smaller error. At 1,600 observations and independent predictors the relative error is `r one(me("independent", "mcp", 1600))` for both, compared with `r one(me("independent", "lasso", 1600))` for the lasso.
+
+The selection results also resemble those with 12 signals. With correlated neighbors and 1,600 observations, MCP and TWIN have about `r one(mp("neighbors", "mcp", 1600), 0)` true positives with at most one false positive, and the lasso has `r one(mp("neighbors", "lasso", 1600), 0)`. The one clear difference between MCP and TWIN is at 100 observations with independent predictors, where MCP has `r one(-md("independent", 100)$difference.mean)` more true positives (standard error `r one(md("independent", 100)$difference.se)`).
+
+## Choice of a penalty {#choice}
+
+The results suggest the following for similar problems.
+
+- **Prediction with few observations relative to the number of predictors.** The lasso is a reasonable default, since the nonconvex penalties have a small advantage or none and require a second tuning parameter.
+- **Prediction with more observations.** MCP or TWIN, with the second parameter selected by cross-validation. The error of MCP was slightly smaller in most of our settings.
+- **Selection.** MCP with a small $\gamma$ or TWIN with a small $\tau$, and the larger value of $\lambda$ given by the one-standard-error rule. TWIN then gives the sparser model. For pairs with opposite signs and 800 observations it has `r one(val("found", "opposite", 800, "twin", "smallest"))` true positives and `r one(val("false", "opposite", 800, "twin", "smallest"))` false positives on average, compared with `r one(val("found", "opposite", 800, "mcp", "smallest"))` and `r one(val("false", "opposite", 800, "mcp", "smallest"))` for MCP. At an equal number of false positives, TWIN has more true positives in this pattern. MCP is preferable if a null predictor can be highly correlated with a combination of signals.
+
+The following example has one dataset with correlated neighbors and 400 observations. The first block fits the lasso and computes $\hat\sigma\sqrt{\log(p)/n}$.
+
+```{r example-data, fold="Code for the simulated data"}
+set.seed(make_seed("penalties", "example"))
+n <- 400; p <- 200
+x <- matrix(rnorm(n * p), n) %*% chol(0.8^abs(outer(1:p, 1:p, "-")))
+signals <- sort(sample(p, 12))
+beta <- numeric(p)
+beta[signals] <- sample(rep(c(1, 0.5, 0.25), each = 4)) * runif(12, 0.7, 1.3) * sample(c(-1, 1), 12, replace = TRUE)
+y <- drop(x %*% beta) + rnorm(n)
+```
+
+```{r example-lasso}
+folds <- sample(rep(1:5, length.out = n))
+cv_lasso <- cv.sparsenal(x, y, foldid = folds)
+unit <- sqrt(min(cv_lasso$cvm)) * sqrt(log(ncol(x)) / nrow(x))
+```
+
+For prediction, the second parameter is selected along with $\lambda$. The function below fits one path for each candidate value and returns the one with the smallest cross-validation error.
+
+```{r example-tuned}
+smallest_error <- function(fits) fits[[which.min(sapply(fits, function(f) min(f$cvm)))]]
+cv_mcp <- smallest_error(lapply(c(1.5, 2, 3, 6, 12, 30, 100), function(g)
+  cv.sparsenal(x, y, foldid = folds, penalty = "mcp", gamma = g)))
+cv_twin <- smallest_error(lapply(c(0.5, 1, 2, 4, 8, 16, 32) * unit, function(tau)
+  cv.sparsenal(x, y, foldid = folds, penalty = "twin.b", tau = tau)))
+```
+
+For selection, we use the smallest value of $\gamma$ or $\tau$ and the one-standard-error rule.
+
+```{r example-selection}
+small_mcp <- cv.sparsenal(x, y, foldid = folds, penalty = "mcp", gamma = 1.5)
+small_twin <- cv.sparsenal(x, y, foldid = folds, penalty = "twin.b", tau = 0.5 * unit)
+selected <- which(as.numeric(coef(small_twin, s = "lambda.1se"))[-1] != 0)
+selected
+```
+
+```{r example-table, echo=FALSE}
+for (e in list(list(cv_mcp, "lambda.min"), list(cv_twin, "lambda.min"), list(small_mcp, "lambda.1se"), list(small_twin, "lambda.1se"))) {
+  b <- as.numeric(coef(e[[1]], s = e[[2]]))[-1]; stopifnot(sum(b[signals] != 0) >= 11, sum(b[-signals] != 0) <= 1) }
+Sigma <- 0.8^abs(outer(1:p, 1:p, "-"))
+summarize <- function(label, fit, s) { b <- as.numeric(coef(fit, s = s))[-1]; e <- b - beta
+  data.frame(Fit = label, Error = sprintf("%.3f", sum(e * (Sigma %*% e))), "True positives" = sum(b[signals] != 0), "False positives" = sum(b[-signals] != 0), check.names = FALSE) }
+knitr::kable(rbind(summarize("Lasso, minimum error", cv_lasso, "lambda.min"), summarize("MCP, minimum error", cv_mcp, "lambda.min"), summarize("TWIN, minimum error", cv_twin, "lambda.min"),
+  summarize("Lasso, one standard error", cv_lasso, "lambda.1se"), summarize("MCP, smallest $\\gamma$, one standard error", small_mcp, "lambda.1se"), summarize("TWIN, smallest $\\tau$, one standard error", small_twin, "lambda.1se")),
+  align = "lrrr", caption = "One dataset with 12 signals and correlated neighbors.")
+```
+
+In this dataset the nonconvex penalties recover all or all but one of the signals with at most one false positive, with either choice of tuning.
+
+## Scope of the comparison {#scope}
+
+**Local minima.** The objectives of MCP and TWIN can have several local minima. The solutions along the path use warm starts and need not be global minima. We examined this for the two patterns in which groups of predictors must be selected together, with the smallest $\gamma$ and $\tau$. For each fit in `r minima$reps` datasets per setting we also started the algorithm at the true coefficients. This led to a lower objective for `r one(100 * min(minima$summary$lower), 0)` to `r one(100 * max(minima$summary$lower), 0)` percent of the values of $\lambda$, depending on the pattern, the penalty and the sample size. The comparison is therefore one of computed solutions, and a part of the difference between MCP and TWIN may be due to the local minima that were found.
+
+**Simulated settings.** The study has normal predictors, a continuous response, 200 predictors and one level of noise. The relative performance of the penalties can differ in other settings, in particular with many more predictors or with coefficients that are all small.
+
+**Uncertainty.** Each average is over `r study$reps` datasets. Standard errors are shown for the differences that are small relative to the variation among datasets.
+
+## References
+
+- Dai, X. and Huling, J. (2018). Selection and estimation optimality in high dimensions with the TWIN penalty. [arXiv:1806.01936](https://arxiv.org/abs/1806.01936).
+- Meinshausen, N. and Bühlmann, P. (2006). High-dimensional graphs and variable selection with the lasso. *The Annals of Statistics*, 34(3), 1436 to 1462.
+- Zhang, C.-H. (2010). Nearly unbiased variable selection under minimax concave penalty. *The Annals of Statistics*, 38(2), 894 to 942.
+- Zhao, P. and Yu, B. (2006). On model selection consistency of lasso. *Journal of Machine Learning Research*, 7, 2541 to 2563.
+
+```{r script, echo=FALSE}
+article_script()
+```
+
+---
+
+*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*
