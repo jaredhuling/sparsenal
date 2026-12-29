@@ -26,7 +26,7 @@ enum class Work {
 enum class Algorithm {
   ssnal_dual, ssnal_gram, genlasso_z, genlasso_y, sparse_z,
   groupfused_z, groupfused_y, sgl_ssnal, irls, direct_glm,
-  domain_admm, coordinate_descent, block_cd, fista, adaptive_sieving, lla, direct_mcp, genlasso_coefficient, genlasso_operator, genlasso_schur_operator, genlasso_predictor, groupfused_beta, fused1d_exact, trend_exact,
+  domain_admm, coordinate_descent, block_cd, fista, adaptive_sieving, lla, direct_mcp, genlasso_coefficient, genlasso_operator, genlasso_schur_operator, genlasso_predictor, groupfused_beta, fused1d_exact, trend_exact, twin_sequence,
   signed_newton, active_newton, count
 };
 constexpr std::size_t work_count = static_cast<std::size_t>(Work::count);
@@ -68,7 +68,7 @@ Rcpp::DataFrame DiagnosticSession::to_R(int n) const {
   static const char* algorithms[] = {
     "ssnal-dual", "ssnal-gram", "genlasso-z", "genlasso-y", "sparse-z",
     "groupfused-z", "groupfused-y", "sgl-ssnal", "irls", "direct-glm",
-    "domain-admm", "coordinate-descent", "block-cd", "fista", "adaptive-sieving", "lla", "direct-mcp", "genlasso-coefficient", "genlasso-operator", "genlasso-schur-operator", "genlasso-predictor", "groupfused-beta", "fused1d-exact", "trend-exact", "signed-newton", "active-set-newton"
+    "domain-admm", "coordinate-descent", "block-cd", "fista", "adaptive-sieving", "lla", "direct-mcp", "genlasso-coefficient", "genlasso-operator", "genlasso-schur-operator", "genlasso-predictor", "groupfused-beta", "fused1d-exact", "trend-exact", "twin-sequence", "signed-newton", "active-set-newton"
   };
   Rcpp::List out(work_count+2);
   Rcpp::CharacterVector columns(work_count+2), routes(n);

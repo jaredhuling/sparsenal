@@ -49,6 +49,10 @@
 #include "ssnal_engine_groupfused.h"
 #include "penalty_twin.h"
 #include "path_stop.h"
+#include "twin_sequence.h"
+#include <cstdlib>
+#include <string>
+#include <memory>
 #include <limits>
 #include <vector>
 
@@ -120,6 +124,19 @@ inline GfTwinPathResult groupfused_twin_path(
   out.objective = out.kkt; out.stages.assign(nl, 0);
   VectorXd beta = VectorXd::Zero(p), s = VectorXd::Zero(m), z = VectorXd::Zero(m);
   std::vector<char> ever(p, 0);
+  // First or second differences of a sequence, one row per group: Newton's method
+  // on the objective itself (twin_sequence.h), from the solution at the previous
+  // lambda. The stages below continue from its result when the certificate does
+  // not pass. SSNAL_TWIN_SEQUENCE=0 is the off switch.
+  const char* sq = std::getenv("SSNAL_TWIN_SEQUENCE");
+  SequenceRows rows;
+  VectorXd row_w;
+  if (ng == m && !(sq && std::string(sq) == "0")) {
+    rows = sequence_detect(D);
+    if (rows.ok) { row_w.resize(m); for (int i = 0; i < m; ++i) row_w(i) = w(dgroups(i)); }
+  }
+  std::unique_ptr<TwinSequence> sequence;
+  if (rows.ok) sequence.reset(new TwinSequence(rows, y, row_w, pen));
   int j = 0;
   for (j = 0; j < nl; ++j) {
     DiagnosticPoint diagnostic_point(j);
@@ -136,7 +153,21 @@ inline GfTwinPathResult groupfused_twin_path(
     // tolerance cannot resolve; the proportionality factor is then cut 1e3-fold.
     double shrink = 0.1, sig = 1.0;
     int q = 0;
-    for (q = 0; q < max_stage; ++q) {
+    if (sequence) {
+      const long before = sequence->steps;
+      const bool found = sequence->solve(lam);
+      diag_work(Work::newton_inner, sequence->steps - before);
+      const VectorXd at = sequence->beta(), u = sequence->differences(m);
+      const double Fn = objective(at, norms(u), lam);
+      if (at.allFinite() && Fn <= F + 1e-9 * (1.0 + std::abs(F))) {
+        diag_algorithm(Algorithm::twin_sequence);
+        const VectorXd d = sequence->dual(m);
+        beta = at; F = Fn; s = d; z = d; cert = certificate(at, u, d, lam);
+        beta_stage = beta; F_stage = F;
+      }
+      if (!found || !(cert <= tol)) sequence->set(beta);
+    }
+    for (q = 0; q < max_stage && !(cert <= tol); ++q) {
       diag_work(Work::lla_stages); diag_algorithm(Algorithm::lla);
       const double stage_tol = std::max(1e-13, std::min(1e-3 * shrink, shrink * cert));
       const VectorXd u0 = D * beta;
@@ -179,6 +210,7 @@ inline GfTwinPathResult groupfused_twin_path(
       if (cert <= tol) { ++q; break; }
     }
     beta = beta_stage; F = F_stage;
+    if (sequence && q > 0) sequence->set(beta);
     out.beta.col(j) = beta; out.dual.col(j) = z; out.kkt(j) = cert;
     out.objective(j) = F; out.stages[j] = std::min(q, max_stage);
     if (stop) {
