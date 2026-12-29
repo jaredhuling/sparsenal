@@ -5,6 +5,7 @@
 #include <R_ext/Rdynload.h>
 #include "ssnal_engine_groupfused.h"
 #include "fused1d_exact.h"
+#include "trend_exact.h"
 #include "graph_flow.h"
 #include "families.h"
 #include "penalty_twin.h"
@@ -261,6 +262,46 @@ List selection_certify_cpp(const Eigen::Map<Eigen::MatrixXd> X,
                       _["zero_tier"] = tier, _["zero_rejected"] = rejected);
 }
 
+// ---- weighted denoising inside the IRLS and MCP loops --------------------
+namespace sparsenal {
+bool genlasso_denoise_exact(const Eigen::SparseMatrix<double>& D, const VectorXd& y,
+    const VectorXd* w, double lam, double tol, const VectorXd& z, GenlassoResult& r) {
+  const int p = (int)D.cols(), m = (int)D.rows();
+  if (!(lam > 0.0) || !y.allFinite()) return false;
+  auto on = [](const char* name) { const char* e = std::getenv(name); return !(e && std::string(e) == "0"); };
+  const double Atb_scale = (w ? VectorXd(w->cwiseProduct(y)) : y).cwiseAbs().maxCoeff();
+  if (on("SSNAL_FUSED1D_EXACT")) {
+    const Fused1dChain ch = fused1d_detect_chain(D);
+    if (ch.ok) {
+      Fused1dWork ws;
+      Fused1dPoint pt = fused1d_solve(ch, y, w, m, lam, ws);
+      const Fused1dAudit au = fused1d_audit(ch, pt.beta, y, w, nullptr, pt.z2, 0.0, lam, Atb_scale);
+      if (!(au.kkt <= tol)) return false;
+      diag_algorithm(Algorithm::fused1d_exact);
+      r.beta = std::move(pt.beta); r.z = VectorXd::Zero(p + m); r.z.tail(m) = pt.z2; r.kkt = au.kkt; r.outer = 1; r.exact = true;
+      return true;
+    }
+  }
+  if (on("SSNAL_TREND_EXACT")) {
+    const TrendRows t = trend_detect(D);
+    if (!t.ok) return false;
+    const bool moved = !t.order.empty();
+    const VectorXd yt = moved ? trend_place(t, y) : y, wt = moved && w ? trend_place(t, *w) : VectorXd();
+    const VectorXd* wp = moved && w ? &wt : w;
+    TrendSolver s(t, yt, wp);
+    if (z.size() == p + m) s.start(z.tail(m), lam);
+    s.solve(lam);
+    VectorXd z2;
+    const Fused1dAudit au = trend_audit(t, s, yt, wp, lam, Atb_scale, z2);
+    if (!(au.kkt <= tol)) return false;
+    diag_algorithm(Algorithm::trend_exact);
+    r.beta = trend_columns(t, s.b); r.z = VectorXd::Zero(p + m); r.z.tail(m) = z2; r.kkt = au.kkt; r.outer = (int)s.rounds; r.exact = true;
+    return true;
+  }
+  return false;
+}
+}  // namespace sparsenal
+
 // ---- fused1d_exact -------------------------------------------------------
 using namespace Rcpp;
 
@@ -271,6 +312,11 @@ using namespace Rcpp;
 // takes the general engine. gamma > 0 with equal weights c soft-thresholds
 // each gamma = 0 solution at gamma lambda / c (fused1d_path), which is exact
 // for chain D.
+//
+// With gamma = 0, a D of second differences (linear trend filtering, any
+// spacing, any weights, several series) is solved by the working set of knots
+// of inst/include/trend_exact.h, with the same return shape. `chain` and
+// `trend` turn the two solvers on.
 // [[Rcpp::export]]
 List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y,
                       const Eigen::Map<Eigen::SparseMatrix<double>> D,
@@ -279,7 +325,8 @@ List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y,
                       double fdev = 1e-5, double devmax = 0.999,
                       double nulldev = 0.0,
                       Rcpp::Nullable<Rcpp::NumericVector> obs_weights = R_NilValue,
-                      bool return_dual = false, bool dual_if_missed = false) {
+                      bool return_dual = false, bool dual_if_missed = false,
+                      bool chain = true, bool trend = true) {
   Eigen::SparseMatrix<double> Dc = D;
   const int p = Dc.cols(), m = Dc.rows();
   if (y.size() != p) Rcpp::stop("length(y) must equal ncol(D).");
@@ -295,8 +342,11 @@ List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y,
   // not be exactly 1) are kept as a common weight c.
   const bool equal_w = !owp || ow.maxCoeff() == ow.minCoeff();
   if (!(gamma >= 0.0) || (gamma > 0.0 && !equal_w)) return List::create(_["recognized"] = false);
-  const sparsenal::Fused1dChain ch = sparsenal::fused1d_detect_chain(Dc);
-  if (!ch.ok) return List::create(_["recognized"] = false);
+  sparsenal::Fused1dChain ch;
+  if (chain) ch = sparsenal::fused1d_detect_chain(Dc);
+  sparsenal::TrendRows tr;
+  if (!ch.ok && trend && gamma == 0.0) tr = sparsenal::trend_detect(Dc);
+  if (!ch.ok && !tr.ok) return List::create(_["recognized"] = false);
 
   sparsenal::DiagnosticSession diagnostics(lambda.size());
   PathStop stop;
@@ -305,7 +355,8 @@ List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y,
   const Eigen::VectorXd yv = y;
   std::vector<sparsenal::Fused1dAudit> audits;
   const std::vector<sparsenal::GenlassoResult> res =
-      sparsenal::fused1d_path(ch, yv, Dc, lambda, tol, stop, owp, gamma, audits);
+      ch.ok ? sparsenal::fused1d_path(ch, yv, Dc, lambda, tol, stop, owp, gamma, audits)
+            : sparsenal::trend_path(tr, yv, lambda, tol, stop, owp, audits);
   const int nl = (int)res.size();
   Eigen::MatrixXd Beta(p, nl);
   Eigen::VectorXd kkt(nl), dev(nl), gap(nl); Eigen::VectorXi iters(nl);

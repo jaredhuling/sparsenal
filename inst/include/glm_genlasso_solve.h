@@ -297,6 +297,14 @@ GlmGenlassoPath glm_genlasso_path(
         const double h = (pwa * mea.square() / va).sum();   // Fisher information along 1
         if (!(std::abs(g) > 1e-15 * (1.0 + sc.abs().sum())) || !(h > 0.0)) break;
         double step = -g / h; bool moved = false;
+        // The predicted decrease g^2 / (2h) is below the rounding error of the
+        // loss, so comparing loss values says nothing: take the last Newton step.
+        if (0.5 * g * g / h <= 1e-14 * (1.0 + std::abs(cur))) {
+          const VectorXd v = (u.array() + step).matrix();
+          bool okv = true; loss_at(v, okv);
+          if (okv) u = v;
+          break;
+        }
         for (int b = 0; b < 30; ++b) {
           const VectorXd v = (u.array() + step).matrix();
           bool okv = true; const double val = loss_at(v, okv);
@@ -441,6 +449,10 @@ GlmGenlassoPath glm_genlasso_path(
     // the inner proximal-point outer loop runs to max_outer) is not forced
     // again for lack of progress; a candidate certificate still forces one.
     bool last_exact = true, force_exact = false;
+    // With an exact inner solver (genlasso_denoise_exact) a Newton step costs
+    // O(n) and its error is squared, so up to three further steps bring a point
+    // that passes at tol near rounding, where its own dual certifies the gap.
+    int further = 0;
     bool exact_stalled = exact_stalled_io && *exact_stalled_io;
     double kkt_prev = std::numeric_limits<double>::infinity();
     // Best IRLS candidate of this attempt by its original certificate
@@ -629,6 +641,10 @@ GlmGenlassoPath glm_genlasso_path(
       if (convex_loss && candidate_kkt<=tol) {
         x=r.beta; a0=a0new; z_accepted=r.z; zwarm=r.z;
         kkt_j=candidate_kkt;
+        if (r.exact && candidate_kkt > 1e-4*tol && further < 3) {
+          ++further; last_exact = false; force_exact = true; known_kkt = candidate_kkt;
+          continue;
+        }
         if (exact_pass) break;
         last_exact = false; force_exact = true;  // one exact pass from here
         known_kkt = candidate_kkt;

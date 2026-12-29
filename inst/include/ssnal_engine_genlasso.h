@@ -152,7 +152,8 @@ class FixedSparseSaddle {
 
 // sigma: the ALM penalty parameter of the last outer step (0 when not set),
 // which callers solving a sequence of nearby problems may start from.
-struct GenlassoResult { VectorXd beta; VectorXd z; double kkt; int outer; double sigma = 0.0; };
+struct GenlassoResult { VectorXd beta; VectorXd z; double kkt; int outer; double sigma = 0.0;
+  bool exact = false; };   // exact: from genlasso_denoise_exact
 
 // Cholesky factors of H0 = A'A + I/sigma, keyed by sigma, shared by the
 // engine calls of one path that use the same A'A (Gaussian tall paths and the
@@ -751,6 +752,15 @@ inline bool sparse_repass_enabled() {
   return on;
 }
 
+// Weighted denoising, 1/2 sum w (x - y)^2 + lam ||D x||_1 (w null: 1), when D is
+// a chain (fused1d_exact.h) or has rows of second differences (trend_exact.h):
+// the exact solvers, started from the knots of the dual z = [0; z2]. Returns
+// false, with r untouched, for any other D and when the solution does not pass
+// genlasso_kkt at tol. The IRLS steps of a GLM and the stages of generalized
+// MCP without a design matrix are such problems (defined in src/utilities.cpp).
+bool genlasso_denoise_exact(const Eigen::SparseMatrix<double>& D, const VectorXd& y,
+    const VectorXd* w, double lam, double tol, const VectorXd& z, GenlassoResult& r);
+
 GenlassoResult ssnal_genlasso_one(
     const MatrixXd& A, const VectorXd& b,
     const Eigen::SparseMatrix<double>& D,
@@ -792,6 +802,16 @@ GenlassoResult ssnal_genlasso_one(
   // A full-rank inactive operator can leave no reduced coefficient direction.
   // beta is then fixed at the empty vector; every zero dual is feasible.
   if (p==0) return GenlassoResult{VectorXd(0),VectorXd::Zero(D.rows()),0.0,0};
+  if (lam1 == 0.0 && D.rows() > 0 && (is_identity || (AtAs && Atb_in && AtAs->nonZeros() == p))) {
+    GenlassoResult r;
+    if (is_identity) {
+      if (genlasso_denoise_exact(D, b, obs_w, lam2, tol, z, r)) return r;
+    } else {
+      const VectorXd gram = AtAs->diagonal();        // diagonal A'A = W, A'b = W y
+      if (gram.minCoeff() > 1e-12 * gram.maxCoeff() &&
+          genlasso_denoise_exact(D, Atb_in->cwiseQuotient(gram), &gram, lam2, tol, z, r)) return r;
+    }
+  }
   // Wide problems (n < p): the z-form below forms an nf x nf (nf ~ p+m) Newton
   // block each inner iteration and hangs. Route to the y-form (n x n top block).
   // mode 1/2 are TALL-only (denoising A = I has n = p; sparse-X is fill-gated to

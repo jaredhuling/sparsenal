@@ -3305,8 +3305,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // fused1d_path_cpp
-List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y, const Eigen::Map<Eigen::SparseMatrix<double>> D, Eigen::VectorXd lambda, double gamma, double tol, int dfmax, int pmax, double fdev, double devmax, double nulldev, Rcpp::Nullable<Rcpp::NumericVector> obs_weights, bool return_dual, bool dual_if_missed);
-RcppExport SEXP _sparsenal_fused1d_path_cpp(SEXP ySEXP, SEXP DSEXP, SEXP lambdaSEXP, SEXP gammaSEXP, SEXP tolSEXP, SEXP dfmaxSEXP, SEXP pmaxSEXP, SEXP fdevSEXP, SEXP devmaxSEXP, SEXP nulldevSEXP, SEXP obs_weightsSEXP, SEXP return_dualSEXP, SEXP dual_if_missedSEXP) {
+List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y, const Eigen::Map<Eigen::SparseMatrix<double>> D, Eigen::VectorXd lambda, double gamma, double tol, int dfmax, int pmax, double fdev, double devmax, double nulldev, Rcpp::Nullable<Rcpp::NumericVector> obs_weights, bool return_dual, bool dual_if_missed, bool chain, bool trend);
+RcppExport SEXP _sparsenal_fused1d_path_cpp(SEXP ySEXP, SEXP DSEXP, SEXP lambdaSEXP, SEXP gammaSEXP, SEXP tolSEXP, SEXP dfmaxSEXP, SEXP pmaxSEXP, SEXP fdevSEXP, SEXP devmaxSEXP, SEXP nulldevSEXP, SEXP obs_weightsSEXP, SEXP return_dualSEXP, SEXP dual_if_missedSEXP, SEXP chainSEXP, SEXP trendSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -3323,7 +3323,9 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type obs_weights(obs_weightsSEXP);
     Rcpp::traits::input_parameter< bool >::type return_dual(return_dualSEXP);
     Rcpp::traits::input_parameter< bool >::type dual_if_missed(dual_if_missedSEXP);
-    rcpp_result_gen = Rcpp::wrap(fused1d_path_cpp(y, D, lambda, gamma, tol, dfmax, pmax, fdev, devmax, nulldev, obs_weights, return_dual, dual_if_missed));
+    Rcpp::traits::input_parameter< bool >::type chain(chainSEXP);
+    Rcpp::traits::input_parameter< bool >::type trend(trendSEXP);
+    rcpp_result_gen = Rcpp::wrap(fused1d_path_cpp(y, D, lambda, gamma, tol, dfmax, pmax, fdev, devmax, nulldev, obs_weights, return_dual, dual_if_missed, chain, trend));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -3798,7 +3800,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_sparsenal_glm_structured_path_cpp", (DL_FUNC) &_sparsenal_glm_structured_path_cpp, 16},
     {"_sparsenal_selection_gauge_cpp", (DL_FUNC) &_sparsenal_selection_gauge_cpp, 5},
     {"_sparsenal_selection_certify_cpp", (DL_FUNC) &_sparsenal_selection_certify_cpp, 10},
-    {"_sparsenal_fused1d_path_cpp", (DL_FUNC) &_sparsenal_fused1d_path_cpp, 13},
+    {"_sparsenal_fused1d_path_cpp", (DL_FUNC) &_sparsenal_fused1d_path_cpp, 15},
     {"_sparsenal_graph_head_lambda_max_cpp", (DL_FUNC) &_sparsenal_graph_head_lambda_max_cpp, 4},
     {"_sparsenal_graph_flow_duals_cpp", (DL_FUNC) &_sparsenal_graph_flow_duals_cpp, 5},
     {"_sparsenal_graph_head_screen_cpp", (DL_FUNC) &_sparsenal_graph_head_screen_cpp, 7},

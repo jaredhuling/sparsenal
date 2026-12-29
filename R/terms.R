@@ -389,6 +389,13 @@ print.sparsenal_term <- function(x, ...) {
   # The rows of the transpose of M^+, in parts. The penalty matrix of a graph or
   # of a factor is sparse, and that of higher order differences has full row rank.
   k <- ncol(b$M)
+  # X is orthogonal to X N, so X M^+ = X B for every right inverse B of M.
+  f <- if (!nzchar(Sys.getenv("SSNAL_NO_TERMS_BASIS"))) .right_inverse(b$M)
+  if (!is.null(f)) {
+    v <- vapply(seq_len(q), function(l) colSums(f$times(X[, (l - 1L) * k + seq_len(k), drop = FALSE])^2), numeric(r)) / n
+    v <- if (b$joint) rowSums(matrix(v, r)) else as.numeric(v)
+    return(sqrt(pmax(v, max(v) / n)))
+  }
   if (b$smooth) {
     Q <- qr(as.matrix(Matrix::t(b$M)), LAPACK = TRUE)
     P <- matrix(0, r, k); P[Q$pivot, ] <- backsolve(qr.R(Q), t(qr.Q(Q)))

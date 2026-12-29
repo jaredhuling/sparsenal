@@ -86,3 +86,21 @@ test_that("trends are certified in folds without observations at some times", {
     expect_true(all(is.finite(cv$cvm)))
   }
 })
+
+test_that("the right inverse of a trend is exact and gives the products with x", {
+  set.seed(20270109L)
+  for (o in 2:4) for (drop in list(NULL, 1L, 7L)) {
+    A <- trendfilter_matrix(40, o); if (!is.null(drop)) A <- A[, -drop]
+    X <- matrix(rnorm(25 * ncol(A)), 25); f <- .right_inverse(A); B <- f$B()
+    expect_lt(max(abs(A %*% B - diag(nrow(A)))), 1e-7)
+    expect_lt(max(abs(A %*% f$N)), 1e-7)
+    expect_equal(f$times(X), X %*% B, tolerance = 1e-8)
+  }
+  expect_null(.right_inverse(rbind(trendfilter_matrix(10, 2), trendfilter_matrix(10, 2)[1, ])))
+})
+
+test_that("the noise levels of a trend do not depend on how they are computed", {
+  d <- trend_data()
+  fit <- function() sparsenal(y ~ fuse(t, order = 2) + u, data = d, nlambda = 4)$term_penalty$w
+  expect_equal(fit(), without_basis(fit()), tolerance = 1e-8)
+})

@@ -241,6 +241,9 @@ NULL
 # Exact 1-D fused lasso route for Gaussian denoising with a chain D
 # (inst/include/fused1d_exact.h); SSNAL_FUSED1D_EXACT=0 is the off switch.
 .fused1d_exact_on <- function() !identical(Sys.getenv("SSNAL_FUSED1D_EXACT"), "0")
+# Exact solver for linear trend filtering (inst/include/trend_exact.h);
+# SSNAL_TREND_EXACT=0 is the off switch.
+.trend_exact_on <- function() !identical(Sys.getenv("SSNAL_TREND_EXACT"), "0")
 
 #' @rdname sparsenal
 #' @export
@@ -1465,6 +1468,15 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       if (anyNA(gw) || any(!is.finite(gw)) || any(gw < 0))
         stop("group.weights must be finite and nonnegative")
     }
+    if (!is.null(res <- attr(group.weights, "path"))) {                 # a single fuse() term (R/terms-fit.R)
+      mcp <- identical(penalty, "groupfusedmcp")
+      out <- list(beta = res$beta, a0 = rep(0, length(res$kkt)), lambda = res$lambda, df = .groupfused_df(Dsparse, res$beta, exact = !mcp),
+                  npasses = res$steps, kkt = res$kkt, converged = res$certified, family = "gaussian", call = match.call(),
+                  penalty = penalty, D = Dsparse, d.groups = dgid, group.weights = gw)
+      out[[if (mcp) "local_gap" else "gap"]] <- res$gap
+      if (mcp) out$gamma <- gamma
+      return(finish_fit(out, fit_spec, native = res, stop_rule = if (mcp) c(list(fdev = fdev_supplied), stop_convex[-1L]) else stop_convex))
+    }
     if (!is.null(directions <- attr(group.weights, "direction"))) {     # terms with a direction (R/directed.R)
       nonconvex <- identical(penalty, "groupfusedmcp")
       fam <- if (gaussian_identity) "gaussian" else glm_family_spec(family)$family$family
@@ -2113,13 +2125,16 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
           # weights, any observation weights; gamma > 0 with equal weights) is
           # solved exactly in O(p) per lambda (inst/include/fused1d_exact.h);
           # its points are certified below (polish only where a check fails).
-          # SSNAL_FUSED1D_EXACT=0 is the off switch. Any other D returns
+          # SSNAL_FUSED1D_EXACT=0 is the off switch. Second differences (linear
+          # trend filtering, gamma = 0) are solved in the same call by a working
+          # set of knots (inst/include/trend_exact.h). Any other D returns
           # recognized = FALSE and takes the engine.
-          res <- if (gl_identity && .fused1d_exact_on())
+          res <- if (gl_identity && (.fused1d_exact_on() || .trend_exact_on()))
             .solver_call(fused1d_path_cpp, control, y, Dsparse, lambda, gamma, tol = tol,
                          dfmax = dfmax, pmax = pmax, fdev = fdev, devmax = devmax,
                          nulldev = nulldev, obs_weights = if (gauss_denoise) gauss_dw,
-                         return_dual = TRUE, dual_if_missed = TRUE)
+                         return_dual = TRUE, dual_if_missed = TRUE,
+                         chain = .fused1d_exact_on(), trend = .trend_exact_on())
           if (!isTRUE(res$recognized)) {
           # Weighted denoising takes the identity mode with H0 = diag(wn + 1/sigma).
           res <- .solver_call(ssnal_genlasso_path_cpp, control, A_arg, y, Dsparse, lambda, gamma,

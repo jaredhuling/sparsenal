@@ -100,11 +100,22 @@ test_that("other operators, designs and families keep their routes", {
   set.seed(20261125L); x <- matrix(rnorm(n * 20), n, 20)
   fx <- sparsenal(x, y, penalty = "genlasso", D = fusion_matrix_1d(20), nlambda = 5)
   expect_false(any(grepl("fused1d-exact", fx$diagnostics$solver_route)))
-  yc <- rpois(n, 3)
-  fp <- sparsenal(NULL, yc, family = "poisson", penalty = "genlasso", D = fusion_matrix_1d(n), nlambda = 5)
-  expect_false(any(grepl("fused1d-exact", fp$diagnostics$solver_route)))
-  fm <- sparsenal(NULL, y, penalty = "genmcp", D = fusion_matrix_1d(n), nlambda = 5)
-  expect_false(any(grepl("fused1d-exact", fm$diagnostics$solver_route)))
+})
+
+test_that("IRLS steps and MCP stages without predictors use the exact chain solver", {
+  n <- 80; D <- fusion_matrix_1d(n); y <- f1d_signal(n, 20261124L)
+  set.seed(20261125L); yc <- rpois(n, 3)
+  obj <- function(f, j) { e <- f$beta[, j] + f$a0[j]; sum(exp(e) - yc * e) + f$lambda[j] * sum(abs(diff(f$beta[, j]))) }
+  fp <- f1d_fit(yc, D, family = "poisson", nlambda = 5)
+  fo <- f1d_fit(yc, D, on = FALSE, family = "poisson", nlambda = 5)
+  expect_true(all(grepl("fused1d-exact", fp$diagnostics$solver_route)))
+  expect_false(any(grepl("fused1d-exact", fo$diagnostics$solver_route)))
+  expect_true(all(fp$converged))
+  expect_equal(fp$lambda, fo$lambda)
+  for (j in seq_along(fp$lambda)) expect_lt(abs(obj(fp, j) - obj(fo, j)), 1e-6 * (1 + abs(obj(fo, j))))
+  fm <- withr::with_envvar(c(SSNAL_FUSED1D_EXACT = "1"), sparsenal(NULL, y, penalty = "genmcp", D = D, nlambda = 5))
+  expect_true(any(grepl("fused1d-exact", fm$diagnostics$solver_route)))
+  expect_true(all(fm$converged))
 })
 
 test_that("two points, ties and lambda above lambda_max have their closed forms", {

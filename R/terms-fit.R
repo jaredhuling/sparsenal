@@ -13,8 +13,95 @@
   match.arg(other[1L], c("penalized", "unpenalized"))
 }
 
+# A Gaussian model whose only term is fuse(f) for a factor f, with levels in a
+# sequence, is a smoothing problem for the level means. With W_l the total weight
+# and m_l the weighted mean of y at level l, and theta_l the fitted value there,
+#   sum_i w_i (y_i - theta_l(i))^2 = constant + sum_l W_l (m_l - theta_l)^2,
+# and the penalty depends on differences of theta only. The exact solvers for
+# first and second differences (fused1d_exact.h, trend_exact.h) then apply.
+# .terms_levels() returns the level of each row (1 for the reference level), W
+# and the penalty matrix with the column of the reference level, or NULL when the
+# model has another form. SSNAL_TERMS_SMOOTH=0 is the off switch.
+.terms_levels <- function(op, x, w) {
+  if (identical(Sys.getenv("SSNAL_TERMS_SMOOTH"), "0") || length(op$terms) != 1L || !is.null(op$dir)) return(NULL)
+  term <- op$terms[[1L]]
+  if (term$type != "fuse" || is.list(term$columns) || isFALSE(term$reference) || !term$order %in% 1:2) return(NULL)
+  if (!identical(op$from, seq_len(ncol(x))) || !identical(as.integer(op$id), seq_len(nrow(op$D))) || any(op$w <= 0)) return(NULL)
+  on <- which(x != 0)
+  row <- (on - 1L) %% nrow(x) + 1L
+  if (any(x[on] != 1) || anyDuplicated(row)) return(NULL)
+  first <- -as.numeric(Matrix::rowSums(op$D))
+  first[abs(first) <= 1e-12 * as.numeric(Matrix::rowSums(abs(op$D)))] <- 0        # rounding error
+  D <- .as_dgC_matrix(Matrix::drop0(cbind(Matrix::Matrix(first, sparse = TRUE), op$D)), allow_empty_rows = TRUE)
+  if (term$order == 1L && any(diff(D@p) > 2L)) return(NULL)      # not a sequence
+  level <- rep(1L, nrow(x)); level[row] <- (on - 1L) %/% nrow(x) + 2L
+  W <- as.numeric(rowsum(w %||% rep(1, nrow(x)), factor(level, seq_len(ncol(D)))))
+  total <- numeric(ncol(D)); total[sort(unique(level))] <- W
+  list(level = level, W = total, D = D)
+}
+
+# The path of such a model, in the coefficients and with the lambda of the inner
+# fit: the loss is sum_l W_l (m_l - theta_l)^2 / 2, the slope of the penalty of row
+# r of D is lambda w_r and, for the MCP, its concavity is sum(W) / gamma. With k
+# levels the fits below have the mean curvature sum(W) / k per coefficient, so
+# the rows of D are multiplied by sqrt(k).
+#
+# A level without observations, as in a cross-validation fold, has W_l = 0. It
+# has the weight 1e-8 mean(W) here and a mean interpolated between its
+# neighbors. The difference between the two problems at the solution is added to
+# the residual and to the gap. NULL when a point is not certified.
+.terms_smooth_path <- function(op, y, w, mcp, gamma, lambda, nlambda, ratio, tol) {
+  v <- op$levels; W <- v$W; k <- length(W); seen <- W > 0
+  if (sum(seen) < 3L) return(NULL)
+  m <- numeric(k)
+  m[seen] <- as.numeric(rowsum((w %||% 1) * y, v$level)) / W[seen]
+  if (!all(seen)) {
+    at <- .terms_places(v$D)
+    if (is.null(at)) return(NULL)
+    m[!seen] <- stats::approx(at[seen], m[seen], at[!seen], rule = 2)$y
+    W[!seen] <- 1e-8 * mean(W)
+  }
+  if (diff(range(m)) <= 0) return(NULL)
+  # The residuals of the fit must sum to zero; y is centered up to rounding.
+  fit <- tryCatch(suppressWarnings(.sparsenal_fit(NULL, m, penalty = if (mcp) "genmcp" else "genlasso", D = sqrt(k) * v$D,
+      d.weights = op$w / sqrt(k), weights = W, gamma = if (mcp) gamma else 0, lambda = lambda, nlambda = nlambda,
+      lambda.min.ratio = ratio, tol = tol, fdev = 0, devmax = 2)), error = function(e) NULL)
+  if (is.null(fit)) return(NULL)
+  theta <- unname(as.matrix(fit$beta)) + rep(fit$a0 %||% 0, each = k)
+  kkt <- fit$kkt; gap <- fit$gap %||% fit$local_gap
+  if (!all(seen)) {
+    r <- (theta - m)[!seen, , drop = FALSE]
+    kkt <- kkt + W[!seen][1L] * sqrt(colSums(r^2)) / (1 + max(abs(W * m)))
+    gap <- gap + W[!seen][1L] * sum(!seen) * diff(range(m))^2 / (1 + sum(W * m^2) / 2)
+  }
+  if (!all(fit$certified) || !all(kkt <= tol)) return(NULL)
+  beta <- op$k * sweep(theta[-1L, , drop = FALSE], 2L, theta[1L, ])
+  list(beta = beta, lambda = fit$lambda, kkt = kkt, gap = gap, certified = rep(TRUE, length(kkt)), steps = fit$npasses,
+       diagnostics = data.frame(point = seq_along(kkt), algorithms = fit$diagnostics$solver_route))
+}
+
+# Positions of the columns of D along its sequences, for interpolation, or NULL
+# when the levels form more than one sequence.
+.terms_places <- function(D) {
+  k <- ncol(D)
+  E <- methods::as(D, "TsparseMatrix"); by <- split(data.frame(j = E@j + 1L, x = E@x), E@i)
+  pairs <- do.call(rbind, lapply(by, function(r) { r <- r[r$x != 0, ]
+    if (nrow(r) == 2L) return(r$j)
+    c1 <- which(sign(r$x) != sign(sum(sign(r$x)))); cbind(r$j[c1], r$j[-c1]) }))
+  pairs <- unique(cbind(pmin(pairs[, 1L], pairs[, 2L]), pmax(pairs[, 1L], pairs[, 2L])))
+  if (nrow(pairs) != k - 1L) return(NULL)
+  next_to <- split(c(pairs[, 2L], pairs[, 1L]), factor(c(pairs), seq_len(k)))
+  if (any(lengths(next_to) > 2L)) return(NULL)
+  at <- integer(k); j <- which(lengths(next_to) == 1L)[1L]; from <- 0L
+  for (i in seq_len(k)) {
+    if (is.na(j)) return(NULL)
+    at[j] <- i; to <- setdiff(next_to[[j]], from); from <- j; j <- to[1L]
+  }
+  at
+}
+
 # The penalty and the design for the rows at hand. w sums to n.
-.terms_setup <- function(terms, other, x, w, standardize, mcp) {
+.terms_setup <- function(terms, other, x, w, standardize, mcp, smooth = FALSE) {
   if (!is.logical(standardize) || length(standardize) != 1L || is.na(standardize))
     stop("standardize must be TRUE or FALSE", call. = FALSE)
   s <- standardize_inputs(x, numeric(nrow(x)), TRUE, w)
@@ -24,7 +111,9 @@
   if (!identical(op$from, seq_len(ncol(x)))) X <- X[, op$from, drop = FALSE]
   op$size <- sqrt(colSums((w %||% 1) * X^2))
   if (!any(op$size > 0)) stop("all columns of x are constant", call. = FALSE)
-  op$inner <- .terms_basis(X, op$D, op$id, op$w, w, mcp)
+  if (smooth) op$levels <- .terms_levels(op, x, w)
+  op$inner <- if (is.null(op$levels)) .terms_basis(X, op$D, op$id, op$w, w, mcp) else
+    list(X = NULL, D = .as_dgC_matrix(op$D, allow_empty_rows = TRUE), w = op$w, T = NULL)
   X <- op$inner$X %||% X
   D <- op$inner$D
   # With a mean squared column norm of 1 (per observation), the concavity of
@@ -86,22 +175,23 @@
   X_new <- X; w_new <- w; pieces <- list()
   for (k in unique(of_row[!simple])) {
     rows <- which(of_row == k); cols <- which(part == k); q <- length(rows)
-    if (q > length(cols) || length(cols) > 2000L || any(w[id[rows]] <= 0)) next
-    A <- as.matrix(D[rows, cols, drop = FALSE])
-    f <- qr(t(A), tol = 1e-12)
-    if (f$rank < q) next
-    Q <- qr.Q(f, complete = TRUE)
-    B <- Q[, seq_len(q), drop = FALSE] %*% backsolve(qr.R(f)[seq_len(q), seq_len(q), drop = FALSE], diag(q)[f$pivot, , drop = FALSE], transpose = TRUE)
+    if (q > length(cols) || length(cols) > 5000L || any(w[id[rows]] <= 0)) next
+    A <- D[rows, cols, drop = FALSE]
+    f <- .right_inverse(A)
+    if (is.null(f)) next
+    B <- f$B(); N <- f$N
     if (!all(is.finite(B)) || max(abs(A %*% B - diag(q))) > 1e-6) next
-    XB <- X[, cols, drop = FALSE] %*% B
+    XB <- f$times(X[, cols, drop = FALSE])
     if (length(cols) > q) {
-      N <- Q[, -seq_len(q), drop = FALSE]
-      f <- qr(root * (X[, cols, drop = FALSE] %*% N), tol = 1e-9)
+      XN <- X[, cols, drop = FALSE] %*% N
+      f <- qr(root * XN, tol = 1e-9)
       if (f$rank < ncol(N)) next
-      B <- B - N %*% qr.coef(f, root * XB)
-      N <- N %*% backsolve(qr.R(f), diag(ncol(N)))[order(f$pivot), , drop = FALSE] * sqrt(nrow(X))
-      B <- cbind(B, N)
-      XB <- X[, cols, drop = FALSE] %*% B
+      shift <- qr.coef(f, root * XB)
+      B <- B - N %*% shift
+      XB <- XB - XN %*% shift
+      R <- backsolve(qr.R(f), diag(ncol(N)))[order(f$pivot), , drop = FALSE] * sqrt(nrow(X))
+      B <- cbind(B, N %*% R)
+      XB <- cbind(XB, XN %*% R)
     }
     # A combination without observations is zero up to rounding.
     size <- sqrt(colSums(X[, cols, drop = FALSE]^2) %*% B^2)
@@ -123,6 +213,31 @@
              do.call(rbind, lapply(pieces, function(b) data.frame(i = rep(b$cols, length(b$cols)), j = rep(b$cols, each = length(b$cols)), x = as.numeric(b$B)))))
   list(X = X_new, D = Matrix::sparseMatrix(i = d$i, j = d$j, x = d$x, dims = dim(D)), w = w_new,
        T = Matrix::sparseMatrix(i = t$i, j = t$j, x = t$x, dims = c(p, p)))
+}
+
+# A right inverse B of a sparse matrix A with linearly independent rows, A B = I,
+# and an orthonormal basis N of the null space of A. Rows that select ncol(N)
+# coefficients complete A to a square matrix S, and B is the first part of the
+# inverse of S. The rows of a trend have a few neighboring entries, so the
+# factors of S are sparse, and X B costs about as much as reading X a few times.
+# NULL when the rows are linearly dependent.
+.right_inverse <- function(A) {
+  q <- nrow(A); k <- ncol(A)
+  if (q > k) return(NULL)
+  N <- .sparse_null_basis(A)
+  d <- if (is.null(N)) 0L else ncol(N)
+  if (q + d != k) return(NULL)
+  N <- if (d) qr.Q(qr(as.matrix(N))) else matrix(0, k, 0L)
+  S <- A
+  if (d) {
+    at <- qr(t(N), LAPACK = TRUE)$pivot[seq_len(d)]
+    S <- rbind(S, Matrix::sparseMatrix(i = seq_len(d), j = at, x = 1, dims = c(d, k)))
+  }
+  S <- methods::as(methods::as(S, "generalMatrix"), "CsparseMatrix")
+  first <- seq_len(q); tS <- Matrix::t(S)
+  if (inherits(try(Matrix::lu(S), silent = TRUE), "try-error")) return(NULL)
+  list(N = N, B = function() as.matrix(Matrix::solve(S, diag(1, k, q))),
+       times = function(X) t(as.matrix(Matrix::solve(tS, t(X))))[, first, drop = FALSE])
 }
 
 # Coefficients of x from those of its repeated columns.
@@ -193,7 +308,7 @@
   if (!is.null(w)) w <- w * n / sum(w)
   standardize <- args[["standardize"]] %||% TRUE
   other <- .terms_other(args[["other"]])
-  op <- .terms_setup(args[["terms"]], other, x, w, standardize, mcp)
+  op <- .terms_setup(args[["terms"]], other, x, w, standardize, mcp, smooth = gaussian)
   gamma <- args[["gamma"]] %||% 3
   curvature <- 1
   if (mcp) {
@@ -206,6 +321,13 @@
   if (gaussian) {
     y <- y - (obs$offset %||% 0)
     ybar <- if (is.null(w)) mean(y) else sum(w * y) / n
+  }
+  if (!is.null(op$levels)) {
+    path <- .terms_smooth_path(op, y - ybar, w, mcp, gamma, if (!is.null(args[["lambda"]])) n * args[["lambda"]],
+      args[["nlambda"]] %||% 100, args[["lambda_min_ratio"]] %||% args[["lambda.min.ratio"]] %||% if (n < ncol(x)) 1e-2 else 1e-4,
+      args[["tol"]] %||% 1e-6)
+    if (is.null(path)) op <- .terms_setup(args[["terms"]], other, x, w, standardize, mcp)
+    attr(op$inner$w, "path") <- path
   }
   inner <- args[!names(args) %in% c("x", "y", "penalty", "terms", "other", "standardize", "gamma", "gamma_scale", "weights",
                                     "offset", "lambda", "D", "d.groups", "d.weights", "groups", "group.weights", "alpha",
