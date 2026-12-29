@@ -1,5 +1,6 @@
 // [[Rcpp::depends(RcppEigen)]]
 // Paths for the lasso, MCP, TWIN and spike-and-slab lasso with Gaussian loss.
+#include "apple_products.h"
 #include <RcppEigen.h>
 #include "sparsenal_types.h"
 #include "coordinate_paths.h"

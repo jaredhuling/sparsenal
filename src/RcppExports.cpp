@@ -562,6 +562,31 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// dense_product_cpp
+Eigen::MatrixXd dense_product_cpp(const Eigen::Map<Eigen::MatrixXd> x, const Eigen::Map<Eigen::MatrixXd> B, bool transpose);
+RcppExport SEXP _sparsenal_dense_product_cpp(SEXP xSEXP, SEXP BSEXP, SEXP transposeSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::MatrixXd> >::type x(xSEXP);
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::MatrixXd> >::type B(BSEXP);
+    Rcpp::traits::input_parameter< bool >::type transpose(transposeSEXP);
+    rcpp_result_gen = Rcpp::wrap(dense_product_cpp(x, B, transpose));
+    return rcpp_result_gen;
+END_RCPP
+}
+// dense_sparse_product_cpp
+Eigen::MatrixXd dense_sparse_product_cpp(const Eigen::Map<Eigen::MatrixXd> x, const Eigen::Map<Eigen::SparseMatrix<double>> B);
+RcppExport SEXP _sparsenal_dense_sparse_product_cpp(SEXP xSEXP, SEXP BSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::MatrixXd> >::type x(xSEXP);
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::SparseMatrix<double>> >::type B(BSEXP);
+    rcpp_result_gen = Rcpp::wrap(dense_sparse_product_cpp(x, B));
+    return rcpp_result_gen;
+END_RCPP
+}
 // path_residual_score_cpp
 Rcpp::List path_residual_score_cpp(const Eigen::Map<Eigen::MatrixXd> x, const Eigen::Map<Eigen::VectorXd> y, const Eigen::Map<Eigen::MatrixXd> B);
 RcppExport SEXP _sparsenal_path_residual_score_cpp(SEXP xSEXP, SEXP ySEXP, SEXP BSEXP) {
@@ -3609,6 +3634,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// apple_products_cpp
+Rcpp::LogicalVector apple_products_cpp(Rcpp::LogicalVector on);
+RcppExport SEXP _sparsenal_apple_products_cpp(SEXP onSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::LogicalVector >::type on(onSEXP);
+    rcpp_result_gen = Rcpp::wrap(apple_products_cpp(on));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_sparsenal_coef_certify_gaussian_cpp", (DL_FUNC) &_sparsenal_coef_certify_gaussian_cpp, 22},
@@ -3635,6 +3671,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_sparsenal_glm_gap_fenchel_young_cpp", (DL_FUNC) &_sparsenal_glm_gap_fenchel_young_cpp, 8},
     {"_sparsenal_glm_gap_diag_refit_cpp", (DL_FUNC) &_sparsenal_glm_gap_diag_refit_cpp, 9},
     {"_sparsenal_abs_col_stats_cpp", (DL_FUNC) &_sparsenal_abs_col_stats_cpp, 2},
+    {"_sparsenal_dense_product_cpp", (DL_FUNC) &_sparsenal_dense_product_cpp, 3},
+    {"_sparsenal_dense_sparse_product_cpp", (DL_FUNC) &_sparsenal_dense_sparse_product_cpp, 2},
     {"_sparsenal_path_residual_score_cpp", (DL_FUNC) &_sparsenal_path_residual_score_cpp, 3},
     {"_sparsenal_chol_fill_estimate_cpp", (DL_FUNC) &_sparsenal_chol_fill_estimate_cpp, 2},
     {"_sparsenal_ncg_bvls_cpp", (DL_FUNC) &_sparsenal_ncg_bvls_cpp, 6},
@@ -3778,6 +3816,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_sparsenal_alo_leverage_cpp", (DL_FUNC) &_sparsenal_alo_leverage_cpp, 20},
     {"_sparsenal_cv_thread_entries_cpp", (DL_FUNC) &_sparsenal_cv_thread_entries_cpp, 0},
     {"_sparsenal_cv_thread_batch_cpp", (DL_FUNC) &_sparsenal_cv_thread_batch_cpp, 2},
+    {"_sparsenal_apple_products_cpp", (DL_FUNC) &_sparsenal_apple_products_cpp, 1},
     {NULL, NULL, 0}
 };
 

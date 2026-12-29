@@ -4,6 +4,7 @@
 // [[Rcpp::depends(RcppEigen)]]
 // Large solvers that several files use are compiled here only.
 #define SPARSENAL_DEFINE_GROUPFUSED
+#include "apple_products.h"
 #include <RcppEigen.h>
 #include "ssnal_engine_groupfused.h"
 #include "groupfused_nested.h"

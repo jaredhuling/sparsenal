@@ -24,6 +24,7 @@
 // Newton solver of inst/include/glm_group_newton.h (group MCP: unless n > 3 p).
 // The driver takes the points that these do not finish.
 #define SPARSENAL_DEFINE_ETA
+#include "apple_products.h"
 #include "sparsenal_types.h"
 #include "eta_solve.h"
 #include "cox_loss.h"
@@ -170,7 +171,7 @@ double sgl_block_lambda_max(const VectorXd& g, const std::vector<int>& idx, doub
     if (sgl_group_excess(g, idx, alpha, wg, mid) > 0.0) lo = mid; else hi = mid;
     if (hi - lo < 1e-12 * (1.0 + hi)) break;
   }
-  return 0.5 * (lo + hi);
+  return hi;   // the upper end: zero is optimal there
 }
 
 // TWIN zero threshold. For the scalar problem
@@ -1539,6 +1540,8 @@ Rcpp::List cox_path_cpp(SEXP X, Eigen::VectorXi keep, Eigen::VectorXi rows, bool
     if (f > 0.0) lmax = std::max(lmax, std::abs(g0(j)) / f);
   }
   }
+  // Above the rounding error of g0, so that the first fit is exactly zero.
+  if (pen_code != 3) lmax *= 1.0 + 1e-12;
   std::vector<double> lams;
   if (lambda.size()) {
     for (int l = 0; l < lambda.size(); ++l) lams.push_back(lambda(l));

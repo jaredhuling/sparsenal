@@ -138,12 +138,28 @@ test_that("Newton cache overflow and rebuild give the same path", {
   f_tiny <- t66_with_env(c(SSNAL_GROUP_NEWTON_CACHE_MAX = "50"), fit())
   expect_equal(sum(f_tiny$diagnostics$group_newton_cache_hit), 0)
   t66_compare(f_on, f_tiny)
-  # a budget of 20 columns: on this path the cache is rebuilt from the active
-  # groups once (and bypassed once they alone exceed it)
+  # a budget of 20 columns, bypassed once the active groups alone exceed it
   f_small <- t66_with_env(c(SSNAL_GROUP_NEWTON_CACHE_MAX = as.character(80 * 20 + 20^2)), fit())
-  if (reference_blas()) expect_gt(sum(f_small$diagnostics$group_newton_cache_rebuilt), 0)   # depends on rounding
   t66_compare(f_on, f_small)
   expect_identical(f_on$diagnostics$certified, f_small$diagnostics$certified)
+  # Strongly correlated blocks, on which the active groups change often: with a
+  # budget of 80 columns the cache is rebuilt from the active groups. The
+  # number of rebuilds depends on rounding, so it is summed over data sets.
+  rebuilt <- 0
+  for (s in 1:4) {
+    set.seed(20261228 + s)
+    f <- matrix(rnorm(80 * 10), 80)
+    x <- sqrt(0.95) * f[, rep(rep(1:10, each = 4), length.out = 600)] + sqrt(0.05) * matrix(rnorm(80 * 600), 80)
+    b <- numeric(600); b[sample(600, 40)] <- rnorm(40)
+    y <- drop(x %*% b) + rnorm(80)
+    fit <- function() sparsenal(x, y, penalty = "group", groups = rep(1:150, each = 4), nlambda = 30)
+    on <- fit()
+    small <- t66_with_env(c(SSNAL_GROUP_NEWTON_CACHE_MAX = as.character(80 * 80 + 80^2)), fit())
+    rebuilt <- rebuilt + sum(small$diagnostics$group_newton_cache_rebuilt)
+    expect_true(all(on$certified) && all(small$certified))
+    expect_equal(small$objective, on$objective, tolerance = 1e-6)
+  }
+  expect_gt(rebuilt, 0)
 })
 
 test_that("latent (overlapping) groups agree with the off switches", {

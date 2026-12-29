@@ -1,5 +1,6 @@
 // [[Rcpp::depends(RcppEigen)]]
 // Entry points used by the tests only.
+#include "apple_products.h"
 #include <RcppEigen.h>
 #include "chol_update.h"
 #include "penalty_lasso.h"

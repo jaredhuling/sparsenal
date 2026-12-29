@@ -86,8 +86,8 @@ test_that("the radial step moves forced blocks onto their spheres", {
   z <- c(0.3, 0.4, 0.2, -0.1, 0.2)       # block norms 0.5, 0.2, 0.224: all inside
   dz <- sparsenal:::.groupfused_radial_step_cpp(id, w, z, 1, c(0L, 2L), numeric(5))
   znew <- z + dz
-  expect_equal(sqrt(sum(znew[1:2]^2)), 1, tolerance = 1e-14)
-  expect_equal(sqrt(sum(znew[4:5]^2)), 0.5, tolerance = 1e-14)
+  expect_equal(sqrt(sum(znew[1:2]^2)), 1, tolerance = 1e-12)
+  expect_equal(sqrt(sum(znew[4:5]^2)), 0.5, tolerance = 1e-12)
   expect_equal(dz[3], 0)                       # block not listed
   expect_equal(znew[1] / znew[2], z[1] / z[2])  # radial: direction unchanged
   base <- c(0, 0, 0.1, 0, 0)

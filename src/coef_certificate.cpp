@@ -6,6 +6,7 @@
 // coordinates and returns it with `gap` (relative model gap per point),
 // `polished`, and the refined coefficients, residuals and (SSL) theta.
 #define SPARSENAL_DEFINE_COEF
+#include "apple_products.h"
 #include "sparsenal_types.h"
 #include "sparse_design.h"
 #include "coef_certificate.h"

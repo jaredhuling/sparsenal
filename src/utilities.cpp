@@ -1,5 +1,6 @@
 // [[Rcpp::depends(RcppEigen)]]
 // Smaller routines.
+#include "apple_products.h"
 #include <RcppEigen.h>
 #include <R_ext/Rdynload.h>
 #include "ssnal_engine_groupfused.h"
@@ -2359,3 +2360,19 @@ Rcpp::List cv_thread_batch_cpp(Rcpp::List jobs, int threads) {
 // The routines are called only through their registered symbols.
 // [[Rcpp::init]]
 void sparsenal_force_symbols(DllInfo* dll) { R_forceSymbols(dll, TRUE); }
+
+// Whether large dense products use Apple's Accelerate library
+// (apple_products.h). `on` changes it for this session; NA only asks.
+// Returns the setting before the call, and NA where the library is not used.
+// [[Rcpp::export]]
+Rcpp::LogicalVector apple_products_cpp(Rcpp::LogicalVector on) {
+#if defined(__APPLE__) && defined(__aarch64__)
+  sparsenal::apple::Library& lib = sparsenal::apple::library();
+  if (!lib.found) return Rcpp::LogicalVector::create(NA_LOGICAL);
+  const bool before = lib.on;
+  if (on.size() == 1 && on[0] != NA_LOGICAL) lib.on = on[0] != 0;
+  return Rcpp::LogicalVector::create(before);
+#else
+  return Rcpp::LogicalVector::create(NA_LOGICAL);
+#endif
+}

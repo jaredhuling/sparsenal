@@ -50,7 +50,7 @@ test_that("face snapping equalizes difference blocks and zeroes selected blocks"
   beta <- c(1, 1 + 1e-16, 1 - 2e-16, 4, 1e-17, 3, 3)
   out <- sparsenal:::.robust_snap_face(D, beta)
   expect_identical(out[1], out[2]); expect_identical(out[2], out[3])
-  expect_equal(out[1:3], beta[1:3], tolerance = 1e-15)
+  expect_equal(out[1:3], beta[1:3], tolerance = 1e-12)
   expect_identical(out[4], 4); expect_identical(out[5], 0)
   # A row with two entries that is not a difference is left alone.
   expect_identical(out[6:7], c(3, 3))

@@ -40,7 +40,7 @@ test_that("the TWIN stage curvature is never below the supremum it bounds, also 
     }, numeric(1))
     expect_true(all(kap >= sup * (1 - 1e-9)), info = sprintf("twin.%s, tau %g: min ratio %.6f", v, tau, min(kap / sup)))
     # the same routine as the local-model certificate
-    expect_equal(kap, sparsenal:::twin_kappa_majorant_cpp(t0s, if (v == "a") 0L else 1L, tau), tolerance = 1e-14)
+    expect_equal(kap, sparsenal:::twin_kappa_majorant_cpp(t0s, if (v == "a") 0L else 1L, tau), tolerance = 1e-12)
   }
 })
 

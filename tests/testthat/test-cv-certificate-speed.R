@@ -68,13 +68,17 @@ test_that("the carried G_UU factor repairs by drops and appends and matches a fr
 })
 
 test_that("a repaired factor that misses rounding level is redone with a fresh one", {
-  dd <- uu_design(p = 120, dup = TRUE)
-  d <- uu_scaled(dd$x, dd$y)
-  w <- uu_walk(d, nl = 60, seed = 20261119)
-  on <- uu_cert(d, w$lambda, w$B, w$kkt, cache = TRUE, polish = FALSE)
-  off <- uu_cert(d, w$lambda, w$B, w$kkt, cache = FALSE, polish = FALSE)
-  if (reference_blas()) expect_gt(on$uu_factor[["retries"]], 0)   # depends on rounding
-  uu_same(on, off, gap_tol = 1e-3)              # nearly collinear columns: the gap is less accurate
+  retries <- 0
+  for (s in c(0, 2, 9)) {
+    dd <- uu_design(p = 120, dup = TRUE, seed = 20261114 + s)
+    d <- uu_scaled(dd$x, dd$y)
+    w <- uu_walk(d, nl = 60, seed = 20261119 + s)
+    on <- uu_cert(d, w$lambda, w$B, w$kkt, cache = TRUE, polish = FALSE)
+    off <- uu_cert(d, w$lambda, w$B, w$kkt, cache = FALSE, polish = FALSE)
+    retries <- retries + on$uu_factor[["retries"]]
+    uu_same(on, off, gap_tol = 1e-3)            # nearly collinear columns: the gap is less accurate
+  }
+  expect_gt(retries, 0)                         # about 10 per data set; the count depends on rounding
 })
 
 test_that("MCP and group MCP fits certify identically with and without the carried factor", {

@@ -1,5 +1,6 @@
 // [[Rcpp::depends(RcppEigen)]]
 // Paths for combined and overlapping penalties.
+#include "apple_products.h"
 #include <RcppEigen.h>
 #include "cox_structured.h"
 #include "gaussian_profile_loss.h"

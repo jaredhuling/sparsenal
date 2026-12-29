@@ -1,6 +1,7 @@
 // [[Rcpp::depends(RcppEigen)]]
 // Paths for the group penalties.
 #define SPARSENAL_DEFINE_GROUP
+#include "apple_products.h"
 #include <RcppEigen.h>
 #include "ssnal_engine_sgl.h"
 #include "adaptive_sieving_sgl.h"

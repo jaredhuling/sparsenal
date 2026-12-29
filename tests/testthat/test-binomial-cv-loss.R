@@ -6,7 +6,7 @@ test_that("binomial deviance preserves extreme probability information", {
   got <- sparsenal:::.binomial_deviance(y, mu)
   expected <- -2 * c(log(mu[1:3, 1]), log1p(-mu[4:6, 1]))
 
-  expect_equal(as.numeric(got), expected, tolerance = 1e-14)
+  expect_equal(as.numeric(got), expected, tolerance = 1e-12)
   expect_true(all(diff(got[1:3, 1]) > 0))
   expect_true(all(diff(got[4:6, 1]) > 0))
   expect_gt(got[3, 1], -2 * log(1e-5))

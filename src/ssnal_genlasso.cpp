@@ -4,6 +4,7 @@
 // [[Rcpp::depends(RcppEigen)]]
 // Large solvers that several files use are compiled here only.
 #define SPARSENAL_DEFINE_GENLASSO
+#include "apple_products.h"
 #include <RcppEigen.h>
 #include "ssnal_engine_genlasso.h"
 #include "adaptive_sieving_genlasso.h"

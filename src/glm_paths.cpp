@@ -1,5 +1,6 @@
 // [[Rcpp::depends(RcppEigen)]]
 // Paths for the penalties on single coefficients with a generalized linear model.
+#include "apple_products.h"
 #include <RcppEigen.h>
 #include "sparsenal_types.h"
 #include "coordinate_paths.h"

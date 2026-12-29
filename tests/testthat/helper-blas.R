@@ -5,7 +5,12 @@
 # 1e-9 (relative to the largest value when that exceeds one), and everything
 # else, including attributes, types and missing values, is still compared
 # exactly (functions by their arguments and body, environments by content).
-reference_blas <- function() grepl("libRblas", extSoftVersion()[["BLAS"]], fixed = TRUE)
+# The package's own use of Apple's library (apple_products.h) counts as one.
+# Exact comparisons are a check during development; on CRAN all of them allow
+# for rounding.
+reference_blas <- function()
+  identical(Sys.getenv("NOT_CRAN"), "true") && !isTRUE(sparsenal:::apple_products_cpp(NA)) &&
+    grepl("libRblas", extSoftVersion()[["BLAS"]], fixed = TRUE)
 
 same_to_rounding <- function(a, b, tolerance = 1e-9) {
   if (identical(a, b)) return(TRUE)

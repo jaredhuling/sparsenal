@@ -1,5 +1,6 @@
 // [[Rcpp::depends(RcppEigen)]]
 // Paths with the Huber loss.
+#include "apple_products.h"
 #include <RcppEigen.h>
 #include "huber_reduced.h"
 #include "huber_path.h"

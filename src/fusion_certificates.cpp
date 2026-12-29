@@ -1,6 +1,7 @@
 // [[Rcpp::depends(RcppEigen)]]
 // Certificates and refinement for the fusion penalties.
 #define SPARSENAL_DEFINE_POLISH
+#include "apple_products.h"
 #include <RcppEigen.h>
 #include "genlasso_polish.h"
 #include "genlasso_dual_bvls.h"
@@ -285,6 +286,24 @@ Rcpp::List abs_col_stats_cpp(const Eigen::Map<Eigen::MatrixXd> x, const Eigen::M
     cs(j) = a; aty(j) = b;
   }
   return Rcpp::List::create(Rcpp::_["colsum"] = cs, Rcpp::_["aty"] = aty);
+}
+
+// x B for a dense or a sparse B, and x'B. R's own product uses the BLAS that R
+// was built with, which is slow for large x in a standard installation.
+// [[Rcpp::export]]
+Eigen::MatrixXd dense_product_cpp(const Eigen::Map<Eigen::MatrixXd> x, const Eigen::Map<Eigen::MatrixXd> B, bool transpose) {
+  if (B.rows() != (transpose ? x.rows() : x.cols())) Rcpp::stop("dense_product_cpp: dimension mismatch");
+  if (transpose) return x.transpose() * B;
+  return x * B;
+}
+
+// [[Rcpp::export]]
+Eigen::MatrixXd dense_sparse_product_cpp(const Eigen::Map<Eigen::MatrixXd> x, const Eigen::Map<Eigen::SparseMatrix<double>> B) {
+  if (B.rows() != x.cols()) Rcpp::stop("dense_sparse_product_cpp: dimension mismatch");
+  Eigen::MatrixXd out = Eigen::MatrixXd::Zero(x.rows(), B.cols());
+  for (int j = 0; j < B.cols(); ++j)
+    for (Eigen::Map<Eigen::SparseMatrix<double>>::InnerIterator it(B, j); it; ++it) out.col(j) += it.value() * x.col(it.row());
+  return out;
 }
 
 // Residuals R = y - x B and scores V = x'R of a whole path of coefficient

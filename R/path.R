@@ -358,13 +358,16 @@ lambda_max_sgl <- function(A, b, groups, w, alpha) {
 #' @param alpha mixing in `[0, 1]`.
 #' @keywords internal
 .lambda_max_sgl_from_grad <- function(Atb, groups, w, alpha) {
-  if (alpha >= 1) return(max(abs(Atb)))
+  # Above the rounding error of the thresholds, so that the fit at this lambda
+  # is exactly zero.
+  up <- 1 + 1e-12
+  if (alpha >= 1) return(max(abs(Atb)) * up)
   # Partition once, preserving the original summation order within groups.
   blocks <- split(Atb, factor(groups, levels = seq_along(w) - 1L))
   if (alpha <= 0)
-    return(max(sqrt(vapply(blocks, function(s) sum(s^2), 0)) / w))
+    return(max(sqrt(vapply(blocks, function(s) sum(s^2), 0)) / w) * up)
   best <- 0
   for (i in seq_along(w))
     best <- .sgl_update_max(blocks[[i]], w[i], alpha, best)
-  best
+  best * up
 }

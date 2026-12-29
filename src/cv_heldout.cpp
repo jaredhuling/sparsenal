@@ -17,6 +17,7 @@
 // a fused multiply-add (whatever its floating-point contraction setting).
 
 #define USE_FC_LEN_T
+#include "apple_products.h"
 #include <Rcpp.h>
 #include <R_ext/BLAS.h>
 #ifndef FCONE

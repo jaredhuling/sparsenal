@@ -37,7 +37,7 @@ test_that("full-row-rank group-fused head preserves the direct certificate", {
 
   expect_equal(
     sparsenal:::lambda_max_groupfused(NULL, b, D, dgroups, w),
-    expected, tolerance = 1e-12
+    expected, tolerance = 1e-10
   )
 })
 

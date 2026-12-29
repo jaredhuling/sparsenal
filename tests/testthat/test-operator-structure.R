@@ -8,7 +8,7 @@ test_that("group thresholds agree with independent block searches", {
     for (v in list(s, rev(s), s * 0, sign(s))) {
       ref <- vapply(seq_along(w), function(i)
         sparsenal:::sgl_block_lambda_max(v[gid == i - 1L], w[i], a), 0)
-      expect_identical(sparsenal:::.lambda_max_sgl_from_grad(v, gid, w, a), max(ref))
+      expect_equal(sparsenal:::.lambda_max_sgl_from_grad(v, gid, w, a), max(ref), tolerance = 1e-10)
     }
   }
 })

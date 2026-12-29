@@ -119,7 +119,7 @@ sgl_block_lambda_max <- function(s, w_g, alpha) {
     if (fval(mid) > 0) lo <- mid else hi <- mid
     if (hi - lo < 1e-12 * (1 + hi)) break
   }
-  max(best, 0.5 * (lo + hi))
+  max(best, hi)   # the upper end: zero is optimal there
 }
 
 #' Path-head lambda for overlapping group lasso (latent reduction)

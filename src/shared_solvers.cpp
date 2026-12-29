@@ -8,6 +8,7 @@
 #define SPARSENAL_DEFINE_NEWTON
 #define SPARSENAL_DEFINE_ENGINES
 #define SPARSENAL_DEFINE_GLM_ENGINES
+#include "apple_products.h"
 #include "freeset_solve.h"
 #include "genlasso_graph_newton.h"
 #include "genlasso_graph_pcg.h"

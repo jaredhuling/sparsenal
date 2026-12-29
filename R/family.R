@@ -1107,7 +1107,7 @@ NULL
     # gamma == 0: base point = (GL)M fit over span{[intercept,] X %*% null(D)}.
     N <- .sparse_null_basis(Ds)
     # x = NULL (denoising, A = I): the unpenalized directions are null(D) itself.
-    XN <- if (is.null(N) || ncol(N) == 0) NULL else if (is.null(x)) N else x %*% N
+    XN <- if (is.null(N) || ncol(N) == 0) NULL else if (is.null(x)) N else .dense_mult(x, N)
     Z <- cbind(one, XN)
     if (!is.null(Z)) Z <- as.matrix(Z)
     # zcol: the source of each column of Z, 0 for the intercept and k for
@@ -1157,7 +1157,7 @@ NULL
   lim <- which(is.nan(score))
   if (length(lim) && fam$family %in% c("poisson", "binomial"))
     score[lim] <- (weights * me * if (fam$family == "poisson") 1 else ifelse(y == 0, 1, -1))[lim]
-  g <- if (is.null(x)) as.numeric(score) else as.numeric(crossprod(x, score))   # raw, no 1/n
+  g <- if (is.null(x)) as.numeric(score) else as.numeric(.dense_crossprod(x, score))   # raw, no 1/n
   # A fitted mean on the boundary of its range (a zero mean under
   # poisson("identity"), a mean of 1 under binomial("log")) keeps a nonzero
   # score, balanced by the constraint. The part of g along null(D) is that

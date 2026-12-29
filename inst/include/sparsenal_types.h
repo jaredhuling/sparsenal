@@ -1,7 +1,7 @@
 #ifndef SPARSENAL_TYPES_H
 #define SPARSENAL_TYPES_H
 
-#include <RcppEigen.h>
+#include "apple_products.h"
 #include "solver_diagnostics.h"
 #include <cstdlib>
 #include <cstring>

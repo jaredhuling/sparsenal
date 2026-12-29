@@ -97,6 +97,14 @@ abs_col_stats_cpp <- function(x, y) {
     .Call(`_sparsenal_abs_col_stats_cpp`, x, y)
 }
 
+dense_product_cpp <- function(x, B, transpose) {
+    .Call(`_sparsenal_dense_product_cpp`, x, B, transpose)
+}
+
+dense_sparse_product_cpp <- function(x, B) {
+    .Call(`_sparsenal_dense_sparse_product_cpp`, x, B)
+}
+
 path_residual_score_cpp <- function(x, y, B) {
     .Call(`_sparsenal_path_residual_score_cpp`, x, y, B)
 }
@@ -667,5 +675,9 @@ cv_thread_entries_cpp <- function() {
 
 cv_thread_batch_cpp <- function(jobs, threads) {
     .Call(`_sparsenal_cv_thread_batch_cpp`, jobs, threads)
+}
+
+apple_products_cpp <- function(on) {
+    .Call(`_sparsenal_apple_products_cpp`, on)
 }
 

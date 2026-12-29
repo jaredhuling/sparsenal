@@ -1,6 +1,7 @@
 // [[Rcpp::depends(RcppEigen)]]
 // Paths for the fusion penalties with a generalized linear model.
 #define SPARSENAL_DEFINE_GLM_GENLASSO
+#include "apple_products.h"
 #include <RcppEigen.h>
 #include "glm_prof.h"
 #include "glm_genlasso_solve.h"

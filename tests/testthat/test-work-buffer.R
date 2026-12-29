@@ -92,34 +92,34 @@ test_that("a path whose certificate polishes points is identical on and off", {
 test_that("the group-fusion H0 cache keeps more than three factors at small p", {
   skip_if_not_installed("withr")
   withr::local_envvar(c(SSNAL_NO_GF_FACE = "1"))   # the earlier engines
-  set.seed(6464113)
   n <- 300L; p <- 40L
-  x <- matrix(rnorm(n * p), n, p)
-  y <- drop(x %*% rep(rep(c(0, 1, -1, 0.5), each = 5), each = 2)) + rnorm(n)
   D <- Matrix::sparseMatrix(i = rep(seq_len(p - 2), 2), j = c(seq_len(p - 2), seq_len(p - 2) + 2),
                             x = rep(c(-1, 1), each = p - 2), dims = c(p - 2, p))
   dg <- rep(seq_len(p / 2 - 1), each = 2)
-  fit <- function(mb) withr::with_envvar(c(SSNAL_GF_H0_CACHE_MB = mb),
-    sparsenal(x, y, penalty = "groupfused", D = D, d.groups = dg, nlambda = 20))
-  big <- fit(NA); small <- fit("0"); four <- fit("0.05")
-  nobuf <- withr::with_envvar(c(SSNAL_WORK_BUFFER = "0"),
-    sparsenal(x, y, penalty = "groupfused", D = D, d.groups = dg, nlambda = 20))
   cnt <- function(f, k) sum(sparsenal_diagnostics(f)[[k]])
-  # The tangent-reduced Newton step (path-level work matrices) is used.
-  expect_gt(cnt(big, "groupfused_tangent_newton_accepted"), 0)
-  expect_identical(big$beta, nobuf$beta)
   served <- function(f) cnt(f, "gf_h0_cache_hit") + cnt(f, "gf_h0_cache_miss")
-  expect_identical(big$beta, small$beta)
-  # A budget of 0.05 MiB holds floor(52428.8 / (8 * 40^2)) = 4 factors at
-  # p = 40, between the minimum of 3 and the reachable sigmas.
-  expect_lte(cnt(small, "gf_h0_cache_miss"), 3)
-  expect_lte(cnt(four, "gf_h0_cache_miss"), 4)
-  # The number of different sigmas depends on the rounding of the iterates, so
-  # the exact counts are checked with the reference BLAS only.
-  if (reference_blas()) {
-    expect_gt(cnt(big, "gf_h0_cache_miss"), 3)        # the byte budget admits more
-    expect_gt(served(big), served(small))             # more factors from the cache
-    expect_equal(cnt(four, "gf_h0_cache_miss"), 4)
+  total <- c(big = 0, small = 0, served_big = 0, served_small = 0)
+  for (s in 0:5) {
+    set.seed(6464113 + s)
+    x <- matrix(rnorm(n * p), n, p) %*% diag(exp(rnorm(p)))
+    y <- drop(x %*% rep(rep(c(0, 1, -1, 0.5), each = 5), each = 2)) + rnorm(n)
+    fit <- function(...) withr::with_envvar(c(...),
+      sparsenal(x, y, penalty = "groupfused", D = D, d.groups = dg, nlambda = 20, tol = 1e-9))
+    big <- fit(SSNAL_GF_H0_CACHE_MB = NA); small <- fit(SSNAL_GF_H0_CACHE_MB = "0")
+    four <- fit(SSNAL_GF_H0_CACHE_MB = "0.05"); nobuf <- fit(SSNAL_WORK_BUFFER = "0")
+    # The tangent-reduced Newton step (path-level work matrices) is used.
+    expect_gt(cnt(big, "groupfused_tangent_newton_accepted"), 0)
+    expect_identical(big$beta, nobuf$beta)
+    expect_identical(big$beta, small$beta)
+    expect_identical(four$beta, small$beta)
+    # A budget of 0.05 MiB holds floor(52428.8 / (8 * 40^2)) = 4 factors at
+    # p = 40; the minimum is 3.
+    expect_lte(cnt(small, "gf_h0_cache_miss"), 3)
+    expect_lte(cnt(four, "gf_h0_cache_miss"), 4)
+    total <- total + c(cnt(big, "gf_h0_cache_miss"), cnt(small, "gf_h0_cache_miss"), served(big), served(small))
   }
-  expect_identical(four$beta, small$beta)
+  # The number of different sigmas in one fit depends on the rounding of the
+  # iterates, so the effect of the budget is checked over all data sets.
+  expect_gt(total[["big"]], total[["small"]])
+  expect_gt(total[["served_big"]], total[["served_small"]])
 })

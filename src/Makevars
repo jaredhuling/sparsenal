@@ -22,6 +22,7 @@ SPARSENAL_HEADERS = \
     ../inst/include/adaptive_sieving_glm_genlasso.h \
     ../inst/include/adaptive_sieving_sgl.h \
     ../inst/include/alloc_release.h \
+    ../inst/include/apple_products.h \
     ../inst/include/chol_update.h \
     ../inst/include/centered_sparse_gram.h \
     ../inst/include/column_products.h \

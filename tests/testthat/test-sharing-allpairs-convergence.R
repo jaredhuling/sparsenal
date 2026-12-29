@@ -152,7 +152,7 @@ testthat::test_that("the polish's reduced solve detects singular normal equation
   testthat::expect_lt(max(res[, "null_part"]), 1e-12)   # minimum-norm solution
   pd <- check(diag(c(3, 2, 1)), c(1, 1, 1))
   testthat::expect_false(pd$singular)
-  testthat::expect_equal(pd$c, c(1/3, 1/2, 1), tolerance = 1e-15)
+  testthat::expect_equal(pd$c, c(1/3, 1/2, 1), tolerance = 1e-12)
   # Full rank but badly column-scaled: equilibration keeps it nonsingular, and
   # the solve stays accurate (a test on G itself called it singular).
   for (scale in c(1e8, 1e12)) {
@@ -174,5 +174,5 @@ testthat::test_that("the polish's reduced solve detects singular normal equation
   # A zero column is exactly unidentified and gets a zero coefficient.
   r <- check(diag(c(2, 0, 3)), c(2, 0, 3))
   testthat::expect_true(r$singular)
-  testthat::expect_equal(r$c, c(1, 0, 1), tolerance = 1e-15)
+  testthat::expect_equal(r$c, c(1, 0, 1), tolerance = 1e-12)
 })

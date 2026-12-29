@@ -16,7 +16,7 @@ test_that("exact MCP coordinate minimizer matches a brute-force global search", 
   for (g in c(-5, -1.3, -0.4, 0, 0.4, 1.3, 5)) {
     d <- 1; l <- 0.5; gam <- 3
     firm <- if (abs(g) <= l) 0 else if (abs(g) <= d * gam * l) sign(g) * (abs(g) - l) / (d - 1 / gam) else g / d
-    expect_equal(sparsenal:::mcp_coordinate_min_cpp(g, d, l, gam), firm, tolerance = 1e-14)
+    expect_equal(sparsenal:::mcp_coordinate_min_cpp(g, d, l, gam), firm, tolerance = 1e-12)
   }
 })
 

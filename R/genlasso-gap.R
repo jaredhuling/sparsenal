@@ -173,9 +173,9 @@
       out$ANmul <- function(d) emb(as.numeric(RN %*% d))
       out$projAN <- function(r) emb(qr.fitted(out$qrAN, qt1(r)))
     } else {
-      out$AN <- if (is.null(x)) st$A(out$Nmat) else as.matrix(x %*% out$Nmat)
+      out$AN <- if (is.null(x)) st$A(out$Nmat) else .dense_mult(x, out$Nmat)
       out$qrAN <- qr(out$AN)
-      out$AtAN <- if (is.null(x)) st$At(out$AN) else as.matrix(Matrix::crossprod(x, out$AN))   # A'A N
+      out$AtAN <- if (is.null(x)) st$At(out$AN) else .dense_crossprod(x, out$AN)   # A'A N
     }
     if (is.null(out$component_N)) out$qrN <- qr(out$Nmat)
   }
@@ -197,9 +197,25 @@
 # they use.
 .gl_diag_op <- function(sw) function(v) sw * v
 .gl_diag_corr <- function(sw) function(e) e / sw
-.gl_mat_op <- function(x) function(beta) as.numeric(x %*% beta)
-.gl_mat_top <- function(x) if (is.matrix(x)) function(r) as.numeric(crossprod(x, r)) else
-  function(r) as.numeric(Matrix::crossprod(x, r))
+.gl_mat_op <- function(x) function(beta) as.numeric(.dense_mult(x, beta))
+.gl_mat_top <- function(x) function(r) as.numeric(.dense_crossprod(x, r))
+
+# x %*% B and crossprod(x, B) as a base matrix. A dense double x uses the
+# compiled products, for a dense or a dgCMatrix B; other types use Matrix.
+.dense_mult <- function(x, B) {
+  if (is.matrix(x) && is.double(x)) {
+    if (inherits(B, "dgCMatrix")) return(dense_sparse_product_cpp(x, B))
+    if (is.numeric(B)) { B <- as.matrix(B); storage.mode(B) <- "double"; return(dense_product_cpp(x, B, FALSE)) }
+  }
+  as.matrix(x %*% B)
+}
+.dense_crossprod <- function(x, B) {
+  if (is.matrix(x) && is.double(x) && is.numeric(B)) {
+    B <- as.matrix(B); storage.mode(B) <- "double"
+    return(dense_product_cpp(x, B, TRUE))
+  }
+  as.matrix(Matrix::crossprod(x, B))
+}
 
 # The factorization of a design x (n x p), on first use; NULL when it is not
 # formed (n p > 2e7). Column-pivoted LAPACK QR, x[, piv] = Q R. q = A h with

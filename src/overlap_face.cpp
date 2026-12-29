@@ -3,6 +3,7 @@
 #endif
 // [[Rcpp::depends(RcppEigen)]]
 #define SPARSENAL_DEFINE_OVERLAP
+#include "apple_products.h"
 #include <RcppEigen.h>
 #include "overlap_face.h"
 #include "groupfused_mcp.h"
