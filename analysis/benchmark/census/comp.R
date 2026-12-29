@@ -302,6 +302,20 @@ comp_for <- function(penalty, famkey, route) {
   unique(out)
 }
 
+## fusednet: (1/2n) RSS + lambda1 ||b||_1 + lambda2 sum |b_{j+1} - b_j| for
+## ordered predictors, so lambda1 = 0 and lambda2 = lambda / n for the sum loss of the
+## scaling designs; without predictors, flsa() solves each lambda exactly.
+## Stopping (fusednet 0.2.1, ?fusednet): thresh (default 1e-7) and maxit
+## (default 1e5); early.stop = FALSE keeps the whole lambda grid. The version
+## that CRAN provides for Macs calls dgemm, dgemv and dsyrk of Apple's
+## Accelerate library (nm -mu fusednet.so); elsewhere it uses the BLAS of R.
+COMP$fusednet <- list(
+  fit = function(ctx, lam, s) if (is.null(ctx$x)) sapply(lam, function(l) fusednet::flsa(ctx$y, 0, l)) else
+    fusednet::fusednet(ctx$x, ctx$y, lambda1 = numeric(length(lam)), lambda2 = lam / nrow(ctx$x), intercept = FALSE,
+                       early.stop = FALSE, thresh = s$thresh %||% 1e-7, maxit = s$maxit %||% 1e5),
+  cf = function(f, ctx) { b <- if (is.null(ctx$x)) f else as.matrix(f$beta); list(a0 = numeric(ncol(b)), beta = b) },
+  ladder = .lad(list(label = "thresh = 1e-07 (default)", thresh = 1e-7, maxit = 1e5), "thresh", 8:11, list(maxit = 1e7)))
+
 ## ------------------------------------------------- benchmark comparator set
 # The comparators of the speed benchmark :
 # one entry per penalty and family, read by census.R (lasso cells), by
@@ -316,7 +330,7 @@ BENCH_COMPARATORS <- list(
   lasso_poisson  = c("glmnet", "adelie", "ncvreg"),
   group_gaussian = c("grpreg", "adelie", "sparsegl", "gglasso"),
   mcp_gaussian = "ncvreg", mcp_binomial = "ncvreg",
-  fused_gaussian = "genlasso", fusedreg_gaussian = "genlasso",
+  fused_gaussian = c("genlasso", "fusednet"), fusedreg_gaussian = c("genlasso", "fusednet"),
   huber_lasso_huber = "hqreg", huber_lasso_gaussian = "hqreg")
 BENCH_OMITTED <- data.frame(stringsAsFactors = FALSE,
   package = c("biglasso", "biglasso", "ncvreg", "gglasso"),

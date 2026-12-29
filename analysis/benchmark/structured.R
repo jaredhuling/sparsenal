@@ -14,13 +14,21 @@
 #     fit stopped after 900 s. Blocks go to output/overlap_n/, the merged table to
 #     vignettes/articles/results/benchmark/overlap_n.rds.
 #
+#   Rscript analysis/benchmark/structured.R --fused-n <pattern> <n> <p> <package>
+#   Rscript analysis/benchmark/structured.R --fused-n --merge
+#     the fused lasso as the size grows, for the patterns in fused_patterns: one
+#     package on one data set, stopped after 600 s. Blocks go to
+#     output/fused_n/, the merged table to
+#     vignettes/articles/results/benchmark/fused_n.rds. The list of runs:
+#     Rscript analysis/benchmark/structured.R --fused-n --list
+#
 # line_cox and overlap_direct_cox: a Cox model with the same penalties, no tied times.
 #
 # Run from the package root, one process, one thread, no other heavy job. Every
 # package gets the same data and the same 30 values of lambda, runs at its
 # default settings, and is scored by the excess of its objective over the
 # smallest objective found, relative to it. Median of 3 runs; one run when it
-# exceeds 10 s. The overlapping group problems use five data sets, and the wide one
+# exceeds 10 s. The image and the overlapping group problems use five data sets, and the wide one
 # with the direct penalty 20, because its times depend on the data: the table has the median time
 # over the data sets, its range (low, high) and the largest excess. A package is stopped after `cap` seconds (at its next interrupt
 # check). Blocks go to analysis/benchmark/output/structured/, the merged table
@@ -40,6 +48,8 @@
 # group lasso: correlated columns with mean square one. Group MCP is not convex, so its excess can also be the
 # distance between two local solutions. Cox: no tied times, and centered
 # predictors with mean square one.
+# Times are without Apple's Accelerate library, which only Macs have; accelerate.R measures the gain from it.
+Sys.setenv(SPARSENAL_ACCELERATE = "0")
 suppressPackageStartupMessages({ library(sparsenal); library(Matrix) })
 source(file.path("analysis", "_common.R"))
 args <- commandArgs(trailingOnly = TRUE)
@@ -94,6 +104,55 @@ survival_times <- function(n, p) {
   list(type = "cox", x = x, y = cbind(time = pmin(t0, cens), status = as.numeric(t0 <= cens)), family = "cox",
        ratio = if (n >= p) 0.01 else 0.1)
 }
+# ---- fused lasso patterns for --fused-n: 20 regions of equal coefficients (or means), about as large as each other ----
+tree_edges <- function(p) cbind(2:p %/% 2, 2:p)                 # binary tree
+map_edges <- function(p) {                                      # random locations, joined to their five nearest neighbors
+  z <- matrix(runif(2 * p), p); z <- z[order(z[, 1]), ]
+  nb <- t(vapply(seq_len(p), function(i) order((z[, 1] - z[i, 1])^2 + (z[, 2] - z[i, 2])^2)[2:6], numeric(5)))
+  E <- cbind(rep(seq_len(p), 5), c(nb)); E <- unique(cbind(pmin(E[, 1], E[, 2]), pmax(E[, 1], E[, 2])))
+  list(edges = E, place = z)
+}
+pattern <- function(kind, p) {
+  if (kind == "line") return(list(region = cut(seq_len(p), 20, labels = FALSE)))
+  if (kind == "tree") {                                         # the subtrees below 16 nodes, and the nodes above them
+    top <- vapply(seq_len(p), function(i) { while (i > 31) i <- i %/% 2; if (i < 16) 17 else i - 15 }, 0)
+    return(list(edges = tree_edges(p), region = top))
+  }
+  if (kind == "grid") {
+    k <- round(sqrt(p)); stopifnot(k^2 == p); part <- function(m) cut(seq_len(k), m, labels = FALSE)
+    return(list(edges = grid_edges(k), region = c(outer(part(4), part(5), function(i, j) (j - 1) * 4 + i))))
+  }
+  m <- map_edges(p); center <- m$place[sample(p, 20), ]
+  list(edges = m$edges, region = max.col(-outer(m$place[, 1], center[, 1], "-")^2 - outer(m$place[, 2], center[, 2], "-")^2))
+}
+fused_regression <- function(kind, family) function(n, p) {
+  x <- factor_x(n, p); g <- pattern(kind, p); b <- rnorm(20)[g$region]
+  list(type = "fused", x = x, y = regress(x, b, family), D = if (kind == "line") fusion_matrix_1d(p) else graph_diff_matrix(g$edges, p),
+       edges = g$edges, family = family, ratio = if (n >= p) 0.01 else 0.05)
+}
+size_n <- c(1e3, 3e3, 1e4, 3e4, 1e5, 3e5)
+by_n <- function(n) data.frame(n = n, p = 400)
+by_p <- data.frame(n = 3000, p = c(100, 900, 1600, 2500))
+fused_patterns <- list(
+  line   = list(label = "Line, linear", make = fused_regression("line", "gaussian"), sizes = rbind(by_n(size_n), by_p), use = c("genlasso", "fusednet")),
+  tree   = list(label = "Tree, linear", make = fused_regression("tree", "gaussian"), sizes = rbind(by_n(size_n), by_p), use = "genlasso"),
+  grid   = list(label = "Grid, linear", make = fused_regression("grid", "gaussian"), sizes = rbind(by_n(size_n), by_p), use = "genlasso"),
+  map    = list(label = "Map, linear", make = fused_regression("map", "gaussian"), sizes = rbind(by_n(size_n), by_p), use = "genlasso"),
+  line_logistic = list(label = "Line, logistic", make = fused_regression("line", "binomial"), sizes = rbind(by_n(size_n[1:5]), by_p), use = "fusednet"),
+  grid_logistic = list(label = "Grid, logistic", make = fused_regression("grid", "binomial"), sizes = rbind(by_n(size_n[1:5]), by_p), use = character()),
+  line_cox = list(label = "Line, Cox", make = fused_regression("line", "cox"), sizes = rbind(by_n(size_n[1:5]), by_p), use = "fusednet"),
+  grid_cox = list(label = "Grid, Cox", make = fused_regression("grid", "cox"), sizes = rbind(by_n(size_n[1:5]), by_p), use = character()),
+  signal = list(label = "Signal", sizes = data.frame(n = c(size_n, 1e6)), use = c("genlasso", "fusednet", "flsa"), make = function(n, p)
+    list(type = "fused", signal = TRUE, y = 4 * steps20(n) + rnorm(n), D = fusion_matrix_1d(n), family = "gaussian", ratio = 1e-3)),
+  image  = list(label = "Image", sizes = data.frame(n = c(20, 30, 50, 70, 100, 200, 300)^2), use = c("genlasso", "flsa"), make = function(n, p) {
+    k <- round(sqrt(n))
+    list(type = "fused", side = k, y = as.numeric(outer(1:k, 1:k, function(i, j) 1.5 * (i > 0.5 * k) + (j > 0.62 * k))) + rnorm(n),
+         D = graph_diff_matrix(grid_edges(k), n), family = "gaussian", ratio = 1e-3) }),
+  trend  = list(label = "Linear trend", sizes = data.frame(n = c(300, 1e3, 3e3, 1e4)), use = "genlasso", make = function(n, p)
+    list(type = "fused", trend = TRUE, y = 2 * sin(seq_len(n) * 11 / n) + rnorm(n, sd = 0.5), D = trendfilter_matrix(n, 2), family = "gaussian",
+         ratio = 1e-3)))
+for (k in names(fused_patterns)) if (is.null(fused_patterns[[k]]$sizes$p)) fused_patterns[[k]]$sizes$p <- fused_patterns[[k]]$sizes$n
+
 problems <- list(
   line_tall     = list(label = "Fused lasso on a line", size = "n = 3,000, p = 500", make = function() line(3000, 500)),
   line_wide     = list(label = "Fused lasso on a line", size = "n = 200, p = 1,000", make = function() line(200, 1000)),
@@ -188,7 +247,7 @@ solvers <- list(
       intercept = FALSE, normalize = FALSE, maxfeat = ncol(d$x))$coefficients)), a0 = zero(lam)) }),
   flsa = list(can = function(d) !is.null(d$side) || isTRUE(d$signal), fit = function(d, lam) {
     b <- if (isTRUE(d$signal)) t(flsa::flsa(d$y, lambda2 = sort(lam)))[, rank(lam)] else
-      sapply(lam, function(l) as.numeric(flsa::flsa(matrix(d$y, d$side), lambda2 = l)))
+      t(matrix(flsa::flsa(matrix(d$y, d$side), lambda2 = sort(lam)), length(lam)))[, rank(lam)]   # one call for all lambdas
     list(beta = b, a0 = zero(lam)) }),
   vennLasso = list(can = function(d) d$type == "direct", fit = function(d, lam) {
     if (d$family == "cox") {
@@ -299,8 +358,23 @@ run_overlap_n <- function(family, n, dir, sets = 3L) {
   saveRDS(tab, file.path(dir, sprintf("%s_%d.rds", family, as.integer(n))))
   print(tab, digits = 3)
 }
+run_fused_n <- function(kind, n, p, solver, dir) {
+  file <- file.path(dir, sprintf("%s_%d_%d__%s.rds", kind, as.integer(n), as.integer(p), solver))
+  set.seed(make_seed("fused_n", kind, n, p)); d <- fused_patterns[[kind]]$make(n, p); lam <- lambda_grid(d)
+  row <- data.frame(pattern = kind, label = fused_patterns[[kind]]$label, n = n, p = p, solver = solver, seconds = NA_real_, finished = FALSE,
+                    message = "stopped", version = as.character(utils::packageVersion(solver)))
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+  saveRDS(list(row = row, objective = rep(NA_real_, K)), file)          # stays when the process is stopped from outside
+  fit <- function() suppressWarnings(solvers[[solver]]$fit(d, lam))
+  small <- d; if (!is.null(d$x)) { i <- seq_len(min(n, 500)); small$x <- d$x[i, ]; small$y <- if (is.matrix(d$y)) d$y[i, ] else d$y[i] }
+  if (!is.null(d$x)) try(suppressWarnings(solvers[[solver]]$fit(small, lam[1:2])), silent = TRUE) else loadNamespace(solver)   # load the package first
+  r <- timed(fit); ok <- !inherits(r$value, "failed")
+  row$seconds <- r$seconds; row$finished <- ok; row$message <- if (ok) "" else r$value$msg
+  saveRDS(list(row = row, objective = if (ok) objective(d, lam, r$value) else rep(NA_real_, K)), file)
+  print(row, digits = 3)
+}
 run_problem <- function(nm) {
-  sets <- if (quick || !grepl("^overlap", nm)) 1L else if (nm == "overlap_direct_wide") 20L else 5L
+  sets <- if (quick || !grepl("^overlap|^image", nm)) 1L else if (nm == "overlap_direct_wide") 20L else 5L
   each <- do.call(rbind, lapply(seq_len(sets), function(i) run_set(nm, i)))
   use <- unique(each$solver)
   over <- function(v, f) vapply(use, function(s) f(each[[v]][each$solver == s]), each[[v]][1])
@@ -313,7 +387,24 @@ run_problem <- function(nm) {
   saveRDS(tab, file.path(out_dir, paste0(nm, ".rds")))
   print(tab[, c("problem", "solver", "seconds", "low", "high", "excess", "finished", "message")], digits = 3)
 }
-if ("--overlap-n" %in% args) {
+if ("--fused-n" %in% args) {
+  dir <- file.path("analysis", "benchmark", "output", "fused_n"); cap <- 600
+  if ("--list" %in% args) {
+    for (k in names(fused_patterns)) for (i in seq_len(nrow(fused_patterns[[k]]$sizes))) for (s in c("sparsenal", fused_patterns[[k]]$use))
+      cat(k, format(as.numeric(fused_patterns[[k]]$sizes[i, c("n", "p")]), scientific = FALSE, trim = TRUE), s, "\n")
+  } else if ("--merge" %in% args) {
+    z <- lapply(list.files(dir, "[.]rds$", full.names = TRUE), readRDS)
+    tab <- do.call(rbind, lapply(z, `[[`, "row")); at <- paste(tab$pattern, tab$n, tab$p)
+    tab$excess <- NA_real_                                       # over the smallest objective at each lambda, relative to it
+    for (a in unique(at)) { i <- which(at == a); best <- do.call(pmin, c(lapply(z[i], `[[`, "objective"), na.rm = TRUE))
+      tab$excess[i] <- vapply(z[i], function(b) max((b$objective - best) / best), 0) }
+    tab <- tab[order(match(tab$pattern, names(fused_patterns)), tab$n, tab$p, tab$solver), ]; rownames(tab) <- NULL
+    write_results(list(table = tab, lambdas = K, cap = cap), "benchmark", "fused_n")
+    print(tab[c("pattern", "n", "p", "solver", "seconds", "excess", "finished")], digits = 3)
+  } else {
+    a <- args[args != "--fused-n"]; run_fused_n(match.arg(a[1], names(fused_patterns)), as.numeric(a[2]), as.numeric(a[3]), a[4], dir)
+  }
+} else if ("--overlap-n" %in% args) {
   dir <- file.path("analysis", "benchmark", "output", "overlap_n")
   if ("--merge" %in% args) {
     tab <- do.call(rbind, lapply(list.files(dir, "[.]rds$", full.names = TRUE), readRDS))

@@ -11,6 +11,8 @@
 # Output: analysis/benchmark/output/census/par/<id>.rds
 source(file.path("analysis", "benchmark", "census", "core.R"))
 source(file.path(CENSUS, "cells.R"))
+# Times are without Apple's Accelerate library, which only Macs have; accelerate.R measures the gain from it.
+Sys.setenv(SPARSENAL_ACCELERATE = "0")
 suppressPackageStartupMessages({ library(sparsenal); library(Matrix); library(glmnet) })
 args <- commandArgs(TRUE)
 argval <- function(k, default = NULL) { v <- sub(paste0("^--", k, "="), "", grep(paste0("^--", k, "="), args, value = TRUE)); if (length(v)) v else default }

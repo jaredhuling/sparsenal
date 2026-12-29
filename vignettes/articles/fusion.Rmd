@@ -693,7 +693,7 @@ ggplot(times, aes(seconds, solver, color = solver == "sparsenal", shape = excess
   geom_point(size = 2.6) +
   geom_text(aes(label = signif(seconds, 2)), hjust = -0.35, size = 3.4) +
   facet_wrap(~panel, ncol = 2, scales = "free_y") +
-  scale_x_log10(limits = c(0.01, 400), breaks = 10^(-2:2), labels = c("0.01", "0.1", "1", "10", "100")) +
+  scale_x_log10(limits = c(0.003, 400), breaks = 10^(-2:2), labels = c("0.01", "0.1", "1", "10", "100")) +
   scale_color_manual(values = c("grey45", colors[["lasso"]]), guide = "none") +
   scale_shape_manual(values = c(19, 21), guide = "none") +
   labs(x = "seconds", y = NULL) + plain
@@ -703,10 +703,10 @@ ggplot(times, aes(seconds, solver, color = solver == "sparsenal", shape = excess
 sec <- function(p, s) times$seconds[times$problem == p & times$solver == s]
 lines <- c("line_tall", "line_wide", "line_logistic", "line_cox")
 own <- sapply(lines, sec, s = "sparsenal"); fused <- sapply(lines, sec, s = "fusednet")
-stopifnot(sec("signal", "fusednet") < sec("signal", "sparsenal"), all(own < fused), sec("trend", "genlasso") < sec("trend", "sparsenal"))
+stopifnot(sec("signal", "fusednet") < sec("signal", "sparsenal"), all(own < fused), sec("trend", "genlasso") > 10 * sec("trend", "sparsenal"))
 ```
 
-For regression on a grid, sparsenal takes `r sec("grid", "sparsenal")` seconds and genlasso `r round(sec("grid", "genlasso"))`. Both sparsenal and fusednet are fast on a line. In the four regression problems, which are linear, logistic and Cox models, sparsenal takes `r min(own)` to `r max(own)` seconds and fusednet `r round(min(fused), 2)` to `r round(max(fused), 2)`. fusednet is faster for a long signal without predictors, and genlasso for the linear trend. The packages also differ in accuracy at their default settings, and quadrupen did not reach the smallest objective in two problems.
+For regression on a grid, sparsenal takes `r sec("grid", "sparsenal")` seconds and genlasso `r round(sec("grid", "genlasso"))`. Both sparsenal and fusednet are fast on a line. In the four regression problems, which are linear, logistic and Cox models, sparsenal takes `r min(own)` to `r max(own)` seconds and fusednet `r round(min(fused), 2)` to `r round(max(fused), 2)`. fusednet is faster for a long signal without predictors. For the linear trend, sparsenal takes `r sec("trend", "sparsenal")` seconds and genlasso `r round(sec("trend", "genlasso"), 2)`. The packages also differ in accuracy at their default settings, and quadrupen did not reach the smallest objective in two problems. The [benchmark article](benchmark.html) has times for trees, grids, maps, images and trends as the size of the data grows.
 
 ## Explicit forms {#forms}
 

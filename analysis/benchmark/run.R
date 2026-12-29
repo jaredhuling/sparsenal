@@ -37,6 +37,8 @@ source(file.path("analysis", "benchmark", "helpers.R"))
 # The comparator registry (fit, coefficient map, ladder and default of each
 # package) and the benchmark comparator set BENCH_COMPARATORS.
 source(file.path("analysis", "benchmark", "census", "comp.R"))
+# Times are without Apple's Accelerate library, which only Macs have; accelerate.R measures the gain from it.
+Sys.setenv(SPARSENAL_ACCELERATE = "0")
 suppressPackageStartupMessages({
   library(sparsenal)
   library(Matrix)
@@ -53,6 +55,7 @@ only <- sub("^--only=", "", grep("^--only=", args, value = TRUE))
 only <- if (length(only)) strsplit(only, ",")[[1]] else NULL
 reps <- if (quick) 1L else 5L
 ladder_retime <- "every"   # run_ladder() protocol; scaling.R --retime=qualifying sets the census protocol
+only_solvers <- NULL       # packages to time, NULL for all; scaling.R --solvers
 ladder_guards <- FALSE     # stall rule and predicted-cap skip (helpers.R); scaling.R --guards
 ladder_cap <- 300   # seconds; a first run above this without qualifying ends a ladder (scaling.R lowers it)
 odir <- file.path("analysis", "benchmark", "output", if (quick) "quick" else "full")
@@ -308,6 +311,7 @@ run_design <- function(name, spec) {
   pens <- pen_list(spec, lam)
   Fref <- ref$objective
   solvers <- c("sparsenal", comparators_of(spec))
+  if (!is.null(only_solvers)) solvers <- intersect(solvers, only_solvers)
   ctx <- if (any(!solvers %in% c("sparsenal", spec$comparator))) bench_ctx(spec, d, solvers) else NULL
   if (!is.null(ctx)) bench_warmup(ctx, setdiff(solvers, c("sparsenal", spec$comparator)))
   out <- list(reference = ref)

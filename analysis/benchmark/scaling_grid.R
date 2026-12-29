@@ -19,9 +19,10 @@ scaling_grid <- function(quick = FALSE) {
     mcp_gaussian = list(penalty = "mcp", family = "gaussian", k = 20, rho = 0.5, snr = 3, gamma = 3,
                         structure = "factor", comparator = "ncvreg"),
     fused_signal = list(penalty = "fused", family = "gaussian", k = 20, structure = "signal",
-                        comparator = "genlasso"),
+                        comparator = "genlasso", comparators = bench_comps("fused", "gaussian")),
     fused_regression = list(penalty = "fusedreg", family = "gaussian", k = 20, rho = 0.5, snr = 3,
-                            structure = "fused_regression", comparator = "genlasso"),
+                            structure = "fused_regression", comparator = "genlasso",
+                            comparators = bench_comps("fusedreg", "gaussian")),
     huber_lasso = list(penalty = "huber_lasso", family = "huber", k = 20, rho = 0.5, snr = 3,
                        contam = 0.1, shift = 10, kappa = 1.345, structure = "standardized",
                        comparator = "hqreg"))

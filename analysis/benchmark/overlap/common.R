@@ -14,6 +14,8 @@
 #   latent binomial: (1/n) sum [log(1 + e^eta) - y eta] + lam sum_g w_g ||gamma_g||
 # with w_g = sqrt(|G_g|) throughout (the default of every package used).
 
+# Times are without Apple's Accelerate library, which only Macs have; accelerate.R measures the gain from it.
+Sys.setenv(SPARSENAL_ACCELERATE = "0")
 suppressPackageStartupMessages({
   library(sparsenal); library(Matrix)
 })

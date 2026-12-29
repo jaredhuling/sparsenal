@@ -55,8 +55,8 @@ draw_scaling <- function(d, xvar, xlab, all_packages = FALSE) {
 # objective and KKT, objective alone, KKT alone, the default settings, and the
 # 1e-4 target, with several packages per penalty.
 scaling_labels <- c(lasso_gaussian = "Lasso", lasso_binomial = "Logistic lasso", group_gaussian = "Group lasso",
-                    mcp_gaussian = "MCP", fused_regression = "Fused lasso\nregression",
-                    fused_signal = "Fused lasso\nsignal", huber_lasso = "Huber lasso")
+                    mcp_gaussian = "MCP", fused_regression = "Fused lasso\non a line",
+                    fused_signal = "Fused lasso\nfor a signal", huber_lasso = "Huber lasso")
 # Row labels of the measures (summarize_scaling.R) and of the 1e-4 target.
 scaling_rows <- c(matched = "Objective and KKT\nwithin 1e-6", objective = "Objective within 1e-6\n(KKT ignored)",
                   stationary = "KKT within 1e-6\n(objective ignored)", default = "Default settings",
@@ -227,3 +227,22 @@ census_speedup <- function(tab, measures = c("matched", "objective")) {
 census_design_labels <- c(easy = "easy", corr = "correlated", wide = "wide", tall = "tall", large = "large",
                           sepa = "separable", sparse = "sparse x", tecator = "Tecator")
 census_family_labels <- c(gaussian = "Gaussian", binomial = "Logistic", poisson = "Poisson")
+
+# Fused lasso on trees, grids and maps (fused_n.rds): genlasso's time over
+# sparsenal's, one row per size; `finished` is FALSE where genlasso was stopped,
+# so the ratio is a lower bound.
+fused_ratio <- function(tab, patterns, other = "genlasso") {
+  v <- c("pattern", "n", "p", "seconds", "finished")
+  z <- merge(tab[tab$solver == "sparsenal" & tab$pattern %in% patterns, v], tab[tab$solver == other, v], by = v[1:3], suffixes = c("_s", "_o"))
+  stopifnot(nrow(z) > 0, all(z$finished_s), !anyNA(z$seconds_o))
+  data.frame(z[v[1:3]], seconds = z$seconds_s, ratio = z$seconds_o / z$seconds_s, finished = z$finished_o)
+}
+# Direct overlapping groups (overlap_matched.rds): vennLasso's time over
+# sparsenal's at vennLasso's default tolerance, and at the first tolerance with
+# an objective within 1e-6 of the smallest at every lambda.
+overlap_ratio <- function(tab) do.call(rbind, lapply(split(tab, paste(tab$family, tab$n)), function(o) {
+  own <- o$seconds[o$solver == "sparsenal"]; v <- o[o$solver == "vennLasso", ]; v <- v[order(-v$tol), ]; hit <- which(v$excess <= 1e-6)[1]
+  stopifnot(!is.na(hit), v$tol[1] == 1e-5)
+  data.frame(family = o$family[1], n = o$n[1], seconds = own, default_s = v$seconds[1], matched_s = v$seconds[hit],
+             default = v$seconds[1] / own, matched = v$seconds[hit] / own)
+}))

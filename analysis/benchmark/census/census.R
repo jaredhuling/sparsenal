@@ -51,6 +51,8 @@
 #             time outside the fits (fold slicing, prediction, losses).
 source(file.path("analysis", "benchmark", "census", "core.R"))
 source(file.path(CENSUS, "cells.R"))
+# Times are without Apple's Accelerate library, which only Macs have; accelerate.R measures the gain from it.
+Sys.setenv(SPARSENAL_ACCELERATE = "0")
 suppressPackageStartupMessages({ library(sparsenal); library(Matrix) })
 
 args <- commandArgs(TRUE)

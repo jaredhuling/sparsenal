@@ -110,9 +110,11 @@ grpreg    | #5C1A3A | 22       | 23    | 0.55
 sparsegl  | #A33C00 | 62       | 22    | 0.55
 gglasso   | #4F9BD9 | 4212     | 25    | 0.55
 genlasso  | #6B6B6B | 62       | 24    | 0.55
+fusednet  | #D48300 | 22       | 22    | 0.55
 hqreg     | #8C2D04 | 22       | 25    | 0.55
 SSLASSO   | #6B6B6B | 4212     | 22    | 0.55
 vennLasso | #8C2D04 | 22       | 22    | 0.55
+flsa      | #D48300 | 4212     | 23    | 0.55
 ")
 rownames(sn_packages) <- sn_packages$key
 sn_package_colors <- stats::setNames(sn_packages$color, sn_packages$key)[sn_packages$key != "sparsenal"]

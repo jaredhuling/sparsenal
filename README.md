@@ -18,22 +18,63 @@ selection.
 
 Each penalty uses a solver suited to its structure, semismooth Newton,
 active-set Newton or coordinate descent ([algorithms](#algorithms)). The
-[benchmark below](#speed-and-accuracy) compares sparsenal with nine
-other packages on seven kinds of problems. When each package is run
-until its objective is within 10⁻⁶ of the minimum in relative terms,
-sparsenal is faster at 55 of the 56 sizes where another package reaches
-this accuracy, with a median speedup of 12 over the fastest of them. The
-median is 4.9 for the lasso, 2.3 for the logistic lasso, 1.6 for the
-group lasso, 19 for MCP and over 30 for the fused lasso. With default
-settings, where several packages stop at a looser accuracy, sparsenal is
-faster at 48 of 59 sizes, with a median speedup of 2.3. At these
-settings, other packages are faster for the group lasso with up to
-30,000 observations, and glmnet is faster on 10 of 18 other simulated
-designs. The package brings together, in one interface with one accuracy
-check, penalties that are also implemented in glmnet, grpreg, ncvreg,
-genlasso and hqreg, along with many that are not available in these
-packages, such as [overlapping groups and fusion for generalized linear
-and Cox models](#penalty-formulas), their nonconvex versions and TWIN.
+package brings together, in one interface with one accuracy check,
+penalties that are also implemented in glmnet, grpreg, ncvreg, genlasso
+and hqreg, along with many that are not available in these packages,
+such as [overlapping groups and fusion for generalized linear and Cox
+models](#penalty-formulas), their nonconvex versions and TWIN.
+
+## Speed
+
+sparsenal is written to be fast for each of its penalties, including on
+large data sets. The figure compares its computing time with that of the
+fastest other package on simulated data. sparsenal is faster to the
+right of the line marked “same”.
+
+<img src="man/figures/README-speed.png" alt="Time of the fastest other package divided by the time of sparsenal for ten models, at default settings and at the same accuracy." width="100%" />
+
+*Each dot is one data set, with 1,000 to 300,000 observations and 100 to
+30,000 predictors, and each vertical bar is a median. Times are for 50
+values of λ (30 for overlapping groups, trees, grids and maps) on one
+core. At the default settings, several of the other packages stop at a
+looser accuracy. genlasso computes exact solutions, so its times are the
+same in both panels. For overlapping groups, only the objective is
+compared.*
+
+- **Lasso.** With default settings, glmnet takes 1.3 to 11.4 times as
+  long. When both are run to the same accuracy, it takes at least 21
+  times as long, with a median of about 200.
+- **Logistic lasso.** The faster of glmnet and adelie takes 1.04 to 2.0
+  times as long with default settings, and 3.8 to 170 times as long at
+  the same accuracy.
+- **MCP.** ncvreg takes 6.5 to 15 times as long with default settings.
+- **Overlapping groups.** For logistic and Cox models, vennLasso takes
+  24 to 103 times as long with default settings, and 58 to 572 times as
+  long at the same accuracy. With 100,000 observations and 200
+  predictors, sparsenal fits the logistic model in 6.2 seconds.
+  vennLasso takes 6.8 minutes with default settings and 59 minutes at
+  the same accuracy. For linear models, vennLasso is 1.5 to 2.4 times as
+  fast as sparsenal with default settings, and it is also faster at the
+  same accuracy with 3,000 or more observations.
+- **Fused lasso.** genlasso takes 7 to 650 times as long when the
+  coefficients are fused on a tree, 110 to more than 1,400 times as long
+  on a grid, and 115 to more than 1,500 times as long on a map of
+  neighboring locations. sparsenal takes about 2 seconds on each of the
+  three with 300,000 observations and 400 predictors.
+
+Over all sizes tested, including signals without predictors, sparsenal
+is faster at 80 of 104 with default settings, and at 83 of the 95 at
+which another package reaches the same accuracy. Other packages are
+faster in some problems: adelie and grpreg for the group lasso with
+default settings and up to 30,000 observations, hqreg for the Huber
+lasso at four of nine sizes with default settings, fusednet for
+coefficients fused along a line when there are many more observations
+than predictors and for signals without predictors, vennLasso for
+overlapping groups in a linear model, and glmnet with default settings
+on 10 of 18 further simulated designs. [Speed and
+accuracy](#speed-and-accuracy) has the details.
+
+## Structures
 
 <img src="man/figures/README-structures.png" alt="Six panels of fits to simulated data: a few predictors, groups of predictors, change points, piecewise linear trends, regions of an image, and a few nonlinear effects." width="100%" />
 
@@ -481,32 +522,28 @@ every λ. The MCP objective has several local solutions, and two packages
 can stop at different ones, so only the KKT residual is compared for
 MCP.
 
-<img src="man/figures/README-speed.png" alt="Time of the fastest other package divided by the time of sparsenal for seven models, at default settings, at the same objective, and at the same accuracy." width="100%" />
+<img src="man/figures/README-speed-time.png" alt="Seconds against the number of observations for the lasso, the logistic lasso and the fused lasso on a grid." width="100%" />
 
-*Each dot is one simulated data set and compares sparsenal with the
-fastest other package at that size, for a path of 50 values of λ on one
-core of an Apple M4 Max. The vertical bar marks the median, and
-sparsenal is faster to the right of the line at 1. The panels differ in
-the accuracy at which the packages are timed. Left: each package at its
-default settings, which differ in accuracy; default paths that ended
-before the last λ are left out. Middle: each package at the first
-setting at which its objective is within 10⁻⁶ of the exact solution.
-Right: as in the middle, with the KKT residual also within 10⁻⁶ (for
-MCP, only the KKT residual is compared). Open circles: no other package
-reached the accuracy at any setting tried, and the time is that of the
-quickest failed run. Gray names are the packages that were fastest at
-one size or more. Dots that would overlap are shifted up or down.*
+*Time for a path of 50 values of λ (30 for the grid) on one core of an
+Apple M4 Max, with 1,000 predictors for the two lassos and 400 for the
+grid. sparsenal is at its default settings, at which it reaches the
+accuracy of 10⁻⁶ described above. glmnet is shown at its default
+settings and at the first setting at which it reaches this accuracy.
+genlasso was stopped after 10 minutes at 100,000 observations.*
 
-The packages in this benchmark are adelie, biglasso, genlasso, gglasso,
-glmnet, grpreg, hqreg, ncvreg, and sparsegl; the [figure
-below](#structured-penalties-and-cox-models) has further packages for
-the fused lasso and overlapping groups. Over all sizes (n from 1,000 to
-300,000, p from 100 to 30,000, and signals up to length 100,000),
-sparsenal is faster at this accuracy at all 50 sizes at which another
-package reaches it, and at least ten times as fast at 41 of them. The
-differences tend to be smallest for the largest data sets. When only the
-objective has to match, which is a weaker requirement, it is faster at
-55 of 56 sizes.
+The packages in this benchmark are adelie, biglasso, fusednet, genlasso,
+gglasso, glmnet, grpreg, hqreg, ncvreg, sparsegl and vennLasso; the
+[figure below](#structured-penalties-and-cox-models) has further
+packages for the fused lasso and overlapping groups. Over all sizes (n
+from 1,000 to 300,000, p from 100 to 30,000, and signals up to length
+100,000), sparsenal is faster at this accuracy at 83 of the 95 sizes at
+which another package reaches it, and at least ten times as fast at 66
+of them. At the other twelve sizes, fusednet is faster for signals and
+for the fused lasso on a line with at least 30,000 observations, and
+vennLasso is faster for overlapping groups in linear models with at
+least 3,000 observations. When only the objective has to match, which is
+a weaker requirement, sparsenal is faster at 88 of 101 sizes. For
+overlapping groups, only the objective is compared in these counts.
 
 The default settings of the coordinate descent packages stop at a looser
 accuracy, which saves them time. sparsenal, at its own default settings,
@@ -517,31 +554,52 @@ logistic lasso. The order depends on the design, however. On 18 other
 simulated designs in the benchmark article, with linear, logistic and
 Poisson models, glmnet is faster at its default settings on 10. These
 include the designs with sparse predictor matrices and most of the
-designs with n = 500 and p = 100 or n = 200 and p = 5,000. sparsenal is
-also faster than genlasso for the fused lasso, and faster than ncvreg
-for MCP at every size where ncvreg returns the full path. With n = p =
-1,000 the path of ncvreg ends early, after 0.85 seconds, and sparsenal
-needs 1.4 seconds for the full path. For the group lasso with n up to
-30,000, sparsenal is slower and takes 1.1 to 4.1 times as long as adelie
-or grpreg; at the two larger values of n it is faster. For the Huber
-lasso hqreg is faster at 4 of 9 sizes, but its default solutions are far
-from optimal, with KKT residuals above 0.05. Solutions at a looser
-accuracy often predict about as well, but the selected predictors can
-differ, which matters for inference after selection. The
+designs with n = 500 and p = 100 or n = 200 and p = 5,000. For the fused
+lasso on a line, sparsenal is faster than genlasso at every size, and
+faster than fusednet in regressions with up to 10,000 observations.
+fusednet is 2.1 to 6.9 times as fast as sparsenal in regressions with
+more observations and 1.2 to 3.3 times as fast for signals. Other
+patterns, such as grids, are in the [section on structured
+penalties](#structured-penalties-and-cox-models), since fusednet does
+not have them. sparsenal is faster than ncvreg for MCP at every size
+where ncvreg returns the full path. With n = p = 1,000 the path of
+ncvreg ends early, after 0.85 seconds, and sparsenal needs 1.4 seconds
+for the full path. For the group lasso with n up to 30,000, sparsenal is
+slower and takes 1.1 to 4.1 times as long as adelie or grpreg; at the
+two larger values of n it is faster. For the Huber lasso hqreg is faster
+at 4 of 9 sizes, but its default solutions are far from optimal, with
+KKT residuals above 0.05. Solutions at a looser accuracy often predict
+about as well, but the selected predictors can differ, which matters for
+inference after selection. The
 [benchmark](https://jaredhuling.org/sparsenal/articles/benchmark.html)
 shows every package and size.
+
+The times of sparsenal in this section do not use Apple’s Accelerate
+library, which is only available on Macs. On a Mac with an Apple
+processor and macOS 15 or later, sparsenal uses this library for large
+matrix products by default. In this benchmark, that made it 1.0 to 1.8
+times as fast for the models without fusion, and 2.4 to 3.2 times as
+fast for fused lasso regressions with 10,000 or more observations. The
+solutions are the same up to rounding. Among the packages compared here,
+the versions of fusednet and quadrupen that CRAN provides for Macs also
+use the library, so their times include it. The [benchmark
+article](https://jaredhuling.org/sparsenal/articles/benchmark.html#apple-library)
+has the times with and without the library. It also compares sparsenal
+with fusednet on Linux, where neither uses it: at the same accuracy,
+sparsenal is faster there at every fused lasso regression size timed, up
+to 100,000 observations, and fusednet is faster for signals.
 
 The table gives the times in seconds at n = 3,000, with the largest KKT
 residual over the path in parentheses for the default settings.
 
 | Model | p | sparsenal, default | Fastest other, default | sparsenal, same accuracy | Fastest other, same accuracy |
 |:---|---:|---:|---:|---:|---:|
-| Lasso | 1,000 | 0.07 (5e-15) | glmnet 0.09 (1e-3) | 0.07 | glmnet 97 |
+| Lasso | 1,000 | 0.070 (5e-15) | glmnet 0.093 (1e-3) | 0.068 | glmnet 97 |
 | Logistic lasso | 1,000 | 0.16 (2e-7) | glmnet 0.27 (1e-4) | 0.15 | glmnet 25 |
 | Group lasso | 1,000 | 0.44 (2e-8) | adelie 0.11 (1e-3) | 0.41 | gglasso 32 |
-| MCP | 1,000 | 0.07 (7e-15) | ncvreg 0.90 (2e-3) | 0.06 | ncvreg 68 |
-| Fused lasso regression | 500 | 0.05 (1e-11) | genlasso 33 (1e-10) | 0.05 | genlasso 33 |
-| Fused lasso signal | length 3,000 | 0.01 (5e-12) | genlasso 0.88 (5e-11) | 0.01 | genlasso 0.88 |
+| MCP | 1,000 | 0.068 (7e-15) | ncvreg 0.90 (2e-3) | 0.064 | ncvreg 68 |
+| Fused lasso on a line | 500 | 0.047 (1e-11) | fusednet 0.17 (3e-4) | 0.044 | fusednet 0.25 |
+| Fused lasso for a signal | length 3,000 | 0.008 (5e-12) | fusednet 0.004 (1e-12) | 0.007 | fusednet 0.004 |
 | Huber lasso | 1,000 | 0.34 (6e-12) | hqreg 0.90 (2e-1) | 0.31 | not reached |
 
 ### Structured penalties and Cox models
@@ -573,9 +631,9 @@ Times in seconds
 | Fused lasso on a line | n = 200, p = 1,000 | 0.012 | fusednet 0.33, genlasso 1.6, quadrupen 2.4 |
 | Logistic fused lasso on a line | n = 1,000, p = 300 | 0.048 | fusednet 0.33 |
 | Fused lasso on a grid | n = 1,200, p = 400 | 0.031 | genlasso 22, quadrupen 24 |
-| Fused lasso for an image | 50 by 50 | 0.71 | flsa 12, genlasso 84 |
+| Fused lasso for an image | 50 by 50 | 0.75 | flsa 0.94, genlasso 93 |
 | Fused lasso for a signal | length 100,000 | 0.12 | fusednet 0.042, flsa 0.11, genlasso 3.3 |
-| Linear trend filtering | length 1,000 | 0.27 | genlasso 0.20 |
+| Linear trend filtering | length 1,000 | 0.004 | genlasso 0.22 |
 | Overlapping group lasso, direct | n = 5,000, p = 200 | 0.039 | vennLasso 0.021 |
 | Overlapping group lasso, direct | n = 200, p = 2,000 | 1.5 | vennLasso 3.5 |
 | Logistic overlapping group lasso, direct | n = 5,000, p = 200 | 0.31 | vennLasso 12 |
@@ -592,15 +650,14 @@ Times in seconds
 </details>
 
 sparsenal is not the fastest in every problem: fusednet and flsa are
-faster for a long signal, genlasso for linear trend filtering, adelie
-for the latent overlapping group lasso with more predictors than
-observations, and vennLasso for the direct form in a linear model with n
-much larger than p. The group MCP objective has several local solutions,
-and at one value of λ sparsenal stopped at one whose objective was 1
-percent higher than that of grpreg. The times for the direct form with p
-= 2,000 vary between data sets, from 0.51 to 7.5 seconds for sparsenal
-and from 3.3 to 3.9 for vennLasso over 20 data sets. Packages named in
-the [comparison of penalty
+faster for a long signal, adelie for the latent overlapping group lasso
+with more predictors than observations, and vennLasso for the direct
+form in a linear model with n much larger than p. The group MCP
+objective has several local solutions, and at one value of λ sparsenal
+stopped at one whose objective was 1 percent higher than that of grpreg.
+The times for the direct form with p = 2,000 vary between data sets,
+from 0.51 to 7.5 seconds for sparsenal and from 3.3 to 3.9 for vennLasso
+over 20 data sets. Packages named in the [comparison of penalty
 structures](#penalty-structures-in-other-packages) are left out of the
 figure when they do not fit these models as stated (smurf fuses only the
 levels of factors) or call a package that is already in it (MLGL uses

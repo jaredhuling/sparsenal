@@ -21,6 +21,7 @@ GUARD = $(call guard,4000)
 	benchmark-census-cell benchmark-census-import benchmark-defaults benchmark-defaults-quick \
 	benchmark-overlap benchmark-overlap-quick benchmark-broad benchmark-broad-quick benchmark-broad-summary \
 	benchmark-census-path-summary benchmark-selection benchmark-structured benchmark-structured-quick benchmark-overlap-n \
+	benchmark-fused-n benchmark-overlap-matched benchmark-accelerate benchmark-fused \
 	readme readme-render logo
 help:
 	@echo "Targets (run from the package root: make -f analysis/Makefile <target>):"
@@ -72,6 +73,10 @@ help:
 	@echo "  benchmark-structured  fused lasso, trend filtering, overlapping groups, group MCP, sparse group lasso and Cox lasso against every package that fits them (one process per problem); quiet machine"
 	@echo "  benchmark-structured-quick  5 lambdas, one run and a 20 s cap, output to analysis/benchmark/output/structured-quick/"
 	@echo "  benchmark-overlap-n  direct overlapping group lasso against vennLasso for n from 1,000 to 100,000 (one process per family and n); quiet machine, about two hours"
+	@echo "  benchmark-fused-n   fused lasso on trees, grids, maps, lines, images, signals and trends as n and p grow (one process per package and size); quiet machine, several hours"
+	@echo "  benchmark-overlap-matched  the direct overlapping group lasso with vennLasso at tighter tolerances (one process per family and n); quiet machine, about two hours"
+	@echo "  benchmark-accelerate  sparsenal with Apple's Accelerate library off and on at every scaling point (one process per point); Mac with an Apple processor, quiet machine"
+	@echo "  benchmark-fused     fused lasso scaling points of sparsenal and fusednet into results/benchmark/scaling.rds; needs benchmark-accelerate, quiet machine"
 	@echo "  benchmark-defaults  accuracy and time at each package's default (scaling points and census lasso cells); quiet machine"
 	@echo "  benchmark-defaults-quick  reduced smoke run, output to analysis/benchmark/output/defaults-quick/"
 	@echo "  benchmark-broad     speed against every major package (census lasso cells, lasso and group lasso scaling points, default fits), then its summary; quiet machine, about 15 hours"
@@ -320,7 +325,7 @@ benchmark-overlap-quick:
 # glmnet and ncvreg.
 STRUCTURED = line_tall line_wide line_logistic grid image signal trend overlap_direct_tall overlap_direct_wide \
 	overlap_latent_tall overlap_latent_wide overlap_direct_logistic overlap_latent_logistic \
-	line_logistic_small groupmcp_tall groupmcp_wide sgl_tall sgl_wide cox_tall cox_wide
+	line_logistic_small groupmcp_tall groupmcp_wide sgl_tall sgl_wide cox_tall cox_wide line_cox overlap_direct_cox
 benchmark-structured:
 	for c in $(STRUCTURED); do \
 	  $(QUIET_WAIT); $(BENCH_GUARD) Rscript analysis/benchmark/structured.R $$c; \
@@ -337,6 +342,47 @@ benchmark-overlap-n:
 	  $(QUIET_WAIT); $(BENCH_GUARD) Rscript analysis/benchmark/structured.R --overlap-n $$f $$n; \
 	done; done
 	$(GUARD) Rscript analysis/benchmark/structured.R --overlap-n --merge
+
+# Fused lasso for each pattern and size, one package per process, stopped after
+# 10 minutes (README and benchmark article). Blocks in output/fused_n/; a size
+# with a block is not timed again. The limit of 25 minutes ends runs that do not
+# respond to the first one. Needs genlasso, fusednet, flsa and GNU timeout.
+benchmark-fused-n:
+	Rscript analysis/benchmark/structured.R --fused-n --list | while read k n p s; do \
+	  test -f analysis/benchmark/output/fused_n/$${k}_$${n}_$${p}__$$s.rds && continue; \
+	  $(QUIET_WAIT); timeout 1500 $(BENCH_GUARD) Rscript analysis/benchmark/structured.R --fused-n $$k $$n $$p $$s < /dev/null; \
+	done
+	$(GUARD) Rscript analysis/benchmark/structured.R --fused-n --merge
+
+# The first data set of each size of benchmark-overlap-n, with vennLasso at
+# tighter tolerances until its objective is within 1e-6 of the smallest one
+# (README and benchmark article). Blocks in output/overlap_matched/.
+benchmark-overlap-matched:
+	for n in 1000 3000 10000 30000 100000; do for f in gaussian binomial cox; do \
+	  $(QUIET_WAIT); $(BENCH_GUARD) Rscript analysis/benchmark/overlap_matched.R $$f $$n; \
+	done; done
+	$(GUARD) Rscript analysis/benchmark/overlap_matched.R --merge
+
+# The gain from Apple's Accelerate library (benchmark article). Blocks in
+# output/accelerate/. The Linux blocks of the same table come from
+# accelerate.R --linux=<BLAS> <point> run on Linux and copied to that folder.
+KEYS = lasso_gaussian lasso_binomial group_gaussian mcp_gaussian huber_lasso
+APPLE_POINTS = $(foreach k,$(KEYS),$(foreach n,1000 3000 10000 30000 100000 300000,$(k)_n$(n)_p1000) \
+	$(foreach p,3000 10000 30000,$(k)_n1000_p$(p))) $(FUSED_POINTS)
+FUSED_POINTS = $(foreach n,1000 3000 10000 30000 100000 300000,fused_regression_n$(n)_p500) \
+	$(foreach p,100 300 1000 3000,fused_regression_n3000_p$(p)) $(foreach n,1000 3000 10000 30000 100000,fused_signal_n$(n)_p$(n))
+benchmark-accelerate:
+	for c in $(APPLE_POINTS); do \
+	  $(QUIET_WAIT); $(call guard,16000) Rscript analysis/benchmark/accelerate.R $$c; \
+	done
+	$(GUARD) Rscript analysis/benchmark/accelerate.R --merge
+
+# sparsenal and fusednet on the fused lasso points, timed in one session. genlasso's
+# times are kept, because its longest path takes about eight minutes.
+benchmark-fused:
+	$(QUIET_WAIT)
+	$(BENCH_GUARD) Rscript analysis/benchmark/scaling.R --keys=fused_signal,fused_regression --solvers=sparsenal,fusednet --out=scaling-fused
+	$(GUARD) Rscript analysis/benchmark/refresh_fused.R --blocks=analysis/benchmark/output/scaling-fused --accelerate=analysis/benchmark/output/accelerate
 
 # Accuracy and time at each package's default setting (README table and the
 # top rows of the scaling figures). Wall times; quiet machine; about 1 to 2 hours
@@ -399,13 +445,16 @@ benchmark-selection:
 # inference figure (its null simulation takes about 10 minutes) and writes the
 # facts the README reads; structures_fig.R draws the opening figure;
 # penalty_icons.R the pictures in the penalty table;
-# speed_fig.R draws the speed figure from the benchmark-scaling results, and
-# structured_fig.R the figure of structured penalties from those of structured.R.
+# speed_fig.R draws the headline speed figure and time_fig.R the figure of time
+# against n, both from the results of benchmark-scaling, benchmark-fused-n and
+# benchmark-overlap-matched, and structured_fig.R the figure of structured
+# penalties from those of benchmark-structured.
 readme:
 	$(GUARD) Rscript analysis/readme/figures.R
 	$(GUARD) Rscript analysis/readme/structures_fig.R
 	$(GUARD) Rscript analysis/readme/penalty_icons.R
 	$(GUARD) Rscript analysis/readme/speed_fig.R
+	$(GUARD) Rscript analysis/readme/time_fig.R
 	$(GUARD) Rscript analysis/readme/structured_fig.R
 	$(GUARD) Rscript -e 'rmarkdown::render("README.Rmd", output_format = rmarkdown::github_document(html_preview = FALSE), quiet = TRUE)'
 

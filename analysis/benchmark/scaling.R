@@ -8,13 +8,15 @@
 # responses shifted by 10 noise standard deviations, delta = 1.345 times the
 # nominal noise sd).
 #
-#   Rscript analysis/benchmark/scaling.R [--quick] [--keys=<key>,...] [--out=<folder>] [--retime=qualifying]
+#   Rscript analysis/benchmark/scaling.R [--quick] [--keys=<key>,...] [--solvers=<package>,...] [--out=<folder>] [--retime=qualifying]
 #
 # --retime=qualifying (the comparison with every major package) runs each ladder setting once
 # and times only the first qualifying setting reps times (median), as the
 # census does; without it every setting within the cap is timed reps times,
 # the protocol of the 2026-11-08 scaling runs. --guards
 # adds the stall rule and the predicted-cap skip of helpers.R run_ladder().
+#
+# --solvers=<package>,... times only these packages (refresh_fused.R).
 #
 # --keys keeps the points of the named designs (for example
 # lasso_gaussian,lasso_binomial,group_gaussian). --out writes the blocks to
@@ -62,6 +64,7 @@ source(file.path("analysis", "benchmark", "scaling_grid.R"))
 grid <- scaling_grid(quick)
 keys <- argval("keys")
 if (identical(argval("retime"), "qualifying")) ladder_retime <- "qualifying"
+if (!is.null(argval("solvers"))) only_solvers <- strsplit(argval("solvers"), ",")[[1]]   # time these packages only
 if ("--guards" %in% argv) ladder_guards <- TRUE   # stall rule and predicted-cap skip (helpers.R run_ladder)
 if (!is.null(keys)) grid <- grid[vapply(grid, function(g) g$key %in% strsplit(keys, ",")[[1]], TRUE)]
 if (!identical(odir, base_dir)) for (nm in names(grid)) {
