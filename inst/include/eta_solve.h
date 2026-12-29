@@ -845,12 +845,18 @@ inline int eta_refit_columns(const MatrixXd& A, Loss& loss, const VectorXd& off,
     step = ldlt.solve(-gU);
     if (!step.allFinite()) break;
     }
+    // The values of L have a rounding error of up to about 1e-13 (1 + |L|) for
+    // large n, so they cannot confirm a smaller decrease. A step whose
+    // predicted decrease is below that level is accepted when L is unchanged up
+    // to the error; the scores then decide when the loop stops.
+    const double unit = 1.0 + std::abs(ev.value);
+    const double slack = -gU.dot(step) <= 1e-12 * unit ? 1e-12 * unit : 1e-15 * unit;
     double t = 1.0; bool ok = false;
     for (int h = 0; h < 40; ++h) {
       VectorXd xt = x;
       for (int c = 0; c < k; ++c) xt(U[c]) += t * step(c);
       const double lt = loss.value(eta_support_eta(A, xt, off));
-      if (std::isfinite(lt) && lt <= ev.value + 1e-15 * (1.0 + std::abs(ev.value))) { x = xt; ok = true; break; }
+      if (std::isfinite(lt) && lt <= ev.value + slack) { x = xt; ok = true; break; }
       t *= 0.5;
     }
     if (!ok) break;
