@@ -22,7 +22,7 @@
 # .terms_levels() returns the level of each row (1 for the reference level), W
 # and the penalty matrix with the column of the reference level, or NULL when the
 # model has another form. SSNAL_TERMS_SMOOTH=0 is the off switch.
-.terms_levels <- function(op, x, w, mcp, glm) {
+.terms_levels <- function(op, x, w, mcp, glm, idx = NULL) {
   if (identical(Sys.getenv("SSNAL_TERMS_SMOOTH"), "0") || length(op$terms) != 1L || !is.null(op$dir)) return(NULL)
   term <- op$terms[[1L]]
   if (term$type != "fuse" || is.list(term$columns) || isFALSE(term$reference) || !term$order %in% 1:4) return(NULL)
@@ -39,12 +39,13 @@
       if (any(abs(spacing - spacing[1L]) > 1e-12 * spacing[1L])) return(NULL)
     }
   }
-  on <- which(x != 0)
-  row <- (on - 1L) %% nrow(x) + 1L
-  if (any(x[on] != 1) || anyDuplicated(row)) return(NULL)
   first <- -as.numeric(Matrix::rowSums(op$D))
   first[abs(first) <= 1e-12 * as.numeric(Matrix::rowSums(abs(op$D)))] <- 0        # rounding error
   D <- .as_dgC_matrix(Matrix::drop0(cbind(Matrix::Matrix(first, sparse = TRUE), op$D)), allow_empty_rows = TRUE)
+  if (!is.null(idx)) return(list(level = idx$level, W = idx$W, D = D))
+  on <- which(x != 0)
+  row <- (on - 1L) %% nrow(x) + 1L
+  if (any(x[on] != 1) || anyDuplicated(row)) return(NULL)
   level <- rep(1L, nrow(x)); level[row] <- (on - 1L) %/% nrow(x) + 2L
   W <- as.numeric(rowsum(w %||% rep(1, nrow(x)), factor(level, seq_len(ncol(D)))))
   total <- numeric(ncol(D)); total[sort(unique(level))] <- W
@@ -194,19 +195,29 @@
     stop("standardize must be TRUE or FALSE", call. = FALSE)
   s <- standardize_inputs(x, numeric(nrow(x)), TRUE, w)
   X <- unname(.sweep_cols(x, as.numeric(s$center), "-"))
+  compact <- !identical(Sys.getenv("SSNAL_TERMS_COMPACT"), "0")
   op <- .resolve_terms(terms, colnames(x), ncol(x), if (standardize) as.numeric(s$scale) else rep(1, ncol(x)), X, w,
-                       standardize, other, mcp)
+                       standardize, other, mcp, raw = if (compact) x)
   if (!identical(op$from, seq_len(ncol(x)))) X <- X[, op$from, drop = FALSE]
-  op$size <- sqrt(colSums((w %||% 1) * X^2))
+  # If the indicators span the design, their distinct rows also suffice
+  # for the column norms, the normalization and the rank check.
+  idx <- if (length(op$indicators) == 1L && identical(op$indicators[[1L]]$cols, seq_len(ncol(X))))
+    op$indicators[[1L]]
+  size2 <- if (is.null(idx)) colSums((w %||% 1) * X^2) else
+    colSums(idx$W * X[idx$first, , drop = FALSE]^2)
+  op$size <- sqrt(size2)
   if (!any(op$size > 0)) stop("all columns of x are constant", call. = FALSE)
-  if (smooth) op$levels <- .terms_levels(op, x, w, mcp, glm)
-  op$inner <- if (is.null(op$levels)) .terms_basis(X, op$D, op$id, op$w, w, mcp) else
+  if (smooth) op$levels <- .terms_levels(op, x, w, mcp, glm, idx)
+  op$inner <- if (is.null(op$levels)) .terms_basis(X, op$D, op$id, op$w, w, mcp, op$indicators) else
     list(X = NULL, D = .as_dgC_matrix(op$D, allow_empty_rows = TRUE), w = op$w, T = NULL)
+  op$indicators <- NULL
   X <- op$inner$X %||% X
   D <- op$inner$D
   # With a mean squared column norm of 1 (per observation), the concavity of
   # the inner fits is 1 / gamma in the units of the rows of D.
-  op$k <- sqrt(sum((w %||% 1) * X^2) / (nrow(X) * ncol(X)))
+  if (!is.null(op$inner$X)) idx <- NULL
+  norm2 <- if (is.null(idx)) sum((w %||% 1) * X^2) else sum(size2)
+  op$k <- sqrt(norm2 / (nrow(X) * ncol(X)))
   X <- X / op$k
   # Combinations of coefficients that the penalty leaves free must be
   # determined by the data.
@@ -214,10 +225,10 @@
   if (!is.null(N) && ncol(N) > 0L) {
     # A combination of the columns is zero when its norm is at rounding level
     # relative to the columns in it.
-    r <- if (is.null(w)) 1 else sqrt(w)
     rank <- if (ncol(N) >= nrow(X)) -1L else {
-      Z <- as.matrix((r * X) %*% N)
-      size <- sqrt(as.numeric(Matrix::crossprod(N^2, colSums((r * X)^2))))
+      Z <- if (is.null(idx)) sqrt(w %||% 1) * X else sqrt(idx$W) * X[idx$first, , drop = FALSE]
+      size <- sqrt(as.numeric(Matrix::crossprod(N^2, colSums(Z^2))))
+      Z <- as.matrix(Z %*% N)
       nonzero <- sqrt(colSums(Z^2)) > 1e-9 * size
       if (any(nonzero)) qr(Z[, nonzero, drop = FALSE], tol = 1e-9)$rank else 0L
     }
@@ -241,7 +252,7 @@
 # where N spans the null space of D and the columns X B are orthogonal to X N.
 # Returns X and D for the new coefficients, the weights, and the matrix `T`
 # with b = T (theta, a); X and T are NULL when nothing changes.
-.terms_basis <- function(X, D, id, w, obs, mcp) {
+.terms_basis <- function(X, D, id, w, obs, mcp, indicators = list()) {
   D <- .as_dgC_matrix(D, allow_empty_rows = TRUE)
   same <- list(X = NULL, D = D, w = w, T = NULL)
   if (nzchar(Sys.getenv("SSNAL_NO_TERMS_BASIS"))) return(same)
@@ -250,6 +261,7 @@
   simple <- count <= 1L | (count == 2L & abs(total) <= 1e-12 * most)
   if (all(simple)) return(same)
   # Terms that share neither columns nor groups of rows are separate components.
+  jump <- !identical(Sys.getenv("SSNAL_TERMS_COMPACT"), "0")
   part <- seq_len(p)
   smallest <- function(v, by, size, none) { out <- rep(none, size); o <- order(v, decreasing = TRUE); out[by[o]] <- v[o]; out }
   row_of <- rep(seq_len(m), count)
@@ -257,9 +269,11 @@
     of_row <- smallest(part[R@j + 1L], id[row_of], max(id), 0L)[id]
     new <- pmin(part, smallest(of_row[D@i + 1L], rep(seq_len(p), diff(D@p)), p, p))
     if (identical(new, part)) break
-    part <- new
+    # Each label points to a column in the same component. Follow a
+    # second link so that a long sequence needs fewer passes.
+    part <- if (jump) new[new] else new
   }
-  root <- sqrt(obs %||% rep(1, nrow(X)))
+  full_root <- sqrt(obs %||% rep(1, nrow(X)))
   X_new <- X; w_new <- w; pieces <- list()
   for (k in unique(of_row[!simple])) {
     rows <- which(of_row == k); cols <- which(part == k); q <- length(rows)
@@ -269,9 +283,16 @@
     if (is.null(f)) next
     B <- f$B(); N <- f$N
     if (!all(is.finite(B)) || max(abs(A %*% B - diag(q))) > 1e-6) next
-    XB <- f$times(X[, cols, drop = FALSE])
+    # A trend may be only one part of a mixed model. Transform its
+    # distinct rows and expand them before the joint fit. Other terms
+    # retain every row and all correlations with the trend.
+    idx <- NULL
+    for (block in indicators) if (identical(block$cols, cols)) { idx <- block; break }
+    Z <- if (is.null(idx)) X[, cols, drop = FALSE] else X[idx$first, cols, drop = FALSE]
+    root <- if (is.null(idx)) full_root else sqrt(idx$W)
+    XB <- f$times(Z)
     if (length(cols) > q) {
-      XN <- X[, cols, drop = FALSE] %*% N
+      XN <- Z %*% N
       f <- qr(root * XN, tol = 1e-9)
       if (f$rank < ncol(N)) next
       shift <- qr.coef(f, root * XB)
@@ -282,13 +303,14 @@
       XB <- cbind(XB, XN %*% R)
     }
     # A combination without observations is zero up to rounding.
-    size <- sqrt(colSums(X[, cols, drop = FALSE]^2) %*% B^2)
-    XB[, sqrt(colSums(XB^2)) <= 1e-11 * size] <- 0
+    squares <- function(Y) if (is.null(idx)) colSums(Y^2) else colSums(idx$count * Y^2)
+    size <- sqrt(squares(Z) %*% B^2)
+    XB[, sqrt(squares(XB)) <= 1e-11 * size] <- 0
     # The lasso does not change when a row and its weight are scaled together.
     scale <- if (mcp) rep(1, q) else w[id[rows]]
     B[, seq_len(q)] <- sweep(B[, seq_len(q), drop = FALSE], 2L, scale, "/")
     XB[, seq_len(q)] <- sweep(XB[, seq_len(q), drop = FALSE], 2L, scale, "/")
-    X_new[, cols] <- XB
+    X_new[, cols] <- if (is.null(idx)) XB else XB[idx$level, , drop = FALSE]
     if (!mcp) w_new[id[rows]] <- 1
     pieces[[length(pieces) + 1L]] <- list(rows = rows, cols = cols, B = B)
   }

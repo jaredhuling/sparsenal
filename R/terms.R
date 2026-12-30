@@ -372,12 +372,39 @@ print.sparsenal_term <- function(x, ...) {
        scaled = TRUE, copies = TRUE, own = c(own, own), parts = cbind(at, m + at), groups = g)
 }
 
+# One row per observed factor level, including the reference. Check the
+# actual columns since reference = TRUE also accepts arbitrary matrices.
+# In a fold with missing levels, keep the original rank and weight checks.
+.terms_indicator <- function(x, cols, w) {
+  n <- nrow(x); k <- length(cols) + 1L
+  if (n < 2 * k) return(NULL)
+  z <- if (identical(cols, seq_len(ncol(x)))) x else x[, cols, drop = FALSE]
+  at <- which(z != 0)
+  if (length(at) > n || any(z[at] != 1)) return(NULL)
+  row <- (at - 1L) %% n + 1L
+  if (anyDuplicated(row)) return(NULL)
+  level <- rep(1L, n)
+  level[row] <- (at - 1L) %/% n + 2L
+  first <- match(seq_len(k), level)
+  if (anyNA(first)) return(NULL)
+  count <- tabulate(level, k)
+  W <- if (is.null(w)) count else as.numeric(rowsum(w, level))
+  if (any(W <= 0)) return(NULL)
+  list(cols = cols, first = first, level = level, W = W, count = count)
+}
+
 # Noise levels of the blocks of a fuse() term, from the centered columns X with
 # weights w that sum to n. The rows of b$M are repeated for each predictor, a row
 # of b$all.
-.fuse_noise <- function(b, X, w) {
+.fuse_noise <- function(b, X, w, index = NULL) {
   n <- nrow(X); q <- nrow(b$all); r <- nrow(b$M)
-  X <- X[, as.integer(t(b$all)), drop = FALSE]          # the units of the first predictor, then the second
+  # For indicators, replacing identical rows by one with their total
+  # weight preserves every weighted inner product, including those
+  # used in the projection below. The denominator and floor still use n.
+  if (!is.null(index)) {
+    X <- X[index$first, index$cols, drop = FALSE]
+    w <- index$W
+  } else X <- X[, as.integer(t(b$all)), drop = FALSE]
   if (!is.null(w)) X <- sqrt(w) * X
   N <- .sparse_null_basis(b$M)
   if (ncol(N) > 0L) {
@@ -405,16 +432,18 @@ print.sparsenal_term <- function(x, ...) {
     A <- Matrix::Cholesky(Matrix::forceSymmetric(A), Imult = 1e-12 * max(Matrix::diag(A)), LDL = FALSE)
     part <- function(at) as.matrix(Matrix::solve(A, Matrix::t(b$M[at, , drop = FALSE])))
   }
+  rows <- seq_len(nrow(X))
+  gram <- function(Z) .robust_weighted_gram_cpp(Z, rows, rep(1, length(rows)))
   v <- matrix(0, r, q)
   parts <- split(seq_len(r), (seq_len(r) - 1L) %/% 1000L)
   for (l in seq_len(q)) {
     Z <- X[, (l - 1L) * k + seq_len(k), drop = FALSE]
     if (!b$smooth && ncol(N) == 0L) {       # the diagonal of M A^-1 Z'Z A^-1 M', for a sparse M
-      H <- as.matrix(Matrix::solve(A, t(as.matrix(Matrix::solve(A, .robust_weighted_gram_cpp(Z, seq_len(n), rep(1, n)))))))
+      H <- as.matrix(Matrix::solve(A, t(as.matrix(Matrix::solve(A, gram(Z))))))
       v[, l] <- pmax(Matrix::rowSums((b$M %*% H) * b$M), 0) / n
       next
     }
-    V <- if (n > k) .robust_weighted_gram_cpp(Z, seq_len(n), rep(1, n))
+    V <- if (n > k) gram(Z)
     for (at in parts) {
       P_at <- part(at)
       v[at, l] <- (if (is.null(V)) colSums((Z %*% P_at)^2) else colSums((V %*% P_at) * P_at)) / n
@@ -428,7 +457,7 @@ print.sparsenal_term <- function(x, ...) {
 # repeats the columns that latent groups share.
 # `s` are the units of the coefficients, X the centered columns and w_obs
 # the observation weights, which sum to n, or NULL.
-.resolve_terms <- function(terms, x_names, p, s, X, w_obs, standardize, other, mcp) {
+.resolve_terms <- function(terms, x_names, p, s, X, w_obs, standardize, other, mcp, raw = NULL) {
   if (inherits(terms, "sparsenal_term")) terms <- list(terms)
   if (!is.list(terms) || !length(terms) || !all(vapply(terms, inherits, NA, "sparsenal_term")))
     stop("terms must be a list of lasso(), group(), fuse() and hierarchy() terms", call. = FALSE)
@@ -456,13 +485,17 @@ print.sparsenal_term <- function(x, ...) {
   at <- integer(p); at[from] <- seq_along(from)
   i <- j <- v <- id <- w <- dir <- NULL; rows <- 0L
   pair <- integer(length(from))         # the column of the other part of a coefficient with two parts
+  indicators <- list()
   index <- copies <- vector("list", length(blocks))
   for (t in seq_along(blocks)) {
     b <- blocks[[t]]; term <- terms[[t]]
     if (!is.null(b$parts)) { jt <- length(from) + b$j; copies[[t]] <- length(from) + b$parts; half <- length(b$own) / 2; pair <- c(pair, length(from) + c(half + seq_len(half), seq_len(half))); from <- c(from, b$own) } else
       if (isTRUE(b$copies)) { jt <- copies[[t]] <- length(from) + seq_along(b$j); from <- c(from, b$j) } else jt <- at[b$j]
     pair <- c(pair, integer(length(from) - length(pair)))
-    noise <- if (!b$scaled && (mcp || (standardize && is.null(term$weights)))) .fuse_noise(b, X, w_obs)
+    idx <- if (!is.null(raw) && term$type == "fuse" && !isFALSE(term$reference))
+      .terms_indicator(raw, as.integer(b$all), w_obs)
+    if (!is.null(idx) && !length(copied)) indicators[[length(indicators) + 1L]] <- idx
+    noise <- if (!b$scaled && (mcp || (standardize && is.null(term$weights)))) .fuse_noise(b, X, w_obs, idx)
     if (!is.null(noise) && !all(is.finite(noise) & noise > 0))
       stop(sprintf("%s(): the columns of the term are constant", term$type), call. = FALSE)
     wt <- term$weights %||% (if (standardize && !b$scaled) noise else b$w)
@@ -486,5 +519,5 @@ print.sparsenal_term <- function(x, ...) {
   if (!any(w[id] > 0)) stop("the terms contain no penalty (all weights are zero)", call. = FALSE)
   kept <- which(w > 0 | dir)
   list(D = methods::as(D[on, , drop = FALSE], "CsparseMatrix"), id = match(id[on], kept), w = w[kept], dir = if (any(dir)) structure(dir[kept], pair = pair), from = from,
-       terms = terms, blocks = lapply(index, function(k) match(k, kept)), rest = rest, copies = copies, scale = s)
+       indicators = indicators, terms = terms, blocks = lapply(index, function(k) match(k, kept)), rest = rest, copies = copies, scale = s)
 }
