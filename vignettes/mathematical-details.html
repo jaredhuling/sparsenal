@@ -1304,7 +1304,7 @@ demonstrate this, we simulate a lasso problem with <span class="math inline">\(n
 <span id="cb3-16"><a href="#cb3-16" tabindex="-1"></a>  <span class="at">difference_from_kkt =</span> <span class="fu">max</span>(<span class="fu">abs</span>(cert[, <span class="st">&quot;R&quot;</span>] <span class="sc">-</span> fit<span class="sc">$</span>kkt)),</span>
 <span id="cb3-17"><a href="#cb3-17" tabindex="-1"></a>  <span class="at">difference_from_gap =</span> <span class="fu">max</span>(<span class="fu">abs</span>(cert[, <span class="st">&quot;gap&quot;</span>] <span class="sc">-</span> fit<span class="sc">$</span>gap)))</span>
 <span id="cb3-18"><a href="#cb3-18" tabindex="-1"></a><span class="co">#&gt;           largest_R         largest_gap difference_from_kkt difference_from_gap </span></span>
-<span id="cb3-19"><a href="#cb3-19" tabindex="-1"></a><span class="co">#&gt;        5.486314e-16        5.795029e-14        3.828284e-16        3.024421e-14</span></span></code></pre></div>
+<span id="cb3-19"><a href="#cb3-19" tabindex="-1"></a><span class="co">#&gt;        5.500755e-16        5.784782e-14        3.828284e-16        3.286066e-14</span></span></code></pre></div>
 <p>The values agree with <code>fit$kkt</code> and <code>fit$gap</code>
 up to rounding error. The objective at each point of this path exceeds
 the minimum at its <span class="math inline">\(\lambda\)</span> by at
@@ -3233,8 +3233,9 @@ descent when <span class="math inline">\(p\le0.7n\)</span> and <span class="math
 <tr class="odd">
 <td align="left">Generalized lasso, differences on a graph</td>
 <td align="left">Newton steps on the sets of equal coefficients; without
-a design, an exact method of linear cost for a sequence and SSNAL for
-other graphs</td>
+a design, an exact method of linear cost for a sequence and <a href="https://jaredhuling.org/sparsenal/articles/computational-details.html#graph-denoising">repeated
+minimum cuts</a> for other graphs (Hochbaum, 2001; Chambolle and Darbon,
+2009)</td>
 <td align="left">Newton steps, each a Gaussian problem of the same
 type</td>
 </tr>
@@ -3321,6 +3322,9 @@ selection. <em>The Annals of Applied Statistics</em>, 5(1), 232 to
 253.</p>
 <p>Breslow, N. (1974). Covariance analysis of censored survival data.
 <em>Biometrics</em>, 30(1), 89 to 99. <a href="https://doi.org/10.2307/2529620" class="uri">https://doi.org/10.2307/2529620</a>.</p>
+<p>Chambolle, A. and Darbon, J. (2009). On total variation minimization
+and surface evolution using parametric maximum flows. <em>International
+Journal of Computer Vision</em>, 84(3), 288 to 307. <a href="https://doi.org/10.1007/s11263-009-0238-9" class="uri">https://doi.org/10.1007/s11263-009-0238-9</a>.</p>
 <p>Chiquet, J., Grandvalet, Y. and Charbonnier, C. (2012). Sparsity with
 sign-coherent groups of variables via the cooperative-Lasso. <em>The
 Annals of Applied Statistics</em>, 6(2), 795 to 830. <a href="https://doi.org/10.1214/11-AOAS520" class="uri">https://doi.org/10.1214/11-AOAS520</a>.</p>
@@ -3335,6 +3339,9 @@ censored data. <em>Journal of the American Statistical Association</em>,
 <p>Hintermüller, M., Ito, K. and Kunisch, K. (2002). The primal-dual
 active set strategy as a semismooth Newton method. <em>SIAM Journal on
 Optimization</em>, 13(3), 865 to 888. <a href="https://doi.org/10.1137/S1052623401383558" class="uri">https://doi.org/10.1137/S1052623401383558</a>.</p>
+<p>Hochbaum, D. S. (2001). An efficient algorithm for image
+segmentation, Markov random fields and related problems. <em>Journal of
+the ACM</em>, 48(4), 686 to 701. <a href="https://doi.org/10.1145/502090.502093" class="uri">https://doi.org/10.1145/502090.502093</a>.</p>
 <p>Hoefling, H. (2010). A path algorithm for the fused lasso signal
 approximator. <em>Journal of Computational and Graphical
 Statistics</em>, 19(4), 984 to 1006. <a href="https://doi.org/10.1198/jcgs.2010.09208" class="uri">https://doi.org/10.1198/jcgs.2010.09208</a>.</p>
@@ -3390,6 +3397,10 @@ Series B</em>, 67(2), 301 to 320. <a href="https://doi.org/10.1111/j.1467-9868.2
 <p>Zou, H. and Li, R. (2008). One-step sparse estimates in nonconcave
 penalized likelihood models. <em>The Annals of Statistics</em>, 36(4),
 1509 to 1533.</p>
+<hr />
+<p><em>Claude assisted with the writing of this article under the
+supervision of Jared Huling, who has reviewed all of the writing and
+work.</em></p>
 </div>
 
 

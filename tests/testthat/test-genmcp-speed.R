@@ -25,6 +25,8 @@
 }
 
 test_that("genMCP graph denoising: fixed elimination order gives the same points", {
+  skip_if_not_installed("withr")
+  withr::local_envvar(c(SSNAL_GRAPH_EXACT = "0"))   # without minimum cuts, which need no factorization
   g <- .grid_case(12, 20261102)
   # The fixed order is used: the path's solve scope reports its solves.
   msgs <- character(0)

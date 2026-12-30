@@ -139,26 +139,25 @@ gr <- fused_ratio(fu, c("tree", "grid", "map")); rr <- function(k) gr$ratio[gr$p
 gn <- lapply(c(logistic = "line_logistic", cox = "line_cox"), function(k) fused_ratio(fu, k, "fusednet"))
 im <- fu[fu$pattern == "image", ]; im_s <- function(s, n) im$seconds[im$solver == s & im$n == n]
 im5 <- read_results("benchmark", "structured", check_version = FALSE)$table; im5 <- im5[im5$problem == "image", ]; i5 <- function(s) im5[im5$solver == s, ]
-stopifnot(im5$sets == 5, i5("flsa")$low < i5("sparsenal")$seconds, i5("flsa")$seconds > i5("sparsenal")$seconds)
+img <- fused_ratio(fu, "image", "flsa"); img <- img[img$finished, ]; img <- img[order(img$n), ]
 tr <- fused_ratio(fu, "trend"); trx <- at("trend", "genlasso"); gg <- rbind(at("grid_logistic"), at("grid_cox"))
 top <- gg[which.max(gg$seconds), ]; stopifnot(top$pattern == "grid_cox", top$n == 3000, top$p == 2500)
 exact <- fu$finished & !(fu$pattern %in% c("trend", "signal") & fu$solver == "genlasso")
 stopifnot(max(fu$excess[exact]) < 1e-6, max(fu$excess[fu$solver == "sparsenal"], na.rm = TRUE) < 1e-10, all(gr$ratio > 1), all(gn$logistic$ratio > 1), all(gn$cox$ratio > 1),
-          all(gn$logistic$finished), all(gn$cox$finished), all(gg$finished), setdiff(im$n[im$solver == "flsa" & im$finished], c(400, 900, 2500, 4900, 10000)) == numeric(),
-          all(vapply(c(400, 900), function(n) im_s("flsa", n) < im_s("sparsenal", n), NA)), all(vapply(c(4900, 10000), function(n) im_s("flsa", n) > im_s("sparsenal", n), NA)),
-          sum(!fu$finished & fu$solver == "sparsenal") == 1, !any(im$finished[im$n == 90000]), identical(im$n[im$solver == "genlasso" & !im$finished], c(10000, 40000, 90000)), !im$finished[im$solver == "flsa" & im$n == 40000],
+          all(gn$logistic$finished), all(gn$cox$finished), all(gg$finished), all(fu$finished[fu$solver == "sparsenal"]), im5$sets == 5, i5("flsa")$low > i5("sparsenal")$high,
+          identical(img$n, c(400, 900, 2500, 4900, 10000)), all(img$ratio > 1), identical(im$n[im$solver == "genlasso" & !im$finished], c(10000, 40000, 90000)),
           identical(trx$excess > 1e-6, trx$n >= 3000))
 ```
 
 ```{r fig-fused-n, eval = has_pkg("ggplot2"), fig.width = 10, out.width = "100%", fig.height = 6.2, fig.cap = "Fused lasso for other patterns and models: time for a path of 30 values of lambda at default settings, one simulated data set per point. The six regression problems have 400 predictors. An arrow marks a run that was stopped after 10 minutes. No other package was timed on the logistic grid."}
 panels <- c(tree = "Tree", grid = "Grid", map = "Map", grid_logistic = "Grid, logistic", line_logistic = "Line, logistic", line_cox = "Line, Cox", image = "Image without predictors", trend = "Linear trend")
 fd <- fu[fu$pattern %in% names(panels) & (fu$p == 400 | fu$pattern %in% c("image", "trend")), ]
-fd <- fd[!(fd$pattern == "image" & fd$n == 90000), ]; fd$stopped <- !fd$finished; fd$seconds[fd$stopped] <- 600
+fd$stopped <- !fd$finished; fd$seconds[fd$stopped] <- 600
 fd$panel <- factor(panels[fd$pattern], panels); fd <- fd[order(fd$solver == "sparsenal", fd$n), ]
 lab <- data.frame(panel = factor(panels[c("tree", "tree", "grid", "grid", "map", "map", "grid_logistic", "line_logistic", "line_logistic", "line_cox", "line_cox", "image", "image", "image", "trend", "trend")], panels),
                   solver = c("genlasso", "sparsenal", "genlasso", "sparsenal", "genlasso", "sparsenal", "sparsenal", "fusednet", "sparsenal", "fusednet", "sparsenal", "genlasso", "sparsenal", "flsa", "genlasso", "sparsenal"),
-                  n = c(3000, 30000, 4000, 30000, 4000, 30000, 10000, 3000, 20000, 3000, 20000, 900, 14000, 420, 900, 3000),
-                  seconds = c(14, 0.045, 190, 0.045, 190, 0.045, 0.18, 4, 0.2, 4, 0.2, 90, 1.5, 0.006, 1, 0.0022))
+                  n = c(3000, 30000, 4000, 30000, 4000, 30000, 10000, 3000, 20000, 3000, 20000, 800, 30000, 1300, 900, 3000),
+                  seconds = c(14, 0.045, 190, 0.045, 190, 0.045, 0.18, 4, 0.2, 4, 0.2, 150, 0.3, 0.7, 1, 0.0022))
 ggplot(fd, aes(n, seconds, group = solver)) +
   geom_line(aes(colour = solver, linetype = solver, linewidth = solver)) +
   geom_segment(data = fd[fd$stopped, ], aes(xend = n, yend = seconds * 2.6, colour = solver), linewidth = 0.6, arrow = grid::arrow(length = grid::unit(5, "pt"), type = "closed")) +
@@ -173,7 +172,7 @@ ggplot(fd, aes(n, seconds, group = solver)) +
 
 In linear models, genlasso takes `r round(min(rr("tree")))` to `r round(max(rr("tree")), -1)` times as long as sparsenal on a tree, `r round(min(rr("grid")))` to more than `r big(floor(max(rr("grid")) / 100) * 100)` times as long on a grid, and `r round(min(rr("map")))` to more than `r big(floor(max(rr("map")) / 100) * 100)` times as long on a map. These ranges are over `r nrow(gr) / 3` sizes per pattern, with $n$ from 1,000 to 300,000 at $p$ = 400 and $p$ from 100 to 2,500 at $n$ = 3,000. genlasso was stopped after 10 minutes at `r sum(!gr$finished & gr$pattern == "grid")` sizes on the grid and at `r sum(!gr$finished & gr$pattern == "map")` on the map, where sparsenal takes at most `r secs(max(gr$seconds[!gr$finished]))` seconds. On a line, fusednet takes `r sprintf("%.1f", min(gn$logistic$ratio))` to `r round(max(gn$logistic$ratio))` times as long as sparsenal in the logistic model and `r sprintf("%.1f", min(gn$cox$ratio))` to `r round(max(gn$cox$ratio))` times as long in the Cox model. No other package was timed for logistic and Cox models on a grid. sparsenal takes at most `r secs(max(gg$seconds[-which.max(gg$seconds)]))` seconds for them, except in the Cox model with $n$ = 3,000 and $p$ = 2,500, which takes `r round(top$seconds)`.
 
-Without predictors, flsa is faster for the images with 400 and 900 pixels, and sparsenal for those with 4,900 and 10,000. At 2,500 pixels the order varies between images: over `r im5$sets[1]` images of this size, the median time is `r secs(i5("sparsenal")$seconds)` seconds for sparsenal, with a range of `r secs(i5("sparsenal")$low)` to `r secs(i5("sparsenal")$high)`, and `r secs(i5("flsa")$seconds)` for flsa, with a range of `r secs(i5("flsa")$low)` to `r secs(i5("flsa")$high)`. With 40,000 pixels, sparsenal takes `r round(im_s("sparsenal", 40000))` seconds and the other two packages were stopped after 10 minutes. With 90,000 pixels, which the figure leaves out, none of the three finished: sparsenal was stopped after 25 minutes and the others after 10. For the linear trend, genlasso takes `r round(min(tr$ratio))` to `r round(max(tr$ratio), -1)` times as long as sparsenal, and its objective exceeds the smallest one by up to `r sprintf("%.1f", 100 * max(trx$excess))` percent for series of 3,000 or more. quadrupen also fits the fused lasso on a grid. At its default settings, on a grid with $n$ = 1,200 and $p$ = 400, its objective is more than 10 percent above the smallest one. The article on [fusion](fusion.html) shows how these patterns are specified.
+Without predictors, the fused lasso for an image is solved by [repeated minimum cuts](computational-details.html#graph-denoising). sparsenal takes `r secs(im_s("sparsenal", 10000))` seconds for 10,000 pixels, `r sprintf("%.1f", im_s("sparsenal", 40000))` for 40,000 and `r round(im_s("sparsenal", 90000))` for 90,000. flsa takes `r sprintf("%.1f", min(img$ratio))` to `r round(max(img$ratio))` times as long for the images with up to 10,000 pixels, and both flsa and genlasso were stopped after 10 minutes for the two larger ones. The times depend on the image: over `r im5$sets[1]` images with 2,500 pixels, they range from `r secs(i5("sparsenal")$low)` to `r secs(i5("sparsenal")$high)` seconds for sparsenal and from `r secs(i5("flsa")$low)` to `r secs(i5("flsa")$high)` for flsa. For the linear trend, genlasso takes `r round(min(tr$ratio))` to `r round(max(tr$ratio), -1)` times as long as sparsenal, and its objective exceeds the smallest one by up to `r sprintf("%.1f", 100 * max(trx$excess))` percent for series of 3,000 or more. quadrupen also fits the fused lasso on a grid. At its default settings, on a grid with $n$ = 1,200 and $p$ = 400, its objective is more than 10 percent above the smallest one. The article on [fusion](fusion.html) shows how these patterns are specified.
 
 ```{r quadrupen-check}
 st <- read_results("benchmark", "structured", check_version = FALSE)$table; st <- st[st$problem == "grid", ]

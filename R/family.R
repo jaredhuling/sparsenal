@@ -627,7 +627,13 @@ NULL
 #' @noRd
 .genlasso_zero_probe <- function(g, D, gamma, lambda, solver_tol = 1e-8) {
   g <- as.double(g)
-  ans <- tryCatch(
+  # With gamma > 0 and differences along a line or the edges of a graph, the
+  # exact solvers of R/fit.R decide the question.
+  ans <- if (gamma > 0 && (.fused1d_exact_on() || .graph_exact_on())) tryCatch(
+    fused1d_path_cpp(g, .as_dgC_matrix(D), lambda, gamma, tol = solver_tol, fdev = 0, devmax = 2,
+                     return_dual = TRUE, chain = .fused1d_exact_on(), trend = FALSE, graph = .graph_exact_on()),
+    error = function(e) NULL)
+  if (!isTRUE(ans$recognized)) ans <- tryCatch(
     ssnal_genlasso_path_cpp(
       matrix(0, 1, 1), g, .as_dgC_matrix(D),
       lambda = lambda, gamma = gamma,

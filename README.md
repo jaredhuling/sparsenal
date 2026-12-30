@@ -631,7 +631,7 @@ Times in seconds
 | Fused lasso on a line | n = 200, p = 1,000 | 0.012 | fusednet 0.33, genlasso 1.6, quadrupen 2.4 |
 | Logistic fused lasso on a line | n = 1,000, p = 300 | 0.048 | fusednet 0.33 |
 | Fused lasso on a grid | n = 1,200, p = 400 | 0.031 | genlasso 22, quadrupen 24 |
-| Fused lasso for an image | 50 by 50 | 0.75 | flsa 0.94, genlasso 93 |
+| Fused lasso for an image | 50 by 50 | 0.073 | flsa 0.94, genlasso 90 |
 | Fused lasso for a signal | length 100,000 | 0.12 | fusednet 0.042, flsa 0.11, genlasso 3.3 |
 | Linear trend filtering | length 1,000 | 0.004 | genlasso 0.22 |
 | Overlapping group lasso, direct | n = 5,000, p = 200 | 0.039 | vennLasso 0.021 |

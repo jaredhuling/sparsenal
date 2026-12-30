@@ -288,7 +288,7 @@ To justify the signs in the third case, minimize over $t_2$ for each $t_1$. The 
 
 ### C. Fusion penalties on graphs {#group-fusion-cycles}
 
-Section 7 describes the verification of the sets for single differences. The first three paragraphs of this part consider groups of differences, weights and penalties on single coefficients. There, $D_{\mathcal Z}$ contains the rows of $D$ for the differences that are zero, and $h$ is the part of the score that these differences have to balance. The later paragraphs concern the equations of the [semismooth Newton method](https://jaredhuling.org/sparsenal/articles/mathematical-details.html#selection-newton), which is used for trend filtering and some other penalties. Its matrix $H=X^\top WX+\omega^{-1}I$ has a separate equation for each penalized difference.
+Section 7 describes the verification of the sets for single differences. The first three paragraphs of this part consider groups of differences, weights and penalties on single coefficients. In these paragraphs, $D_{\mathcal Z}$ contains the rows of $D$ for the differences that are zero, and $h$ is the part of the score that these differences have to balance. The next topic is [denoising on a graph](#graph-denoising), where no equations have to be solved. The later paragraphs concern the equations of the [semismooth Newton method](https://jaredhuling.org/sparsenal/articles/mathematical-details.html#selection-newton), which is used for trend filtering and some other penalties. Its matrix $H=X^\top WX+\omega^{-1}I$ has a separate equation for each penalized difference.
 
 **Groups of differences.** When several series change together, the capacity of an edge applies to the length of a vector, and the maximum flow algorithms no longer apply. The problem can instead be stated as finding a point that belongs to two convex sets. Let $\mathcal A$ be the set of vectors with $D_{\mathcal Z}^\top z=h$ and $\mathcal B$ the set with $\lVert z_g\rVert_2\le\lambda w_g$ for all zero groups. A point in both sets is found with the Douglas-Rachford iteration
 
@@ -301,6 +301,34 @@ The projection on $\mathcal B$ rescales each group that exceeds its bound. The p
 **A tree with weights.** The following example shows how the flow on a graph without cycles is computed when the rows of $D$ have different weights. Suppose the penalty on three counties has the rows $(1,-1,0)$ and $(0,2,-2)$ and $h=(3,-1,-2)^\top$. The equation for the first county gives $z_1=3$, and the equation for the third gives $-2z_2=-2$, so $z_2=1$. The equation for the second county, $-z_1+2z_2=-1$, then holds because the elements of $h$ sum to zero. The number of operations is proportional to the number of edges.
 
 **Penalized coefficients.** A row that penalizes a single coefficient is treated as an edge to an additional vertex whose value is fixed at zero. A component connected to this vertex has all coefficients equal to zero and does not contribute a column to $N$.
+
+<span id="graph-denoising"></span>**Denoising on a graph.** Suppose there are no predictors and each vertex has one observation, such as a pixel of an image. We then minimize
+
+$$
+\frac12\sum_iw_i(y_i-\beta_i)^2+\lambda\sum_{e=(i,j)}c_e\lvert\beta_i-\beta_j\rvert ,
+$$
+
+with observation weights $w_i>0$ and edge weights $c_e>0$. An image can have thousands of distinct values, and the equations for these values are then expensive to solve. They are not needed here, because the solution can be found from maximum flows alone. We begin with one common value for each connected component and divide the sets of equal coefficients until the optimality conditions hold.
+
+Consider a connected set $V$, and suppose the flows on the edges that leave $V$ are known. Let $h_i$ be $w_iy_i$ minus the net flow out of vertex $i$ along these edges, and let $t=\sum_{i\in V}h_i/\sum_{i\in V}w_i$, which is the best common value for $V$. This common value is optimal if a flow within the capacities $\lambda c_e$ has the net outflow $h_i-w_it$ at each vertex of $V$. Otherwise some of the supply remains when the flow is at its maximum. Let $S$ be the set of vertices that can be reached from the remaining supply along edges with unused capacity, which is the smallest minimum cut.
+
+The solution $b$ on $V$ is larger than $t$ on $S$ and at most $t$ on the other vertices. To show this, let $A=\{i\in V:b_i>t\}$. By the optimality conditions there is a flow within the capacities whose net outflow at $i$ is $h_i-w_ib_i$. For any subset $B$ of $V$ with boundary $\delta(B)$ in $V$, the net outflow from $B$ is at most the capacity of $\delta(B)$, and therefore
+
+$$
+\sum_{i\in B}(h_i-w_it)-\lambda\sum_{e\in\delta(B)}c_e\ \le\ \sum_{i\in B}w_i(b_i-t)\ \le\ \sum_{i\in A}w_i(b_i-t).
+$$
+
+For $B=A$ both inequalities are equalities, because on each edge of $\delta(A)$ the vertex in $A$ has the larger value and the flow out of $A$ is equal to the capacity. If $B$ does not contain all of $A$, the second inequality is strict. Hence $A$ is the smallest set that maximizes the left side. Maximizing the left side is the same as minimizing the capacity of the cut, so $A=S$. This result is the threshold theorem of Hochbaum (2001), which holds for general convex losses.
+
+The flow on each edge between $S$ and the rest of $V$ is now known, since it is equal to the capacity. The two parts are therefore separate problems of the same form, and each is divided again unless its common value is optimal. Neither part is empty, because the weighted mean of $b$ on $V$ is $t$, so there are fewer than $p$ divisions. As an example, take the ring of four regions with means $(2,2,-2,-2)$ from the [companion article](https://jaredhuling.org/sparsenal/articles/mathematical-details.html#graph-cuts) and $\lambda=1$. The common value is $t=0$. Regions 1 and 2 have a supply of four units, but the two edges to regions 3 and 4 have a combined capacity of two. The regions are divided into $\{1,2\}$ and $\{3,4\}$, the vector $h$ becomes $(1,1,-1,-1)$, and this is also the solution.
+
+Chambolle and Darbon (2009) describe this algorithm for total variation as one of several versions of the parametric maximum flow method. In sparsenal all sets are divided in one flow calculation, which starts from the flow at the previous value of $\lambda$. The final flow provides the dual variables, from which the duality gap is computed. The same calculation is used for the weighted least squares steps of Poisson and logistic models without predictors and for the stages of the generalized MCP.
+
+```{r graph-denoising-check}
+ring <- graph_diff_matrix(cbind(1:4, c(2, 3, 4, 1)), 4)
+fit <- sparsenal(NULL, c(2, 2, -2, -2), penalty = "genlasso", D = ring, lambda = 1)
+as.numeric(fit$beta)
+```
 
 <span id="dense-components"></span>**Centering the sums.** In a generalized linear model the sums $U=XN$ are retained as long as the sets do not change. With the weighted mean $\bar x_W$ of the predictors,$$
 W^{1/2}(X-\mathbf 1\bar x_W^\top)N=W^{1/2}\{U-\mathbf 1(N^\top\bar x_W)^\top\}.
@@ -467,6 +495,10 @@ The refined solution replaces the original one only if it passes the certificate
 **Prediction with several responses.** For a multi-response model with $L$ values of $\lambda$, the predictions for response $k$ at new observations are $x_{\mathrm{new}}B_k+\mathbf 1a_k^\top$, where $B_k$ and $a_k$ contain the coefficients and intercepts on the original scale. The new predictors are not centered again, and a sparse matrix is multiplied directly. For 6,000 new observations and 800 predictors, a dense copy would require 38.4 megabytes, whereas the predictions for three responses at six values of $\lambda$ require 0.864 megabytes.
 
 ## References
+
+Chambolle, A. and Darbon, J. (2009). On total variation minimization and surface evolution using parametric maximum flows. *International Journal of Computer Vision*, 84(3), 288 to 307. <https://doi.org/10.1007/s11263-009-0238-9>.
+
+Hochbaum, D. S. (2001). An efficient algorithm for image segmentation, Markov random fields and related problems. *Journal of the ACM*, 48(4), 686 to 701. <https://doi.org/10.1145/502090.502093>.
 
 Osborne, M. R., Presnell, B. and Turlach, B. A. (2000). On the LASSO and its dual. *Journal of Computational and Graphical Statistics*, 9(2), 319 to 337. <https://doi.org/10.1080/10618600.2000.10474883>.
 

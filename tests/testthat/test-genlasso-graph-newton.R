@@ -46,7 +46,8 @@ test_that("rank-deficient graph heads use the exact head, not a singular LU", {
 
 test_that("graph Newton steps give the factorization's path (tall, denoising, CG)", {
   skip_if_not_installed("withr")
-  withr::local_envvar(c(SSNAL_NO_GAUSSIAN_FACE = "1"))
+  # without the solvers that come before these steps by default
+  withr::local_envvar(c(SSNAL_NO_GAUSSIAN_FACE = "1", SSNAL_GRAPH_EXACT = "0"))
   set.seed(20261018)
   p <- 60L; n <- 120L
   D <- .random_graph(p, 2 * p, weighted = TRUE)

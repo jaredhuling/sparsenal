@@ -244,6 +244,9 @@ NULL
 # Exact solver for linear trend filtering (inst/include/trend_exact.h);
 # SSNAL_TREND_EXACT=0 is the off switch.
 .trend_exact_on <- function() !identical(Sys.getenv("SSNAL_TREND_EXACT"), "0")
+# Exact solver for differences along the edges of any graph
+# (inst/include/graph_exact.h); SSNAL_GRAPH_EXACT=0 is the off switch.
+.graph_exact_on <- function() !identical(Sys.getenv("SSNAL_GRAPH_EXACT"), "0")
 
 #' @rdname sparsenal
 #' @export
@@ -2127,14 +2130,16 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
           # its points are certified below (polish only where a check fails).
           # SSNAL_FUSED1D_EXACT=0 is the off switch. Second differences (linear
           # trend filtering, gamma = 0) are solved in the same call by a working
-          # set of knots (inst/include/trend_exact.h). Any other D returns
-          # recognized = FALSE and takes the engine.
-          res <- if (gl_identity && (.fused1d_exact_on() || .trend_exact_on()))
+          # set of knots (inst/include/trend_exact.h), and differences on any
+          # other graph by minimum cuts (inst/include/graph_exact.h). Any other
+          # D returns recognized = FALSE and takes the engine.
+          res <- if (gl_identity && (.fused1d_exact_on() || .trend_exact_on() || .graph_exact_on()))
             .solver_call(fused1d_path_cpp, control, y, Dsparse, lambda, gamma, tol = tol,
                          dfmax = dfmax, pmax = pmax, fdev = fdev, devmax = devmax,
                          nulldev = nulldev, obs_weights = if (gauss_denoise) gauss_dw,
                          return_dual = TRUE, dual_if_missed = TRUE,
-                         chain = .fused1d_exact_on(), trend = .trend_exact_on())
+                         chain = .fused1d_exact_on(), trend = .trend_exact_on(),
+                         graph = .graph_exact_on())
           if (!isTRUE(res$recognized)) {
           # Weighted denoising takes the identity mode with H0 = diag(wn + 1/sigma).
           res <- .solver_call(ssnal_genlasso_path_cpp, control, A_arg, y, Dsparse, lambda, gamma,

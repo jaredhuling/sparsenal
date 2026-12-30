@@ -753,8 +753,9 @@ inline bool sparse_repass_enabled() {
 }
 
 // Weighted denoising, 1/2 sum w (x - y)^2 + lam ||D x||_1 (w null: 1), when D is
-// a chain (fused1d_exact.h) or has rows of second differences (trend_exact.h):
-// the exact solvers, started from the knots of the dual z = [0; z2]. Returns
+// a chain (fused1d_exact.h), has rows of second differences (trend_exact.h) or
+// differences on another graph (graph_exact.h): the exact solvers, the last two
+// started from the dual z = [0; z2]. Returns
 // false, with r untouched, for any other D and when the solution does not pass
 // genlasso_kkt at tol. The IRLS steps of a GLM and the stages of generalized
 // MCP without a design matrix are such problems (defined in src/utilities.cpp).

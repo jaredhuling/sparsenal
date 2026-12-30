@@ -68,8 +68,8 @@ test_that("sparse genlasso uses actual dimensions and agrees with independent co
   skip_on_cran()
   skip_if_not_installed("CVXR")
   skip_if_not_installed("withr")
-  # The sparse fits use the engine behind the active-set solver, the dense ones the default.
-  engine <- function(code) withr::with_envvar(c(SSNAL_NO_GAUSSIAN_FACE = "1"), code)
+  # The sparse fits use the engine behind the active-set solver and the exact graph solver, the dense ones the default.
+  engine <- function(code) withr::with_envvar(c(SSNAL_NO_GAUSSIAN_FACE = "1", SSNAL_GRAPH_EXACT = "0"), code)
   set.seed(907004)
   p <- 8
   D <- .as_dgC_matrix(rbind(as.matrix(fusion_matrix_1d(p)),c(1,rep(0,p-2),-1)))

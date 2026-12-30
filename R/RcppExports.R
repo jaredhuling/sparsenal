@@ -605,8 +605,8 @@ glm_structured_path_cpp <- function(x, y, w, offset, binomial, D, N, id, uw, l1,
     .Call(`_sparsenal_selection_certify_cpp`, X, y, D, id, w, lambda, beta, dual, tol, head)
 }
 
-fused1d_path_cpp <- function(y, D, lambda, gamma, tol, dfmax = -1L, pmax = -1L, fdev = 1e-5, devmax = 0.999, nulldev = 0.0, obs_weights = NULL, return_dual = FALSE, dual_if_missed = FALSE, chain = TRUE, trend = TRUE) {
-    .Call(`_sparsenal_fused1d_path_cpp`, y, D, lambda, gamma, tol, dfmax, pmax, fdev, devmax, nulldev, obs_weights, return_dual, dual_if_missed, chain, trend)
+fused1d_path_cpp <- function(y, D, lambda, gamma, tol, dfmax = -1L, pmax = -1L, fdev = 1e-5, devmax = 0.999, nulldev = 0.0, obs_weights = NULL, return_dual = FALSE, dual_if_missed = FALSE, chain = TRUE, trend = TRUE, graph = TRUE) {
+    .Call(`_sparsenal_fused1d_path_cpp`, y, D, lambda, gamma, tol, dfmax, pmax, fdev, devmax, nulldev, obs_weights, return_dual, dual_if_missed, chain, trend, graph)
 }
 
 graph_head_lambda_max_cpp <- function(from, to, w, g) {

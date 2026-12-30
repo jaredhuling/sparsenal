@@ -6,6 +6,7 @@
 #include "ssnal_engine_groupfused.h"
 #include "fused1d_exact.h"
 #include "trend_exact.h"
+#include "graph_exact.h"
 #include "graph_flow.h"
 #include "families.h"
 #include "penalty_twin.h"
@@ -282,9 +283,8 @@ bool genlasso_denoise_exact(const Eigen::SparseMatrix<double>& D, const VectorXd
       return true;
     }
   }
-  if (on("SSNAL_TREND_EXACT")) {
-    const TrendRows t = trend_detect(D);
-    if (!t.ok) return false;
+  const TrendRows t = on("SSNAL_TREND_EXACT") ? trend_detect(D) : TrendRows();
+  if (t.ok) {
     const bool moved = !t.order.empty();
     const VectorXd yt = moved ? trend_place(t, y) : y, wt = moved && w ? trend_place(t, *w) : VectorXd();
     const VectorXd* wp = moved && w ? &wt : w;
@@ -298,6 +298,18 @@ bool genlasso_denoise_exact(const Eigen::SparseMatrix<double>& D, const VectorXd
     r.beta = trend_columns(t, s.b); r.z = VectorXd::Zero(p + m); r.z.tail(m) = z2; r.kkt = au.kkt; r.outer = (int)s.rounds; r.exact = true;
     return true;
   }
+  if (on("SSNAL_GRAPH_EXACT") && (!w || w->minCoeff() > 0.0)) {
+    const GraphRows g = graph_exact_detect(D);
+    if (!g.valid) return false;
+    GraphCutSolver s(g, y, w);
+    if (z.size() == p + m) s.start(z.tail(m));
+    s.solve(lam);
+    const Fused1dAudit au = graph_audit(g, s.b, y, w, nullptr, s.z, 0.0, lam, Atb_scale);
+    if (!(au.kkt <= tol)) return false;
+    diag_algorithm(Algorithm::graph_exact);
+    r.beta = s.b; r.z = VectorXd::Zero(p + m); r.z.tail(m) = s.z; r.kkt = au.kkt; r.outer = (int)s.rounds; r.exact = true;
+    return true;
+  }
   return false;
 }
 }  // namespace sparsenal
@@ -307,16 +319,18 @@ using namespace Rcpp;
 
 // Exact Gaussian 1-D fused lasso path (inst/include/fused1d_exact.h), with the
 // return shape of ssnal_genlasso_path_cpp. `recognized` is FALSE, and nothing
-// is solved, when D is not a chain (a disjoint union of paths with weighted
-// edges) or when gamma > 0 with unequal observation weights; the caller then
-// takes the general engine. gamma > 0 with equal weights c soft-thresholds
+// is solved, when D has none of the forms below or when gamma > 0 with unequal
+// observation weights; the caller then takes the general engine. A chain is a
+// disjoint union of paths with weighted edges. gamma > 0 with equal weights c soft-thresholds
 // each gamma = 0 solution at gamma lambda / c (fused1d_path), which is exact
 // for chain D.
 //
 // With gamma = 0, a D of second differences (linear trend filtering, any
 // spacing, any weights, several series) is solved by the working set of knots
-// of inst/include/trend_exact.h, with the same return shape. `chain` and
-// `trend` turn the two solvers on.
+// of inst/include/trend_exact.h, with the same return shape. Differences along
+// the edges of any other graph (images, maps, trees; gamma as for a chain) are
+// solved by minimum cuts (inst/include/graph_exact.h). `chain`, `trend` and
+// `graph` turn the three solvers on.
 // [[Rcpp::export]]
 List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y,
                       const Eigen::Map<Eigen::SparseMatrix<double>> D,
@@ -326,7 +340,7 @@ List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y,
                       double nulldev = 0.0,
                       Rcpp::Nullable<Rcpp::NumericVector> obs_weights = R_NilValue,
                       bool return_dual = false, bool dual_if_missed = false,
-                      bool chain = true, bool trend = true) {
+                      bool chain = true, bool trend = true, bool graph = true) {
   Eigen::SparseMatrix<double> Dc = D;
   const int p = Dc.cols(), m = Dc.rows();
   if (y.size() != p) Rcpp::stop("length(y) must equal ncol(D).");
@@ -346,7 +360,9 @@ List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y,
   if (chain) ch = sparsenal::fused1d_detect_chain(Dc);
   sparsenal::TrendRows tr;
   if (!ch.ok && trend && gamma == 0.0) tr = sparsenal::trend_detect(Dc);
-  if (!ch.ok && !tr.ok) return List::create(_["recognized"] = false);
+  sparsenal::GraphRows gr;
+  if (!ch.ok && !tr.ok && graph) gr = sparsenal::graph_exact_detect(Dc);
+  if (!ch.ok && !tr.ok && !gr.valid) return List::create(_["recognized"] = false);
 
   sparsenal::DiagnosticSession diagnostics(lambda.size());
   PathStop stop;
@@ -356,7 +372,8 @@ List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y,
   std::vector<sparsenal::Fused1dAudit> audits;
   const std::vector<sparsenal::GenlassoResult> res =
       ch.ok ? sparsenal::fused1d_path(ch, yv, Dc, lambda, tol, stop, owp, gamma, audits)
-            : sparsenal::trend_path(tr, yv, lambda, tol, stop, owp, audits);
+      : tr.ok ? sparsenal::trend_path(tr, yv, lambda, tol, stop, owp, audits)
+              : sparsenal::graph_path(gr, yv, lambda, tol, stop, owp, gamma, audits);
   const int nl = (int)res.size();
   Eigen::MatrixXd Beta(p, nl);
   Eigen::VectorXd kkt(nl), dev(nl), gap(nl); Eigen::VectorXi iters(nl);

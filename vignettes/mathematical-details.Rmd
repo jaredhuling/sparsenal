@@ -1318,7 +1318,7 @@ The table gives the default algorithm for each penalty with a dense design. "New
 | Group lasso | Newton steps on the nonzero groups; block coordinate descent when $p\le0.7n$ and $np^2\le5\times10^8$ | Newton steps on the nonzero groups |
 | Sparse group lasso | Newton steps on the nonzero groups | Newton steps on the nonzero groups |
 | Overlapping groups, direct | Newton steps with the [check for shared coefficients](#nested-regression) | The same, on the original likelihood |
-| Generalized lasso, differences on a graph | Newton steps on the sets of equal coefficients; without a design, an exact method of linear cost for a sequence and SSNAL for other graphs | Newton steps, each a Gaussian problem of the same type |
+| Generalized lasso, differences on a graph | Newton steps on the sets of equal coefficients; without a design, an exact method of linear cost for a sequence and [repeated minimum cuts](https://jaredhuling.org/sparsenal/articles/computational-details.html#graph-denoising) for other graphs (Hochbaum, 2001; Chambolle and Darbon, 2009) | Newton steps, each a Gaussian problem of the same type |
 | Generalized lasso, other $D$ | SSNAL; if the rows of $D$ are independent and contain many nonzero elements, conversion to a lasso (Tibshirani and Taylor, 2011) | The same within each Newton step |
 | Group fused lasso | Newton steps on the sets of equal coefficients; SSNAL without a design and for $p>3{,}000$ | Newton steps on the original likelihood (logit, Poisson log) |
 | MCP | Coordinate descent with [joint updates](#mcp-joint) | Newton steps |
@@ -1342,6 +1342,8 @@ Breheny, P. and Huang, J. (2011). Coordinate descent algorithms for nonconvex pe
 
 Breslow, N. (1974). Covariance analysis of censored survival data. *Biometrics*, 30(1), 89 to 99. <https://doi.org/10.2307/2529620>.
 
+Chambolle, A. and Darbon, J. (2009). On total variation minimization and surface evolution using parametric maximum flows. *International Journal of Computer Vision*, 84(3), 288 to 307. <https://doi.org/10.1007/s11263-009-0238-9>.
+
 Chiquet, J., Grandvalet, Y. and Charbonnier, C. (2012). Sparsity with sign-coherent groups of variables via the cooperative-Lasso. *The Annals of Applied Statistics*, 6(2), 795 to 830. <https://doi.org/10.1214/11-AOAS520>.
 
 Dai, X. and Huling, J. D. (2018). Selection and estimation optimality in high dimensions with the TWIN penalty. arXiv:1806.01936.
@@ -1351,6 +1353,8 @@ de Leeuw, J. and Lange, K. (2009). Sharp quadratic majorization in one dimension
 Efron, B. (1977). The efficiency of Cox's likelihood function for censored data. *Journal of the American Statistical Association*, 72(359), 557 to 565. <https://doi.org/10.1080/01621459.1977.10480613>.
 
 Hintermüller, M., Ito, K. and Kunisch, K. (2002). The primal-dual active set strategy as a semismooth Newton method. *SIAM Journal on Optimization*, 13(3), 865 to 888. <https://doi.org/10.1137/S1052623401383558>.
+
+Hochbaum, D. S. (2001). An efficient algorithm for image segmentation, Markov random fields and related problems. *Journal of the ACM*, 48(4), 686 to 701. <https://doi.org/10.1145/502090.502093>.
 
 Hoefling, H. (2010). A path algorithm for the fused lasso signal approximator. *Journal of Computational and Graphical Statistics*, 19(4), 984 to 1006. <https://doi.org/10.1198/jcgs.2010.09208>.
 
