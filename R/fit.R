@@ -1474,11 +1474,13 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
     }
     if (!is.null(res <- attr(group.weights, "path"))) {                 # a single fuse() term (R/terms-fit.R)
       mcp <- identical(penalty, "groupfusedmcp")
-      out <- list(beta = res$beta, a0 = rep(0, length(res$kkt)), lambda = res$lambda, df = .groupfused_df(Dsparse, res$beta, exact = !mcp),
-                  npasses = res$steps, kkt = res$kkt, converged = res$certified, family = "gaussian", call = match.call(),
+      fam <- glm_family_spec(family)$family
+      out <- list(beta = res$beta, a0 = res$a0 %||% rep(0, length(res$kkt)), lambda = res$lambda, df = .groupfused_df(Dsparse, res$beta, exact = !mcp),
+                  npasses = res$steps, kkt = res$kkt, converged = res$certified, family = fam$family, call = match.call(),
                   penalty = penalty, D = Dsparse, d.groups = dgid, group.weights = gw)
       out[[if (mcp) "local_gap" else "gap"]] <- res$gap
       if (mcp) out$gamma <- gamma
+      if (!gaussian_identity) out$link <- fam$link
       return(finish_fit(out, fit_spec, native = res, stop_rule = if (mcp) c(list(fdev = fdev_supplied), stop_convex[-1L]) else stop_convex))
     }
     if (!is.null(directions <- attr(group.weights, "direction"))) {     # terms with a direction (R/directed.R)

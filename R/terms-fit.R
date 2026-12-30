@@ -13,30 +13,42 @@
   match.arg(other[1L], c("penalized", "unpenalized"))
 }
 
-# A Gaussian model whose only term is fuse(f) for a factor f, with levels in a
-# sequence, is a smoothing problem for the level means. With W_l the total weight
+# A Gaussian model whose only term is fuse(f) for a factor f
+# is a smoothing problem for the level means. With W_l the total weight
 # and m_l the weighted mean of y at level l, and theta_l the fitted value there,
 #   sum_i w_i (y_i - theta_l(i))^2 = constant + sum_l W_l (m_l - theta_l)^2,
 # and the penalty depends on differences of theta only. The exact solvers for
-# first and second differences (fused1d_exact.h, trend_exact.h) then apply.
+# graphs and differences of orders one through four then apply.
 # .terms_levels() returns the level of each row (1 for the reference level), W
 # and the penalty matrix with the column of the reference level, or NULL when the
 # model has another form. SSNAL_TERMS_SMOOTH=0 is the off switch.
-.terms_levels <- function(op, x, w) {
+.terms_levels <- function(op, x, w, mcp, glm) {
   if (identical(Sys.getenv("SSNAL_TERMS_SMOOTH"), "0") || length(op$terms) != 1L || !is.null(op$dir)) return(NULL)
   term <- op$terms[[1L]]
-  if (term$type != "fuse" || is.list(term$columns) || isFALSE(term$reference) || !term$order %in% 1:2) return(NULL)
+  if (term$type != "fuse" || is.list(term$columns) || isFALSE(term$reference) || !term$order %in% 1:4) return(NULL)
   if (!identical(op$from, seq_len(ncol(x))) || !identical(as.integer(op$id), seq_len(nrow(op$D))) || any(op$w <= 0)) return(NULL)
+  # Require a single factor with no additional unpenalized columns.
+  if (length(op$rest)) return(NULL)
+  # For higher differences the level solver reads columns in sequence
+  # order. Repeated quadratic solves at unequal spacing are expensive in
+  # a GLM. Keep the general basis for these fits and for MCP trends.
+  if (term$order > 2L) {
+    if (mcp || !identical(.term_columns(term$columns, colnames(x), ncol(x)), seq_len(ncol(x)))) return(NULL)
+    if (glm && !is.null(term$positions)) {
+      spacing <- diff(term$positions)
+      if (any(abs(spacing - spacing[1L]) > 1e-12 * spacing[1L])) return(NULL)
+    }
+  }
   on <- which(x != 0)
   row <- (on - 1L) %% nrow(x) + 1L
   if (any(x[on] != 1) || anyDuplicated(row)) return(NULL)
   first <- -as.numeric(Matrix::rowSums(op$D))
   first[abs(first) <= 1e-12 * as.numeric(Matrix::rowSums(abs(op$D)))] <- 0        # rounding error
   D <- .as_dgC_matrix(Matrix::drop0(cbind(Matrix::Matrix(first, sparse = TRUE), op$D)), allow_empty_rows = TRUE)
-  if (term$order == 1L && any(diff(D@p) > 2L)) return(NULL)      # not a sequence
   level <- rep(1L, nrow(x)); level[row] <- (on - 1L) %/% nrow(x) + 2L
   W <- as.numeric(rowsum(w %||% rep(1, nrow(x)), factor(level, seq_len(ncol(D)))))
   total <- numeric(ncol(D)); total[sort(unique(level))] <- W
+  if ((glm || term$order > 2L) && any(total <= 0)) return(NULL)
   list(level = level, W = total, D = D)
 }
 
@@ -59,6 +71,7 @@
   keep <- seen[v$level]
   m[seen] <- as.numeric(rowsum(((w %||% 1) * y)[keep], v$level[keep])) / W[seen]
   if (!all(seen)) {
+    # Only a single sequence admits this interpolation.
     at <- .terms_places(v$D)
     if (is.null(at)) return(NULL)
     m[!seen] <- stats::approx(at[seen], m[seen], at[!seen], rule = 2)$y
@@ -84,6 +97,77 @@
        diagnostics = data.frame(point = seq_along(kkt), algorithms = fit$diagnostics$solver_route))
 }
 
+# For a single factor the logit loss depends on the weighted level means
+# when the offset is constant within a level. For the Poisson log link
+# replace exp(offset) by its weighted average within the level. The
+# difference in the two log likelihoods is constant in the parameters.
+.terms_glm_path <- function(op, y, w, offset, spec, lambda, nlambda, ratio, tol) {
+  v <- op$levels; W <- v$W; k <- length(W)
+  if (any(w <= 0)) return(NULL)
+  w <- w %||% rep(1, length(y))
+  offset <- offset %||% numeric(length(y))
+  level <- v$level
+  average <- function(a) as.numeric(rowsum(w * a, level)) / W
+  m <- average(y)
+  off <- offset[match(seq_len(k), level)]
+  if (any(off[level] != offset)) {
+    if (spec$code == 3L) return(NULL)
+    # Shift within each level to keep the exponential finite.
+    shift <- as.numeric(tapply(offset, level, max))
+    off <- shift + log(average(exp(offset - shift[level])))
+    if (any(!is.finite(off))) return(NULL)
+  }
+  # Use the formula model for the path head and separation checks.
+  lambda <- .validate_path_controls(lambda, nlambda, ratio, tol, NULL, 0, 2)
+  D <- op$inner$D / op$k
+  # With higher differences the normal equations for the path head
+  # square the condition number of D. Recover the full level score of
+  # the constrained fit and solve D' z = score by the trend recurrence.
+  trend <- is.null(lambda) && op$terms[[1L]]$order > 2L
+  head <- .groupfused_glm_head(op$X, y, D, op$id, op$w, w, offset, spec$family$family,
+                               if (trend) numeric() else lambda, nlambda, ratio)
+  if (trend) {
+    mu <- spec$family$linkinv(as.numeric(head$a + op$X %*% head$b) + offset)
+    score <- as.numeric(rowsum(w * (y - mu), level))
+    z <- trend_order_head_cpp(v$D, score)
+    if (is.null(z) || any(!is.finite(z))) return(NULL)
+    # Use the same margin above the threshold as lambda_max_groupfused().
+    head$lambda <- make_lambda_path_genlasso(1.005 * max(abs(z) / op$w), nlambda, ratio)
+  }
+  lambda <- sort(as.numeric(head$lambda), decreasing = TRUE)
+  if (!length(lambda) || any(!is.finite(lambda) | lambda <= 0)) return(NULL)
+  A <- .as_dgC_matrix(Matrix::Diagonal(x = op$w) %*% v$D)
+  # Keep lambda in the units of the original summed loss. Dividing A by
+  # its largest entry and multiplying lambda by it can make the inner
+  # stopping test too permissive for higher order differences.
+  if (any(abs(Matrix::rowSums(A)) > 1e-12 * pmax(1, Matrix::rowSums(abs(A))))) return(NULL)
+  # Group means can be fractions. The original responses have already
+  # passed validation. Only the inner working regressions use these means.
+  fit <- glm_genlasso_denoise_path_cpp(m, W, off, spec$code, spec$theta, spec$var_power,
+                                        A, lambda, 1, tol / 100, 200L, 200L, 100L)
+  if (any(!is.finite(fit$dual_z2)) || !all(is.finite(fit$kkt) & fit$kkt <= tol)) return(NULL)
+  # Restore the centered design and the original dual units before checking.
+  beta <- op$k * sweep(fit$beta[-1L, , drop = FALSE], 2L, fit$beta[1L, ])
+  a0 <- fit$a0 + fit$beta[1L, ] + as.numeric(crossprod(op$center / op$k, beta))
+  dual <- op$w * fit$dual_z2
+  # Check the same score, intercept, dual constraints and gap as the
+  # original grouped fit on the individual observations.
+  grp <- list(id = op$id, w = op$w)
+  kkt <- vapply(seq_along(lambda), function(j) {
+    b <- beta[, j]; z <- dual[, j]; radius <- lambda[j] * op$w
+    e <- w * (spec$family$linkinv(as.numeric(op$X %*% b) + a0[j] + offset) - y)
+    r <- as.numeric(crossprod(op$X, e)) + as.numeric(Matrix::crossprod(D, z))
+    v <- z + as.numeric(D %*% b)
+    max(abs(sum(e)), abs(r) / head$scale, abs(z) - radius, abs(z - pmin(radius, pmax(-radius, v))))
+  }, numeric(1))
+  if (!all(is.finite(kkt) & kkt <= tol)) return(NULL)
+  g <- .genlasso_glm_gap(op$X, y, D, 0, lambda, beta, a0, dual, spec, w, offset,
+                         tol = tol, kkt = kkt, grp = grp)
+  if (length(g$gap) != length(lambda) || !all(is.finite(g$gap) & g$gap <= tol)) return(NULL)
+  list(beta = beta, a0 = a0, lambda = lambda, kkt = kkt, gap = g$gap, steps = fit$iter,
+       certified = rep(TRUE, length(kkt)), diagnostics = fit$diagnostics)
+}
+
 # Positions of the columns of D along its sequences, for interpolation, or NULL
 # when the levels form more than one sequence.
 .terms_places <- function(D) {
@@ -105,7 +189,7 @@
 }
 
 # The penalty and the design for the rows at hand. w sums to n.
-.terms_setup <- function(terms, other, x, w, standardize, mcp, smooth = FALSE) {
+.terms_setup <- function(terms, other, x, w, standardize, mcp, smooth = FALSE, glm = FALSE) {
   if (!is.logical(standardize) || length(standardize) != 1L || is.na(standardize))
     stop("standardize must be TRUE or FALSE", call. = FALSE)
   s <- standardize_inputs(x, numeric(nrow(x)), TRUE, w)
@@ -115,7 +199,7 @@
   if (!identical(op$from, seq_len(ncol(x)))) X <- X[, op$from, drop = FALSE]
   op$size <- sqrt(colSums((w %||% 1) * X^2))
   if (!any(op$size > 0)) stop("all columns of x are constant", call. = FALSE)
-  if (smooth) op$levels <- .terms_levels(op, x, w)
+  if (smooth) op$levels <- .terms_levels(op, x, w, mcp, glm)
   op$inner <- if (is.null(op$levels)) .terms_basis(X, op$D, op$id, op$w, w, mcp) else
     list(X = NULL, D = .as_dgC_matrix(op$D, allow_empty_rows = TRUE), w = op$w, T = NULL)
   X <- op$inner$X %||% X
@@ -312,7 +396,9 @@
   if (!is.null(w)) w <- w * n / sum(w)
   standardize <- args[["standardize"]] %||% TRUE
   other <- .terms_other(args[["other"]])
-  op <- .terms_setup(args[["terms"]], other, x, w, standardize, mcp, smooth = gaussian)
+  smooth <- gaussian || (!mcp && !spec$fallback && spec$code %in% c(3L, 7L) &&
+    !length(args[["control"]]) && !any(.solver_control_names %in% names(args)))
+  op <- .terms_setup(args[["terms"]], other, x, w, standardize, mcp, smooth = smooth, glm = !gaussian)
   gamma <- args[["gamma"]] %||% 3
   curvature <- 1
   if (mcp) {
@@ -327,9 +413,13 @@
     ybar <- if (is.null(w)) mean(y) else sum(w * y) / n
   }
   if (!is.null(op$levels)) {
-    path <- .terms_smooth_path(op, y - ybar, w, mcp, gamma, if (!is.null(args[["lambda"]])) n * args[["lambda"]],
-      args[["nlambda"]] %||% 100, args[["lambda_min_ratio"]] %||% args[["lambda.min.ratio"]] %||% if (n < ncol(x)) 1e-2 else 1e-4,
-      args[["tol"]] %||% 1e-6)
+    lam <- if (!is.null(args[["lambda"]])) n * args[["lambda"]]
+    nl <- args[["nlambda"]] %||% 100
+    ratio <- args[["lambda_min_ratio"]] %||% args[["lambda.min.ratio"]] %||% if (n < ncol(x)) 1e-2 else 1e-4
+    tol <- args[["tol"]] %||% 1e-6
+    path <- if (gaussian) .terms_smooth_path(op, y - ybar, w, mcp, gamma, lam, nl, ratio, tol) else
+      tryCatch(suppressWarnings(.terms_glm_path(op, y, w, obs$offset, spec, lam, nl, ratio, tol)),
+               error = function(e) NULL)
     if (is.null(path)) op <- .terms_setup(args[["terms"]], other, x, w, standardize, mcp)
     attr(op$inner$w, "path") <- path
   }

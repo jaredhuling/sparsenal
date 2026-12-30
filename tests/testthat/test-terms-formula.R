@@ -207,7 +207,7 @@ test_that("factors with many unordered levels stay on the fast solver", {
   for (penalty in c("lasso", "mcp")) {
     fit <- sparsenal(y ~ fuse(f), d, penalty = penalty, nlambda = 8, lambda.min.ratio = 0.05)
     expect_true(all(fit$certified))
-    if (penalty == "lasso") expect_true(all(fit$diagnostics$algorithms == "groupfused-face"))
+    if (penalty == "lasso") expect_true(all(grepl("graph-exact", fit$diagnostics$solver_route)))
   }
 })
 

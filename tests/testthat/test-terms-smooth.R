@@ -73,6 +73,6 @@ test_that("cross-validation, another reference level and other models work as be
   f <- sparsenal(y ~ fuse(g), data = d, nlambda = 8)
   expect_true(exact_route(r), info = toString(unique(r$diagnostics$solver_route)))
   expect_equal(unname(predict(r, d)), unname(predict(f, d)), tolerance = 1e-6)
-  for (m in list(y ~ fuse(t) + v, y ~ fuse(t, order = 3), y ~ fuse(g, direction = "increasing")))
+  for (m in list(y ~ fuse(t) + v, y ~ fuse(g, direction = "increasing")))
     expect_false(any(grepl("fused1d-exact|trend-exact", suppressMessages(sparsenal(m, data = d, nlambda = 4))$diagnostics$solver_route)))
 })
