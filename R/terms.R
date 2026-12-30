@@ -396,8 +396,9 @@ print.sparsenal_term <- function(x, ...) {
 # Noise levels of the blocks of a fuse() term, from the centered columns X with
 # weights w that sum to n. The rows of b$M are repeated for each predictor, a row
 # of b$all.
-.fuse_noise <- function(b, X, w, index = NULL) {
-  n <- nrow(X); q <- nrow(b$all); r <- nrow(b$M)
+.fuse_noise <- function(b, X, w, index = NULL, n = nrow(X)) {
+  force(n)
+  q <- nrow(b$all); r <- nrow(b$M)
   # For indicators, replacing identical rows by one with their total
   # weight preserves every weighted inner product, including those
   # used in the projection below. The denominator and floor still use n.
@@ -457,7 +458,7 @@ print.sparsenal_term <- function(x, ...) {
 # repeats the columns that latent groups share.
 # `s` are the units of the coefficients, X the centered columns and w_obs
 # the observation weights, which sum to n, or NULL.
-.resolve_terms <- function(terms, x_names, p, s, X, w_obs, standardize, other, mcp, raw = NULL) {
+.resolve_terms <- function(terms, x_names, p, s, X, w_obs, standardize, other, mcp, raw = NULL, n = nrow(X)) {
   if (inherits(terms, "sparsenal_term")) terms <- list(terms)
   if (!is.list(terms) || !length(terms) || !all(vapply(terms, inherits, NA, "sparsenal_term")))
     stop("terms must be a list of lasso(), group(), fuse() and hierarchy() terms", call. = FALSE)
@@ -495,7 +496,7 @@ print.sparsenal_term <- function(x, ...) {
     idx <- if (!is.null(raw) && term$type == "fuse" && !isFALSE(term$reference))
       .terms_indicator(raw, as.integer(b$all), w_obs)
     if (!is.null(idx) && !length(copied)) indicators[[length(indicators) + 1L]] <- idx
-    noise <- if (!b$scaled && (mcp || (standardize && is.null(term$weights)))) .fuse_noise(b, X, w_obs, idx)
+    noise <- if (!b$scaled && (mcp || (standardize && is.null(term$weights)))) .fuse_noise(b, X, w_obs, idx, n)
     if (!is.null(noise) && !all(is.finite(noise) & noise > 0))
       stop(sprintf("%s(): the columns of the term are constant", term$type), call. = FALSE)
     wt <- term$weights %||% (if (standardize && !b$scaled) noise else b$w)

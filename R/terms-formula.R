@@ -216,7 +216,7 @@ NULL
 
 # x, y and the terms of a formula. `extra` holds the unevaluated arguments with
 # one value for each observation.
-.formula_design <- function(formula, data, extra, cox) {
+.formula_design <- function(formula, data, extra, cox, indexed = FALSE) {
   env <- environment(formula) %||% parent.frame()
   if (length(formula) != 3L) stop("the formula needs a response on its left-hand side", call. = FALSE)
   if (!is.null(data) && !is.data.frame(data)) stop("data must be a data frame", call. = FALSE)
@@ -385,16 +385,20 @@ NULL
   # ---- columns of x
   columns <- list(); values <- list(); titles <- character(0)
   position <- new.env(hash = TRUE)                                 # of a column name
-  enter <- function(name, column, value, longer = NULL) {
+  # Delay constructing the indicators until we know whether the model
+  # needs a dense design. Compare the actual values on a name collision.
+  indexed <- indexed && any(heads == "fuse")
+  value_at <- function(j) if (is.list(values[[j]])) value_of(columns[[j]]) else values[[j]]
+  enter <- function(name, column, value, longer = NULL, defer = FALSE) {
     for (k in c(name, longer)) {
       at <- position[[k]]
-      if (!is.null(at) && identical(values[[at]], value)) return(at)
+      if (!is.null(at) && identical(value_at(at), value)) return(at)
       if (is.null(at)) { name <- k; break }
       name <- NULL
     }
     if (is.null(name)) name <- utils::tail(make.unique(c(titles, longer %||% k)), 1L)
     at <- length(columns) + 1L
-    columns[[at]] <<- column; values[[at]] <<- value; titles[at] <<- name
+    columns[[at]] <<- column; values[[at]] <<- if (defer) list() else value; titles[at] <<- name
     assign(name, at, envir = position)
     at
   }
@@ -580,7 +584,7 @@ NULL
       rows <- c(first, seq_along(labels)[-first])                  # the reference level comes first
       cols <- vapply(L$keep[rows[-1L]], function(l) {
         column <- list(list(variable = a$variable, type = "level", at = l, center = 0))
-        enter(paste0(v$text, v$levels[l]), column, value_of(column))
+        enter(paste0(v$text, v$levels[l]), column, value_of(column), defer = indexed)
       }, 0L)
       term <- fuse(cols, if (smooth) "adjacent" else matrix(match(L$E, rows), ncol = 2L), reference = labels[first],
                    order = t$order, weights = L$weights, multiplier = t$multiplier, direction = t$direction)
@@ -626,7 +630,11 @@ NULL
   }
   if (any(dot)) for (k in rest) if (!.formula_is_level(variables[[k]]$value) || sum(code(k)$known) > 1L) enter_all(k)
   if (!length(columns)) stop("the formula contains no predictor", call. = FALSE)
-  x <- matrix(unlist(values, use.names = FALSE), m, dimnames = list(NULL, titles))
+  x <- if (indexed) .formula_index(values, titles, built, variables, m)
+  if (is.null(x)) {
+    if (indexed) for (j in which(vapply(values, is.list, NA))) values[[j]] <- value_at(j)
+    x <- matrix(unlist(values, use.names = FALSE), m, dimnames = list(NULL, titles))
+  }
   names(columns) <- titles
   if (length(offsets)) {
     total <- Reduce(`+`, lapply(offsets, function(k) as.numeric(variables[[k]]$value)))
@@ -708,7 +716,11 @@ NULL
   rest <- lapply(args[setdiff(names(args), c(at, "x", "y", "data", by_row))], eval, frame)
   if (is.null(environment(formula))) environment(formula) <- frame
   family <- rest$family
-  d <- .formula_design(formula, data, extra, cox = identical(family, "cox"))
+  indexed <- identical(fitter, sparsenal) && identical(family %||% "gaussian", "gaussian") &&
+    identical(rest$multipliers %||% "fixed", "fixed") &&
+    (is.null(rest$tol) || (is.numeric(rest$tol) && length(rest$tol) == 1L && isTRUE(rest$tol >= 1e-9))) &&
+    !identical(Sys.getenv("SSNAL_TERMS_MOMENTS"), "0")
+  d <- .formula_design(formula, data, extra, cox = identical(family, "cox"), indexed = indexed)
   if (!length(d$terms) && !is.null(rest$other) && identical(rest$other[1L], "unpenalized"))
     stop("other = \"unpenalized\" requires a term lasso(), group(), fuse() or hierarchy() in the formula", call. = FALSE)
   if (!length(d$terms)) rest$other <- NULL

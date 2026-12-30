@@ -190,14 +190,17 @@
 }
 
 # The penalty and the design for the rows at hand. w sums to n.
-.terms_setup <- function(terms, other, x, w, standardize, mcp, smooth = FALSE, glm = FALSE) {
+.terms_setup <- function(terms, other, x, w, standardize, mcp, smooth = FALSE, glm = FALSE, moments = NULL) {
   if (!is.logical(standardize) || length(standardize) != 1L || is.na(standardize))
     stop("standardize must be TRUE or FALSE", call. = FALSE)
-  s <- standardize_inputs(x, numeric(nrow(x)), TRUE, w)
-  X <- unname(.sweep_cols(x, as.numeric(s$center), "-"))
-  compact <- !identical(Sys.getenv("SSNAL_TERMS_COMPACT"), "0")
+  # A reduced Gaussian design is already centered and weighted. Keep the
+  # original sample size for the penalty units and the free directions.
+  n <- moments$n %||% nrow(x)
+  s <- moments %||% standardize_inputs(x, numeric(n), TRUE, w)
+  X <- if (is.null(moments)) unname(.sweep_cols(x, as.numeric(s$center), "-")) else unname(x)
+  compact <- is.null(moments) && !identical(Sys.getenv("SSNAL_TERMS_COMPACT"), "0")
   op <- .resolve_terms(terms, colnames(x), ncol(x), if (standardize) as.numeric(s$scale) else rep(1, ncol(x)), X, w,
-                       standardize, other, mcp, raw = if (compact) x)
+                       standardize, other, mcp, raw = if (compact) x, n = n)
   if (!identical(op$from, seq_len(ncol(x)))) X <- X[, op$from, drop = FALSE]
   # If the indicators span the design, their distinct rows also suffice
   # for the column norms, the normalization and the rank check.
@@ -208,7 +211,7 @@
   op$size <- sqrt(size2)
   if (!any(op$size > 0)) stop("all columns of x are constant", call. = FALSE)
   if (smooth) op$levels <- .terms_levels(op, x, w, mcp, glm, idx)
-  op$inner <- if (is.null(op$levels)) .terms_basis(X, op$D, op$id, op$w, w, mcp, op$indicators) else
+  op$inner <- if (is.null(op$levels)) .terms_basis(X, op$D, op$id, op$w, w, mcp, op$indicators, n) else
     list(X = NULL, D = .as_dgC_matrix(op$D, allow_empty_rows = TRUE), w = op$w, T = NULL)
   op$indicators <- NULL
   X <- op$inner$X %||% X
@@ -217,7 +220,7 @@
   # the inner fits is 1 / gamma in the units of the rows of D.
   if (!is.null(op$inner$X)) idx <- NULL
   norm2 <- if (is.null(idx)) sum((w %||% 1) * X^2) else sum(size2)
-  op$k <- sqrt(norm2 / (nrow(X) * ncol(X)))
+  op$k <- sqrt(norm2 / (n * ncol(X)))
   X <- X / op$k
   # Combinations of coefficients that the penalty leaves free must be
   # determined by the data.
@@ -252,7 +255,7 @@
 # where N spans the null space of D and the columns X B are orthogonal to X N.
 # Returns X and D for the new coefficients, the weights, and the matrix `T`
 # with b = T (theta, a); X and T are NULL when nothing changes.
-.terms_basis <- function(X, D, id, w, obs, mcp, indicators = list()) {
+.terms_basis <- function(X, D, id, w, obs, mcp, indicators = list(), n = nrow(X)) {
   D <- .as_dgC_matrix(D, allow_empty_rows = TRUE)
   same <- list(X = NULL, D = D, w = w, T = NULL)
   if (nzchar(Sys.getenv("SSNAL_NO_TERMS_BASIS"))) return(same)
@@ -298,7 +301,7 @@
       shift <- qr.coef(f, root * XB)
       B <- B - N %*% shift
       XB <- XB - XN %*% shift
-      R <- backsolve(qr.R(f), diag(ncol(N)))[order(f$pivot), , drop = FALSE] * sqrt(nrow(X))
+      R <- backsolve(qr.R(f), diag(ncol(N)))[order(f$pivot), , drop = FALSE] * sqrt(n)
       B <- cbind(B, N %*% R)
       XB <- cbind(XB, XN %*% R)
     }
@@ -400,7 +403,8 @@
   if (inherits(x, "sparsenal_fold_rows")) x <- .cv_fold_rows_x(x)
   if (is.null(x)) stop("terms require a design matrix x", call. = FALSE)
   if (methods::is(x, "sparseMatrix")) stop("terms require a dense x; convert with as.matrix(x)", call. = FALSE)
-  x <- .validate_x(x)
+  indexed <- inherits(x, "sparsenal_indexed_formula")
+  if (!indexed) x <- .validate_x(x)
   family <- args[["family"]] %||% "gaussian"
   if (is.character(family) && family[1L] %in% c("negbin", "mgaussian"))
     stop("terms are available for the Gaussian, binomial (logit), Poisson (log) and Cox models", call. = FALSE)
@@ -410,7 +414,7 @@
                  spec$family$family, spec$family$link), call. = FALSE)
   gaussian <- spec$code == 0L
   y <- .validate_y(args[["y"]], .family_name(family))
-  n <- nrow(x)
+  n <- if (indexed) x$n else nrow(x)
   if (length(y) != n)
     stop(sprintf("length(y) = %d does not match the number of rows of x = %d", length(y), n), call. = FALSE)
   obs <- .validate_observation_args(args[["weights"]], args[["offset"]], n)
@@ -420,7 +424,10 @@
   other <- .terms_other(args[["other"]])
   smooth <- gaussian || (!mcp && !spec$fallback && spec$code %in% c(3L, 7L) &&
     !length(args[["control"]]) && !any(.solver_control_names %in% names(args)))
-  op <- .terms_setup(args[["terms"]], other, x, w, standardize, mcp, smooth = smooth, glm = !gaussian)
+  moments <- if (indexed) .terms_moments(x, y - (obs$offset %||% 0), w)
+  if (indexed) x <- moments$X %||% .terms_expand(x)
+  op <- .terms_setup(args[["terms"]], other, x, if (is.null(moments)) w, standardize, mcp,
+                     smooth = smooth && is.null(moments), glm = !gaussian, moments = moments)
   gamma <- args[["gamma"]] %||% 3
   curvature <- 1
   if (mcp) {
@@ -449,13 +456,24 @@
                                     "offset", "lambda", "D", "d.groups", "d.weights", "groups", "group.weights", "alpha",
                                     "overlap", "penalty.factor", "warm_beta", "lambda0", "lambda1", "theta", "tau", "sieve",
                                     "glm_method", "sgl_inner")]
-  inner <- c(list(x = op$X, y = y - ybar, penalty = penalty, D = op$inner$D / op$k, d.groups = op$id,
+  inner <- c(list(x = op$X, y = moments$y %||% (y - ybar), penalty = penalty, D = op$inner$D / op$k, d.groups = op$id,
                   group.weights = .terms_weights(op)), inner,
              if (mcp) list(gamma = gamma / curvature),
-             if (!is.null(args[["lambda"]])) list(lambda = n * args[["lambda"]]), if (!is.null(w)) list(weights = w),
+             if (!is.null(args[["lambda"]])) list(lambda = n * args[["lambda"]]), if (is.null(moments) && !is.null(w)) list(weights = w),
              if (!gaussian && !is.null(obs$offset)) list(offset = obs$offset))
   fit <- withCallingHandlers(do.call(.sparsenal_fit, inner, quote = TRUE), warning = function(e)
     if (grepl("did not reach", conditionMessage(e), fixed = TRUE)) invokeRestart("muffleWarning"))
+  if (!is.null(moments)) {
+    # Retry on the original rows if any point fails either certificate.
+    if (!all(fit$certified)) {
+      args$x <- .terms_expand(args$x)
+      return(.sparsenal_terms(args, call))
+    }
+    fit$fit_spec$dimensions["n"] <- n
+    fit$fit_spec$resolved$observation_weights <- w %||% rep(1, n)
+    fit$fit_spec$resolved$offset <- numeric(n)
+    fit$fit_spec$moment_rows <- nrow(x)
+  }
   fit <- .terms_result(fit, 1 / n, op, colnames(x))
   if (gaussian) fit$a0 <- ybar + fit$a0
   fit$standardize <- standardize; fit$other <- other; fit$call <- call
