@@ -51,11 +51,10 @@ test_that("weights, irregular positions, row weights and several series are solv
   tr_expect(tr_fit(y, Ds, nlambda = 15), y, Ds)
 })
 
-test_that("other penalties and difference orders are left to the general route", {
+test_that("a lasso term on the coefficients is left to the general route", {
   y <- tr_signal(80, 20270101L)
-  f3 <- tr_fit(y, trendfilter_matrix(80, 3), nlambda = 5)
   fg <- tr_fit(y, trendfilter_matrix(80, 2), gamma = 0.1, nlambda = 5)
-  expect_false(any(grepl("trend-exact", c(f3$diagnostics$solver_route, fg$diagnostics$solver_route))))
+  expect_false(any(grepl("trend-exact", fg$diagnostics$solver_route)))
 })
 
 test_that("GLM trends and MCP on slope changes use the exact inner solver", {

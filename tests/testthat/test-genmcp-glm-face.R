@@ -124,3 +124,18 @@ test_that("an offset outside the domain of the link does not stop a Gamma fit", 
   f <- sparsenal(x, y, family = fam, offset = off, nlambda = 5, lambda.min.ratio = 0.3)
   expect_true(all(f$converged))
 })
+
+test_that("a separated generalized MCP fit at supplied lambda values gives a warning", {
+  n <- 40; y <- rep(c(0, 1), each = n / 2); D <- trendfilter_matrix(n, 1)     # the classes separate
+  x <- diag(n)
+  w <- NULL
+  f <- withCallingHandlers(sparsenal(x, y, family = "binomial", penalty = "genmcp", D = D, lambda = c(3, 0.01, 0.001)),
+    sparsenal_separated = function(e) { w <<- c(w, conditionMessage(e)); invokeRestart("muffleWarning") },
+    warning = function(e) invokeRestart("muffleWarning"))
+  dr <- 1 - f$deviance / (2 * n * log(2))
+  expect_identical(length(w) > 0, any(!f$certified & dr > 0.999))
+  expect_true(any(!f$certified & dr > 0.999)); expect_match(w, "separated")
+  # overlapping classes give none
+  y2 <- rep(c(0, 1, 1, 0, 1), n / 5)
+  expect_no_warning(sparsenal(x, y2, family = "binomial", penalty = "genmcp", D = D, lambda = c(3, 1)), class = "sparsenal_separated")
+})

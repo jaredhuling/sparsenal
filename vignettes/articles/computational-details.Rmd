@@ -288,7 +288,7 @@ To justify the signs in the third case, minimize over $t_2$ for each $t_1$. The 
 
 ### C. Fusion penalties on graphs {#group-fusion-cycles}
 
-Section 7 describes the verification of the sets for single differences. The first three paragraphs of this part consider groups of differences, weights and penalties on single coefficients. In these paragraphs, $D_{\mathcal Z}$ contains the rows of $D$ for the differences that are zero, and $h$ is the part of the score that these differences have to balance. The next topic is [denoising on a graph](#graph-denoising), where no equations have to be solved. The later paragraphs concern the equations of the [semismooth Newton method](https://jaredhuling.org/sparsenal/articles/mathematical-details.html#selection-newton), which is used for trend filtering and some other penalties. Its matrix $H=X^\top WX+\omega^{-1}I$ has a separate equation for each penalized difference.
+Section 7 describes the verification of the sets for single differences. The first three paragraphs of this part consider groups of differences, weights and penalties on single coefficients. In these paragraphs, $D_{\mathcal Z}$ contains the rows of $D$ for the differences that are zero, and $h$ is the part of the score that these differences have to balance. The next topic is [denoising on a graph](#graph-denoising), where no equations have to be solved, followed by [trends without predictors](#trend-knots). The later paragraphs concern the equations of the [semismooth Newton method](https://jaredhuling.org/sparsenal/articles/mathematical-details.html#selection-newton), which is used for trend filtering with predictors and some other penalties. Its matrix $H=X^\top WX+\omega^{-1}I$ has a separate equation for each penalized difference.
 
 **Groups of differences.** When several series change together, the capacity of an edge applies to the length of a vector, and the maximum flow algorithms no longer apply. The problem can instead be stated as finding a point that belongs to two convex sets. Let $\mathcal A$ be the set of vectors with $D_{\mathcal Z}^\top z=h$ and $\mathcal B$ the set with $\lVert z_g\rVert_2\le\lambda w_g$ for all zero groups. A point in both sets is found with the Douglas-Rachford iteration
 
@@ -329,6 +329,27 @@ ring <- graph_diff_matrix(cbind(1:4, c(2, 3, 4, 1)), 4)
 fit <- sparsenal(NULL, c(2, 2, -2, -2), penalty = "genlasso", D = ring, lambda = 1)
 as.numeric(fit$beta)
 ```
+
+<span id="trend-knots"></span>**Trends without predictors.** Let $\beta_1,\ldots,\beta_p$ be the values of a trend at equally spaced times, with one observation $y_i$ for each. The penalty is $\lambda\sum_j\lvert k_j\rvert$, where $k_j$ is a difference of order $K$ of the values $\beta_j,\ldots,\beta_{j+K}$, for example $k_j=\beta_{j+3}-3\beta_{j+2}+3\beta_{j+1}-\beta_j$ for $K=3$. The knots are the positions with $k_j\ne0$. Between knots the trend is a polynomial of degree $K-1$, so that a trend with $q$ knots has $q+K$ free coefficients.
+
+For $K=2$ we use the values of $\beta$ at the knots and the two ends as coefficients. For higher orders we use discrete B-splines, which Tibshirani (2022) proposes for the calculation of a trend with a given set of knots. Each of these functions is nonzero only between a knot and the $K$-th knot after it. The least squares equations therefore have only a few nonzero elements next to the diagonal, and they are much better conditioned than the equations for the differences. For given knots and signs $s_j$ of the differences, the minimizer of $\frac12\sum_i(y_i-\beta_i)^2+\lambda\sum_js_jk_j$ is computed in a number of operations proportional to $p$.
+
+By the optimality conditions there are numbers $q_j$ with $\lvert q_j\rvert\le\lambda$ for all positions, $q_j=\lambda s_j$ at the knots and
+
+$$
+y_i-\beta_i=\sum_jq_j\frac{\partial k_j}{\partial\beta_i},\qquad i=1,\ldots,p.
+$$
+
+Each equation contains one new $q_j$, so that $q$ is obtained from the residuals by $K$ cumulative sums. We begin with the knots at the previous value of $\lambda$. A knot is removed when the sign of $k_j$ differs from $s_j$. When no such knot is left, the position with the largest $\lvert q_j\rvert$ in each interval with $\lvert q_j\rvert>\lambda$ becomes a knot, and the calculation is repeated until there is no such interval. The removal of all knots with a wrong sign at once is part of the primal-dual active-set method of Han and Curtis (2015), who give an example in which the method cycles for trend filtering. The step is therefore used only if the objective does not increase. Otherwise $\beta$ is moved toward the new minimizer until the first difference is zero, and only this knot is removed. If the objective does not decrease after several knots are added, only the position with the largest $\lvert q_j\rvert$ is added, which always decreases it. The objective is therefore lower after each addition, and no set of knots and signs can recur.
+
+As an example, take four observations $y=(0,0,0,20)$ and $K=3$. There is one difference, with coefficients $d=(-1,3,-3,1)^\top$ and $\lVert d\rVert^2=20$. With $\lambda=0.5$ and a positive difference, $\beta=y-0.5\,d=(0.5,-1.5,1.5,19.5)$. Its third difference is $20-0.5\times20=10$, which has the assumed sign, so this is the solution.
+
+```{r trend-knots-check}
+fit <- sparsenal(NULL, c(0, 0, 0, 20), penalty = "genlasso", D = trendfilter_matrix(4, 3), lambda = 0.5)
+as.numeric(fit$beta)
+```
+
+The method is used for differences of order two at any spacing of the times, and for orders three and four at equal spacing. It also applies to the weighted least squares steps of Poisson and logistic models without predictors and to the stages of the generalized MCP.
 
 <span id="dense-components"></span>**Centering the sums.** In a generalized linear model the sums $U=XN$ are retained as long as the sets do not change. With the weighted mean $\bar x_W$ of the predictors,$$
 W^{1/2}(X-\mathbf 1\bar x_W^\top)N=W^{1/2}\{U-\mathbf 1(N^\top\bar x_W)^\top\}.
@@ -498,11 +519,15 @@ The refined solution replaces the original one only if it passes the certificate
 
 Chambolle, A. and Darbon, J. (2009). On total variation minimization and surface evolution using parametric maximum flows. *International Journal of Computer Vision*, 84(3), 288 to 307. <https://doi.org/10.1007/s11263-009-0238-9>.
 
+Han, Z. and Curtis, F. E. (2015). Primal-dual active-set methods for isotonic regression and trend filtering. arXiv:1508.02452. <https://arxiv.org/abs/1508.02452>.
+
 Hochbaum, D. S. (2001). An efficient algorithm for image segmentation, Markov random fields and related problems. *Journal of the ACM*, 48(4), 686 to 701. <https://doi.org/10.1145/502090.502093>.
 
 Osborne, M. R., Presnell, B. and Turlach, B. A. (2000). On the LASSO and its dual. *Journal of Computational and Graphical Statistics*, 9(2), 319 to 337. <https://doi.org/10.1080/10618600.2000.10474883>.
 
 Tibshirani, R., Bien, J., Friedman, J., Hastie, T., Simon, N., Taylor, J. and Tibshirani, R. J. (2012). Strong rules for discarding predictors in lasso-type problems. *Journal of the Royal Statistical Society: Series B (Statistical Methodology)*, 74(2), 245 to 266.
+
+Tibshirani, R. J. (2022). Divided differences, falling factorials, and discrete splines: Another look at trend filtering and related problems. *Foundations and Trends in Machine Learning*, 15(6), 694 to 846. <https://doi.org/10.1561/2200000099>.
 
 Zammit-Mangion, A. and Rougier, J. (2018). [A sparse linear algebra algorithm for fast computation of prediction variances with Gaussian Markov random fields](https://www.sciencedirect.com/science/article/abs/pii/S016794731830032X). *Computational Statistics & Data Analysis*, 123, 116 to 130.
 

@@ -241,8 +241,9 @@ NULL
 # Exact 1-D fused lasso route for Gaussian denoising with a chain D
 # (inst/include/fused1d_exact.h); SSNAL_FUSED1D_EXACT=0 is the off switch.
 .fused1d_exact_on <- function() !identical(Sys.getenv("SSNAL_FUSED1D_EXACT"), "0")
-# Exact solver for linear trend filtering (inst/include/trend_exact.h);
-# SSNAL_TREND_EXACT=0 is the off switch.
+# Exact solvers for trend filtering: second differences
+# (inst/include/trend_exact.h), and third and fourth differences on a unit grid
+# (inst/include/trend_order_exact.h). SSNAL_TREND_EXACT=0 is the off switch.
 .trend_exact_on <- function() !identical(Sys.getenv("SSNAL_TREND_EXACT"), "0")
 # Exact solver for differences along the edges of any graph
 # (inst/include/graph_exact.h); SSNAL_GRAPH_EXACT=0 is the off switch.
@@ -1868,6 +1869,20 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
           "deviance ratio %.6f exceeds devmax = %g; the fit has likely separated."), length(lambda), nl_req,
           lambda[length(lambda)], dr_last, devmax), call. = FALSE)
     }
+    # A supplied lambda sequence turns devmax off, so the path continues past
+    # separation, where the bounded penalty leaves no finite minimizer. Points
+    # that are not certified and have a deviance ratio above 0.999 are reported.
+    if (!gaussian_identity && gm_nulldev > 0 && devmax >= 1) {
+      nk <- length(lambda); lg <- gm_cert$local_gap %||% rep(0, nk)
+      dr <- 1 - vapply(seq_len(nk), function(j) sum(spec$family$dev.resids(y,
+        spec$family$linkinv(as.numeric(x %*% res$beta[, j]) + res$a0[j] + offset), weights)), 0) / gm_nulldev
+      sep <- which(!(as.logical(res$converged) & res$kkt <= tol & !(is.nan(lg) | (!is.na(lg) & lg > tol))) & is.finite(dr) & dr > 0.999)
+      if (length(sep))
+        warning(structure(class = c("sparsenal_separated", "warning", "condition"), list(message = sprintf(paste0(
+          "generalized MCP: %d of %d lambda values, the largest %.4g, have a deviance ratio above 0.999 and are not certified; ",
+          "the fit is nearly saturated or separated, and a finite solution may not exist there. The path ends before such values when devmax = 0.999 is supplied."),
+          length(sep), nk, max(lambda[sep])), call = NULL)))
+    }
     bad <- which(!as.logical(res$converged))
     if (length(bad))
       warning(sprintf(
@@ -2130,9 +2145,11 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
           # its points are certified below (polish only where a check fails).
           # SSNAL_FUSED1D_EXACT=0 is the off switch. Second differences (linear
           # trend filtering, gamma = 0) are solved in the same call by a working
-          # set of knots (inst/include/trend_exact.h), and differences on any
-          # other graph by minimum cuts (inst/include/graph_exact.h). Any other
-          # D returns recognized = FALSE and takes the engine.
+          # set of knots (inst/include/trend_exact.h), as are third and fourth
+          # differences on a unit grid (inst/include/trend_order_exact.h), and
+          # differences on any other graph by minimum cuts
+          # (inst/include/graph_exact.h). Any other D returns recognized =
+          # FALSE and takes the engine.
           res <- if (gl_identity && (.fused1d_exact_on() || .trend_exact_on() || .graph_exact_on()))
             .solver_call(fused1d_path_cpp, control, y, Dsparse, lambda, gamma, tol = tol,
                          dfmax = dfmax, pmax = pmax, fdev = fdev, devmax = devmax,

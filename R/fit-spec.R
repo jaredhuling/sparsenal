@@ -33,11 +33,14 @@
           !(length(k) == 1L && k == length(descent) && isTRUE(spec$devmax < 1)) },
     B = warn_coefficient_failure)
 }
-# Fold fits of cv.sparsenal(): under policy "A" their separating-ray warnings
-# are muffled (the label stays in each fold's diagnostics).
+# Fold fits of cv.sparsenal(): the warning about a separated generalized MCP
+# fit is muffled, and under policy "A" the separating-ray warnings as well (the
+# label stays in each fold's diagnostics).
 .mcp_descent_fold_quiet <- function(expr) {
-  if (!identical(.mcp_descent_warning_policy(), "A")) return(expr)
-  withCallingHandlers(expr, sparsenal_unbounded_descent = function(w) invokeRestart("muffleWarning"))
+  quiet_ray <- identical(.mcp_descent_warning_policy(), "A")
+  withCallingHandlers(expr,
+    sparsenal_separated = function(w) invokeRestart("muffleWarning"),
+    sparsenal_unbounded_descent = function(w) if (quiet_ray) invokeRestart("muffleWarning"))
 }
 
 .new_sparsenal_result <- function(fields, spec, preprocessing = NULL,

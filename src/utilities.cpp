@@ -6,6 +6,7 @@
 #include "ssnal_engine_groupfused.h"
 #include "fused1d_exact.h"
 #include "trend_exact.h"
+#include "trend_order_exact.h"
 #include "graph_exact.h"
 #include "graph_flow.h"
 #include "families.h"
@@ -298,6 +299,19 @@ bool genlasso_denoise_exact(const Eigen::SparseMatrix<double>& D, const VectorXd
     r.beta = trend_columns(t, s.b); r.z = VectorXd::Zero(p + m); r.z.tail(m) = z2; r.kkt = au.kkt; r.outer = (int)s.rounds; r.exact = true;
     return true;
   }
+  const TrendOrderRows to = on("SSNAL_TREND_EXACT") ? trend_order_detect(D) : TrendOrderRows();
+  if (to.ok) {
+    if (w && !(w->minCoeff() > 0.0)) return false;
+    TrendOrderSolver s(to, y, w);
+    if (z.size() == p + m) s.start(z.tail(m), lam);
+    s.solve(lam);
+    VectorXd z2;
+    const Fused1dAudit au = trend_order_audit(to, s, y, w, lam, Atb_scale, z2);
+    if (!(au.kkt <= tol)) return false;
+    diag_algorithm(Algorithm::trend_exact);
+    r.beta = s.b; r.z = VectorXd::Zero(p + m); r.z.tail(m) = z2; r.kkt = au.kkt; r.outer = (int)s.rounds; r.exact = true;
+    return true;
+  }
   if (on("SSNAL_GRAPH_EXACT") && (!w || w->minCoeff() > 0.0)) {
     const GraphRows g = graph_exact_detect(D);
     if (!g.valid) return false;
@@ -327,7 +341,9 @@ using namespace Rcpp;
 //
 // With gamma = 0, a D of second differences (linear trend filtering, any
 // spacing, any weights, several series) is solved by the working set of knots
-// of inst/include/trend_exact.h, with the same return shape. Differences along
+// of inst/include/trend_exact.h, with the same return shape. Third and fourth
+// differences on a unit grid (rows of any scale) are solved in the same way by
+// inst/include/trend_order_exact.h. Differences along
 // the edges of any other graph (images, maps, trees; gamma as for a chain) are
 // solved by minimum cuts (inst/include/graph_exact.h). `chain`, `trend` and
 // `graph` turn the three solvers on.
@@ -360,9 +376,11 @@ List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y,
   if (chain) ch = sparsenal::fused1d_detect_chain(Dc);
   sparsenal::TrendRows tr;
   if (!ch.ok && trend && gamma == 0.0) tr = sparsenal::trend_detect(Dc);
+  sparsenal::TrendOrderRows to;
+  if (!ch.ok && !tr.ok && trend && gamma == 0.0) to = sparsenal::trend_order_detect(Dc);
   sparsenal::GraphRows gr;
-  if (!ch.ok && !tr.ok && graph) gr = sparsenal::graph_exact_detect(Dc);
-  if (!ch.ok && !tr.ok && !gr.valid) return List::create(_["recognized"] = false);
+  if (!ch.ok && !tr.ok && !to.ok && graph) gr = sparsenal::graph_exact_detect(Dc);
+  if (!ch.ok && !tr.ok && !to.ok && !gr.valid) return List::create(_["recognized"] = false);
 
   sparsenal::DiagnosticSession diagnostics(lambda.size());
   PathStop stop;
@@ -373,6 +391,7 @@ List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y,
   const std::vector<sparsenal::GenlassoResult> res =
       ch.ok ? sparsenal::fused1d_path(ch, yv, Dc, lambda, tol, stop, owp, gamma, audits)
       : tr.ok ? sparsenal::trend_path(tr, yv, lambda, tol, stop, owp, audits)
+      : to.ok ? sparsenal::trend_order_path(to, yv, lambda, tol, stop, owp, audits)
               : sparsenal::graph_path(gr, yv, lambda, tol, stop, owp, gamma, audits);
   const int nl = (int)res.size();
   Eigen::MatrixXd Beta(p, nl);

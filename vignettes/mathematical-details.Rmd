@@ -1319,6 +1319,7 @@ The table gives the default algorithm for each penalty with a dense design. "New
 | Sparse group lasso | Newton steps on the nonzero groups | Newton steps on the nonzero groups |
 | Overlapping groups, direct | Newton steps with the [check for shared coefficients](#nested-regression) | The same, on the original likelihood |
 | Generalized lasso, differences on a graph | Newton steps on the sets of equal coefficients; without a design, an exact method of linear cost for a sequence and [repeated minimum cuts](https://jaredhuling.org/sparsenal/articles/computational-details.html#graph-denoising) for other graphs (Hochbaum, 2001; Chambolle and Darbon, 2009) | Newton steps, each a Gaussian problem of the same type |
+| Generalized lasso, trends | SSNAL; without a design, an exact method based on the [knots of the trend](https://jaredhuling.org/sparsenal/articles/computational-details.html#trend-knots) for orders two to four (Han and Curtis, 2015; Tibshirani, 2022) | The same within each Newton step |
 | Generalized lasso, other $D$ | SSNAL; if the rows of $D$ are independent and contain many nonzero elements, conversion to a lasso (Tibshirani and Taylor, 2011) | The same within each Newton step |
 | Group fused lasso | Newton steps on the sets of equal coefficients; SSNAL without a design and for $p>3{,}000$ | Newton steps on the original likelihood (logit, Poisson log) |
 | MCP | Coordinate descent with [joint updates](#mcp-joint) | Newton steps |
@@ -1354,6 +1355,8 @@ Efron, B. (1977). The efficiency of Cox's likelihood function for censored data.
 
 Hintermüller, M., Ito, K. and Kunisch, K. (2002). The primal-dual active set strategy as a semismooth Newton method. *SIAM Journal on Optimization*, 13(3), 865 to 888. <https://doi.org/10.1137/S1052623401383558>.
 
+Han, Z. and Curtis, F. E. (2015). Primal-dual active-set methods for isotonic regression and trend filtering. arXiv:1508.02452. <https://arxiv.org/abs/1508.02452>.
+
 Hochbaum, D. S. (2001). An efficient algorithm for image segmentation, Markov random fields and related problems. *Journal of the ACM*, 48(4), 686 to 701. <https://doi.org/10.1145/502090.502093>.
 
 Hoefling, H. (2010). A path algorithm for the fused lasso signal approximator. *Journal of Computational and Graphical Statistics*, 19(4), 984 to 1006. <https://doi.org/10.1198/jcgs.2010.09208>.
@@ -1379,6 +1382,8 @@ Park, M. Y. and Hastie, T. (2007). $L_1$-regularization path algorithm for gener
 Ročková, V. and George, E. I. (2018). The spike-and-slab LASSO. *Journal of the American Statistical Association*, 113(521), 431 to 444.
 
 Roth, V. and Fischer, B. (2008). The group-lasso for generalized linear models: uniqueness of solutions and efficient algorithms. In *Proceedings of the 25th International Conference on Machine Learning*, 848 to 855. <https://doi.org/10.1145/1390156.1390263>.
+
+Tibshirani, R. J. (2022). Divided differences, falling factorials, and discrete splines: Another look at trend filtering and related problems. *Foundations and Trends in Machine Learning*, 15(6), 694 to 846. <https://doi.org/10.1561/2200000099>.
 
 Tibshirani, R. J. and Taylor, J. (2011). The solution path of the generalized lasso. *The Annals of Statistics*, 39(3), 1335 to 1371.
 

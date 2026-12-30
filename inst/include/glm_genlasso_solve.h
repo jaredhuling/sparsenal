@@ -624,7 +624,11 @@ GlmGenlassoPath glm_genlasso_path(
         exact_stalled = true;
         if (exact_stalled_io) *exact_stalled_io = true;
       }
-      if constexpr (kIdentity) recenter(r.beta);
+      // The recentered point serves the full step only. Shorter steps follow the
+      // Newton direction, along which the objective decreases; the line to the
+      // recentered point can leave the current point uphill.
+      VectorXd newton;
+      if constexpr (kIdentity) { newton = r.beta; recenter(r.beta); }
       const double a0new = kIdentity ? 0.0 : zbar - xbar.dot(r.beta);
 
       // A complete original-objective certificate already resolves a convex
@@ -653,7 +657,7 @@ GlmGenlassoPath glm_genlasso_path(
 
       double t = 1.0; bool accepted = false;          // penalized-objective line search
       for (int h = 0; h < 30; ++h) {
-        const VectorXd xt = t == 1.0 ? r.beta : VectorXd(x + t * (r.beta - x));
+        const VectorXd xt = t == 1.0 ? r.beta : VectorXd(x + t * ((kIdentity ? newton : r.beta) - x));
         const double a0t = t == 1.0 ? a0new : a0 + t * (a0new - a0);
         VectorXd e = a0t * VectorXd::Ones(n) + A * xt + off;
         Eigen::ArrayXd et = e.array();
