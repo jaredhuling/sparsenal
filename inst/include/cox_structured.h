@@ -100,6 +100,13 @@ struct LossFaceDesign {
   }
 };
 
+// Whether the gradient changed as a Hessian predicts, to within 10%. With the
+// MCP the residual can stop falling because components join and split, so it
+// does not show whether a Hessian is out of date.
+inline bool same_curvature(const VectorXd& change, const VectorXd& predicted) {
+  return (change - predicted).norm() <= 0.1 * predicted.norm();
+}
+
 // l on the components of genmcp_face_descent.h.
 template <class Loss>
 struct LossOnComponents {
@@ -107,9 +114,10 @@ struct LossOnComponents {
   const MatrixXd& A;
   const VectorXd& off;
   Loss loss;                            // a copy: its curvature changes here
-  MatrixXd Z, held;                     // `held` is the last Hessian, kept while the gradient falls
-  VectorXd eta, et, Zd;
-  double last = 0.0;
+  MatrixXd Z, held;                     // `held` is the last Hessian, kept while same_curvature()
+  VectorXd eta, et, Zd, dir;
+  VectorXd from, predicted;             // the last gradient and its change over the step from there
+  bool changed = false;
   const MatrixXd* gram;                 // X'B'B X at an earlier point, or null
   std::vector<int> label;
   LossOnComponents(const MatrixXd& X, const VectorXd& o, const Loss& l, const MatrixXd* g)
@@ -126,12 +134,16 @@ struct LossOnComponents {
   bool gradient(VectorXd& g) {
     CoxEval ev;
     if (!loss.eval(eta, ev)) return false;
-    g.head(Z.cols()) = Z.transpose() * ev.grad * (double)loss.n();
+    const int K = (int)Z.cols();
+    g.head(K) = Z.transpose() * ev.grad * (double)loss.n();
+    if (predicted.size() == K) changed = !same_curvature(g.head(K) - from, predicted);
+    from = g.head(K);
+    predicted.resize(0);
     return true;
   }
-  void hessian(MatrixXd& H, VectorXd& rhs) {
-    const double size = rhs.cwiseAbs().maxCoeff();
-    if (held.cols() != Z.cols() || size > 0.2 * last) {
+  void hessian(MatrixXd& H, VectorXd&) {
+    if (held.cols() != Z.cols() || changed) {
+      changed = false;
       const bool first = held.cols() == 0;
       held = MatrixXd::Zero(Z.cols(), Z.cols());
       if (first && gram) {
@@ -144,18 +156,21 @@ struct LossOnComponents {
         add_gram(held, W.transpose(), (double)loss.n());
       }
     }
-    last = size;
     H = held;
   }
   void set_intercept(const VectorXd&) {}
   double intercept_slope() const { return 0.0; }
-  void direction(const VectorXd& d) { Zd = Z * d.head(Z.cols()); }
+  void direction(const VectorXd& d) { dir = d.head(Z.cols()); Zd = Z * dir; }
   double at(double s) { et = eta + s * Zd; return value(et); }
-  void accept(double s) { eta = eta + s * Zd; }
+  void accept(double s) {
+    eta = eta + s * Zd;
+    if (held.cols() == dir.size()) predicted = s * (held.selfadjointView<Eigen::Lower>() * dir);
+  }
   void join(const std::vector<int>& to, int K, int q) {
     MatrixXd Zn = MatrixXd::Zero(Z.rows(), q);
     for (int c = 0; c < K; ++c) if (to[c] < q) Zn.col(to[c]) += Z.col(c);
     Z.swap(Zn);
+    predicted.resize(0);                // the gradient changes with the components
     if (held.cols() != K) return;
     MatrixXd T = MatrixXd::Zero(q, q);
     for (int a = 0; a < K; ++a) for (int b = a; b < K; ++b) if (to[a] < q && to[b] < q) {
@@ -164,7 +179,6 @@ struct LossOnComponents {
       if (u == v && a != b) T(u, v) += held(b, a);
     }
     held.swap(T);
-    last = std::numeric_limits<double>::infinity();   // the gradient changes with the components
   }
 };
 
@@ -268,6 +282,7 @@ class StructuredFit {
         continue;
       }
       const VectorXd y = loss.apply(eta - off) - r;
+      const VectorXd eta_from = eta, grad_from = grad;
 
       VectorXd next, z1 = P.z1, z = P.z;
       bool tangent = true;              // the step minimizes a convex majorizer
@@ -345,6 +360,8 @@ class StructuredFit {
         }
       }
       refresh = P.kkt > 0.2 * last || t < 1.0;
+      if (refresh && mcp > 0 && !grouped && fused.valid)
+        refresh = !same_curvature(grad - grad_from, X.transpose() * loss.apply_t(loss.apply(eta - eta_from)));
       last = P.kkt;
     }
     P.loss = loss_part(loss, eta);
