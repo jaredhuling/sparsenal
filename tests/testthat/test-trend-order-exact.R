@@ -88,8 +88,7 @@ test_that("Poisson, logistic and MCP trends use the exact solver for their steps
 
 test_that("rows of other patterns are left to the general route", {
   n <- 40; y <- toe_signal(n, 51701); D <- trendfilter_matrix(n, 3); D2 <- D; D2[5, 5] <- D2[5, 5] * 1.01
-  x <- cumsum(rep(c(1, 1.5), length.out = n))
-  for (M in list(D2, trendfilter_matrix_irregular(x, 3), trendfilter_matrix(n, 5), Matrix::rbind2(D, D[7, , drop = FALSE])))
+  for (M in list(D2, trendfilter_matrix(n, 5), Matrix::rbind2(D, D[7, , drop = FALSE])))
     expect_false(any(grepl("trend-exact", suppressWarnings(sparsenal(NULL, y, penalty = "genlasso", D = M, lambda = c(5, 1)))$solver_route)))
 })
 
@@ -105,4 +104,59 @@ test_that("Poisson fits without predictors reach the solution at a single lambda
       expect_equal(f$objective, path$objective[j], tolerance = 1e-6, info = paste(nm, j))
     }
   }
+})
+
+uneven_positions <- list(
+  jitter = function(n) cumsum(runif(n, 0.5, 1.5)),
+  exponential = function(n) cumsum(rexp(n)),
+  pairs = function(n) cumsum(rep(c(0.01, 1), length.out = n)),
+  heavy = function(n) cumsum(exp(2 * rnorm(n))))
+
+test_that("trends at unequal spacing agree with the general solver", {
+  for (k in 3:4) for (nm in names(uneven_positions)) {
+    set.seed(51900 + 10 * k + match(nm, names(uneven_positions)))
+    n <- 40; x <- uneven_positions[[nm]](n); u <- (x - x[1]) / (x[n] - x[1]); y <- 3 * sin(6 * u) + rnorm(n, sd = 0.4)
+    w <- if (k == 3) NULL else runif(n, 0.5, 2)
+    D <- trendfilter_matrix_irregular(x, k)
+    f <- suppressWarnings(sparsenal(NULL, y, penalty = "genlasso", D = D, weights = w, nlambda = 8))
+    expect_true(all(f$certified), info = paste(k, nm))
+    expect_true(all(grepl("trend-exact", f$solver_route)), info = paste(k, nm))
+    old <- Sys.getenv("SSNAL_TREND_EXACT", NA); Sys.setenv(SSNAL_TREND_EXACT = "0")
+    r <- suppressWarnings(sparsenal(NULL, y, penalty = "genlasso", D = D, weights = w, lambda = f$lambda))
+    if (is.na(old)) Sys.unsetenv("SSNAL_TREND_EXACT") else Sys.setenv(SSNAL_TREND_EXACT = old)
+    m <- seq_len(min(length(r$objective), length(f$objective)))
+    expect_true(all(f$objective[m] <= r$objective[m] * (1 + 1e-6)), info = paste(k, nm))
+  }
+})
+
+test_that("the largest lambda at unequal spacing is the one without knots", {
+  for (k in 3:4) {
+    set.seed(52000 + k); n <- 200; x <- uneven_positions$heavy(n); u <- 2 * (x - x[1]) / (x[n] - x[1]) - 1
+    y <- 3 * sin(3 * u) + rnorm(n, sd = 0.4); D <- trendfilter_matrix_irregular(x, k)
+    f <- suppressWarnings(sparsenal(NULL, y, penalty = "genlasso", D = D, nlambda = 5))
+    P <- qr.Q(qr(outer(u, seq_len(k) - 1, `^`))); fit <- as.numeric(P %*% crossprod(P, y))
+    expect_true(all(f$certified))
+    expect_equal(as.numeric(f$beta[, 1]), fit, tolerance = 1e-6)
+    lower <- suppressWarnings(sparsenal(NULL, y, penalty = "genlasso", D = D, lambda = f$lambda[1] * 0.95))
+    expect_gt(max(abs(as.numeric(lower$beta) - fit)), 1e-6)
+  }
+})
+
+test_that("long trends with very unequal spacing are certified", {
+  for (k in 3:4) {
+    set.seed(52100 + k); n <- 2000; x <- uneven_positions$heavy(n); u <- (x - x[1]) / (x[n] - x[1]); y <- 8 * sin(5 * u) + rnorm(n)
+    f <- suppressWarnings(sparsenal(NULL, y, penalty = "genlasso", D = trendfilter_matrix_irregular(x, k), nlambda = 12))
+    expect_true(all(f$certified)); expect_true(all(grepl("trend-exact", f$solver_route)))
+  }
+})
+
+test_that("unequal spacing allows rows of any scale and sign, missing rows and logistic models", {
+  set.seed(52201); n <- 60; x <- uneven_positions$exponential(n); u <- (x - x[1]) / (x[n] - x[1]); y <- 3 * sin(6 * u) + rnorm(n, sd = 0.4)
+  D <- trendfilter_matrix_irregular(x, 3); scale <- exp(rnorm(nrow(D))) * rep(c(1, -1), length.out = nrow(D))
+  two <- Matrix::Diagonal(x = scale) %*% D; two <- two[-(28:30), ]
+  f <- suppressWarnings(sparsenal(NULL, y, penalty = "genlasso", D = two, nlambda = 8))
+  expect_true(all(f$certified))
+  z <- rbinom(n, 1, plogis(2 * sin(6 * u)))
+  g <- suppressWarnings(sparsenal(NULL, z, family = "binomial", penalty = "genlasso", D = D, nlambda = 6))
+  expect_true(all(g$certified))
 })

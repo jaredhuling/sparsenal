@@ -242,8 +242,8 @@ NULL
 # (inst/include/fused1d_exact.h); SSNAL_FUSED1D_EXACT=0 is the off switch.
 .fused1d_exact_on <- function() !identical(Sys.getenv("SSNAL_FUSED1D_EXACT"), "0")
 # Exact solvers for trend filtering: second differences
-# (inst/include/trend_exact.h), and third and fourth differences on a unit grid
-# (inst/include/trend_order_exact.h). SSNAL_TREND_EXACT=0 is the off switch.
+# (inst/include/trend_exact.h), and third and fourth differences
+# (inst/include/trend_order_exact.h), at any spacing. SSNAL_TREND_EXACT=0 is the off switch.
 .trend_exact_on <- function() !identical(Sys.getenv("SSNAL_TREND_EXACT"), "0")
 # Exact solver for differences along the edges of any graph
 # (inst/include/graph_exact.h); SSNAL_GRAPH_EXACT=0 is the off switch.
@@ -2146,7 +2146,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
           # SSNAL_FUSED1D_EXACT=0 is the off switch. Second differences (linear
           # trend filtering, gamma = 0) are solved in the same call by a working
           # set of knots (inst/include/trend_exact.h), as are third and fourth
-          # differences on a unit grid (inst/include/trend_order_exact.h), and
+          # differences (inst/include/trend_order_exact.h), at any spacing, and
           # differences on any other graph by minimum cuts
           # (inst/include/graph_exact.h). Any other D returns recognized =
           # FALSE and takes the engine.

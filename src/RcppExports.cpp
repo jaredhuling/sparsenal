@@ -3304,6 +3304,18 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// trend_order_head_cpp
+SEXP trend_order_head_cpp(const Eigen::Map<Eigen::SparseMatrix<double>> D, Rcpp::Nullable<Rcpp::NumericVector> g);
+RcppExport SEXP _sparsenal_trend_order_head_cpp(SEXP DSEXP, SEXP gSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::SparseMatrix<double>> >::type D(DSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type g(gSEXP);
+    rcpp_result_gen = Rcpp::wrap(trend_order_head_cpp(D, g));
+    return rcpp_result_gen;
+END_RCPP
+}
 // fused1d_path_cpp
 List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y, const Eigen::Map<Eigen::SparseMatrix<double>> D, Eigen::VectorXd lambda, double gamma, double tol, int dfmax, int pmax, double fdev, double devmax, double nulldev, Rcpp::Nullable<Rcpp::NumericVector> obs_weights, bool return_dual, bool dual_if_missed, bool chain, bool trend, bool graph);
 RcppExport SEXP _sparsenal_fused1d_path_cpp(SEXP ySEXP, SEXP DSEXP, SEXP lambdaSEXP, SEXP gammaSEXP, SEXP tolSEXP, SEXP dfmaxSEXP, SEXP pmaxSEXP, SEXP fdevSEXP, SEXP devmaxSEXP, SEXP nulldevSEXP, SEXP obs_weightsSEXP, SEXP return_dualSEXP, SEXP dual_if_missedSEXP, SEXP chainSEXP, SEXP trendSEXP, SEXP graphSEXP) {
@@ -3801,6 +3813,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_sparsenal_glm_structured_path_cpp", (DL_FUNC) &_sparsenal_glm_structured_path_cpp, 16},
     {"_sparsenal_selection_gauge_cpp", (DL_FUNC) &_sparsenal_selection_gauge_cpp, 5},
     {"_sparsenal_selection_certify_cpp", (DL_FUNC) &_sparsenal_selection_certify_cpp, 10},
+    {"_sparsenal_trend_order_head_cpp", (DL_FUNC) &_sparsenal_trend_order_head_cpp, 2},
     {"_sparsenal_fused1d_path_cpp", (DL_FUNC) &_sparsenal_fused1d_path_cpp, 16},
     {"_sparsenal_graph_head_lambda_max_cpp", (DL_FUNC) &_sparsenal_graph_head_lambda_max_cpp, 4},
     {"_sparsenal_graph_flow_duals_cpp", (DL_FUNC) &_sparsenal_graph_flow_duals_cpp, 5},

@@ -1103,7 +1103,7 @@ NULL
   n <- length(y)
   Ds <- .as_dgC_matrix(Dm)
   one <- if (intercept) matrix(1.0, n, 1) else NULL
-  N <- NULL
+  N <- trend <- NULL
   if (gamma > 0) {
     # gamma > 0: the head is beta = 0 exactly; base point = intercept-only fit
     # (or the empty fit when there is no intercept).
@@ -1111,7 +1111,12 @@ NULL
     zcol <- if (intercept) 0L else integer(0)
   } else {
     # gamma == 0: base point = (GL)M fit over span{[intercept,] X %*% null(D)}.
-    N <- .sparse_null_basis(Ds)
+    # Trends of order three and four: polynomials in the positions.
+    trend <- if (.trend_exact_on()) trend_order_head_cpp(Ds)
+    N <- if (is.null(trend)) .sparse_null_basis(Ds) else {
+      u <- 2 * (trend$x - trend$x[1]) / (trend$x[length(trend$x)] - trend$x[1]) - 1
+      .as_dgC_matrix(qr.Q(qr(outer(u, seq_len(trend$order) - 1L, `^`))))
+    }
     # x = NULL (denoising, A = I): the unpenalized directions are null(D) itself.
     XN <- if (is.null(N) || ncol(N) == 0) NULL else if (is.null(x)) N else .dense_mult(x, N)
     Z <- cbind(one, XN)
@@ -1182,7 +1187,10 @@ NULL
     # expander-like graphs (533 s for an Erdos-Renyi graph with p = 1e4).
     rank_deficient <- !is.null(N) && nrow(Ds) > ncol(Ds) - ncol(N)
     lmax <- NA_real_
-    if (rank_deficient) {
+    u <- if (!is.null(trend)) trend_order_head_cpp(Ds, g)
+    if (!is.null(u) && all(is.finite(u))) {
+      lmax <- structure(max(abs(u)), head_dual = c(numeric(ncol(Ds)), u))
+    } else if (rank_deficient) {
       # Graph rows: exact head by max-flow (utilities.cpp).
       graph <- .graph_incidence(Ds)
       if (!is.null(graph))

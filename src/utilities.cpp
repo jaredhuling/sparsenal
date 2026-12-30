@@ -264,6 +264,27 @@ List selection_certify_cpp(const Eigen::Map<Eigen::MatrixXd> X,
                       _["zero_tier"] = tier, _["zero_rejected"] = rejected);
 }
 
+// Trends of order three and four (trend_order_exact.h): the positions of the
+// coefficients up to a linear function and, for a gradient g orthogonal to the
+// null space of D, the dual z with D'z = g. NULL for any other D and when a
+// position has no row.
+// [[Rcpp::export]]
+SEXP trend_order_head_cpp(const Eigen::Map<Eigen::SparseMatrix<double>> D, Rcpp::Nullable<Rcpp::NumericVector> g = R_NilValue) {
+  const sparsenal::TrendOrderRows t = sparsenal::trend_order_detect(Eigen::SparseMatrix<double>(D));
+  if (!t.ok || t.rows != (int)D.cols() - t.K) return R_NilValue;
+  const int p = (int)D.cols();
+  for (const int r : t.row) if (r < 0) return R_NilValue;
+  if (g.isNotNull()) {
+    const Eigen::VectorXd gv = Rcpp::as<Eigen::VectorXd>(g.get());
+    if (gv.size() != p) return R_NilValue;
+    sparsenal::TrendOrderSolver s(t, gv, nullptr);
+    return Rcpp::wrap(s.row_dual());
+  }
+  Eigen::VectorXd x(p);
+  for (int i = 0; i < p; ++i) x(i) = t.uneven() ? t.span(0, i) : (double)i;
+  return List::create(_["x"] = x, _["order"] = t.K, _["mismatch"] = t.mismatch);
+}
+
 // ---- weighted denoising inside the IRLS and MCP loops --------------------
 namespace sparsenal {
 bool genlasso_denoise_exact(const Eigen::SparseMatrix<double>& D, const VectorXd& y,
@@ -342,7 +363,7 @@ using namespace Rcpp;
 // With gamma = 0, a D of second differences (linear trend filtering, any
 // spacing, any weights, several series) is solved by the working set of knots
 // of inst/include/trend_exact.h, with the same return shape. Third and fourth
-// differences on a unit grid (rows of any scale) are solved in the same way by
+// differences (any spacing, rows of any scale) are solved in the same way by
 // inst/include/trend_order_exact.h. Differences along
 // the edges of any other graph (images, maps, trees; gamma as for a chain) are
 // solved by minimum cuts (inst/include/graph_exact.h). `chain`, `trend` and
