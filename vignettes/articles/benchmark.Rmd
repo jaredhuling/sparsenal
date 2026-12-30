@@ -57,7 +57,7 @@ and the KKT residual are at most $10^{-6}$. Here $F_\lambda$ is the penalized ob
 
 ## Scaling with n and p
 
-The broadest comparison varies the size of the problem: $n$ from 1,000 to 300,000 or $p$ from 1,000 to 30,000 for the lasso (Gaussian and binomial), group lasso, MCP and Huber lasso, and fused lasso problems with up to 300,000 observations or a signal of length 100,000. The other packages are glmnet, adelie, ncvreg and biglasso for the lasso, grpreg, adelie, gglasso and sparsegl for the group lasso, ncvreg for MCP, genlasso and fusednet for the fused lasso and hqreg for the Huber lasso. Three accuracy measures are reported: objective and KKT residual both within $10^{-6}$, the objective alone within $10^{-6}$, and both within $10^{-4}$. The MCP objective has several local solutions, and two solvers can stop at different ones, so the first and third measures use only the KKT residual for MCP. All times of sparsenal are without Apple's Accelerate library, except in the [section on that library](#apple-library).
+The broadest comparison varies the size of the problem: $n$ from 1,000 to 300,000 or $p$ from 1,000 to 30,000 for the lasso (Gaussian and binomial), group lasso, MCP and Huber lasso, and up to 300,000 observations, 90,000 pixels or a signal of length 100,000 for the fused lasso. The other packages are glmnet, adelie, ncvreg and biglasso for the lasso, grpreg, adelie, gglasso and sparsegl for the group lasso, ncvreg for MCP, hqreg for the Huber lasso, and genlasso, fusednet and flsa for the fused lasso. Three accuracy measures are reported: objective and KKT residual both within $10^{-6}$, the objective alone within $10^{-6}$, and both within $10^{-4}$. The MCP objective has several local solutions, and two solvers can stop at different ones, so the first and third measures use only the KKT residual for MCP. All times of sparsenal are without Apple's Accelerate library, except in the [section on that library](#apple-library).
 
 ```{r scaling-setup}
 scal <- read_results("benchmark", "scaling")
@@ -104,7 +104,12 @@ dk <- scal$measures[scal$measures$measure == "default" & !scal$measures$solver %
                     scal$measures$missing %in% 0 & is.finite(scal$measures$kkt), ]
 dks <- scal$measures[scal$measures$measure == "default" & scal$measures$solver == "sparsenal", ]
 stopifnot(all(dks$kkt <= 1e-6), all(dk$kkt > 1e-6))
+dkl <- dk[dk$key == "fused_regression", ]; dk <- dk[!dk$key %in% fused, ]
+rest <- both[!both$key %in% fused, ]; line <- both[both$key %in% fused, ]
+stopifnot(all(rest$ratio > 1), all(dkl$solver == "fusednet"))
 ```
+
+### Lasso, group lasso, MCP and Huber lasso {#sparse-and-group}
 
 The first two figures show the results as the number of observations grows, and the next two as the number of predictors grows.
 
@@ -113,8 +118,8 @@ keys_several <- c("lasso_gaussian", "lasso_binomial", "group_gaussian")
 draw_package_scaling(scal, keys_several, "on_n")
 ```
 
-```{r fig-scaling-n2, eval = has_pkg("ggplot2") && has_pkg("patchwork"), fig.width = 10, out.width = "100%", fig.height = 8.6, fig.cap = "MCP, the fused lasso and the Huber lasso as the number of observations grows (p fixed, or the signal length for the fused lasso signal), as in the previous figure. White marker with a cross: the solver reached a local solution of the nonconvex MCP objective that differs from the reference."}
-keys_one <- c("mcp_gaussian", "fused_regression", "fused_signal", "huber_lasso")
+```{r fig-scaling-n2, eval = has_pkg("ggplot2") && has_pkg("patchwork"), fig.width = 10, out.width = "100%", fig.height = 8.6, fig.cap = "MCP and the Huber lasso as the number of observations grows (p fixed), as in the previous figure. White marker with a cross: the solver reached a local solution of the nonconvex MCP objective that differs from the reference."}
+keys_one <- c("mcp_gaussian", "huber_lasso")
 draw_package_scaling(scal, keys_one, "on_n")
 ```
 
@@ -122,15 +127,37 @@ draw_package_scaling(scal, keys_one, "on_n")
 draw_package_scaling(scal, keys_several, "on_p")
 ```
 
-```{r fig-scaling-p2, eval = has_pkg("ggplot2") && has_pkg("patchwork"), fig.width = 10, out.width = "100%", fig.height = 8.6, fig.cap = "MCP, fused lasso regression and the Huber lasso as the number of predictors grows (n fixed), with markers as in the second figure. The fused lasso signal has no predictors and is omitted."}
-draw_package_scaling(scal, setdiff(keys_one, "fused_signal"), "on_p")
+```{r fig-scaling-p2, eval = has_pkg("ggplot2") && has_pkg("patchwork"), fig.width = 10, out.width = "100%", fig.height = 8.6, fig.cap = "MCP and the Huber lasso as the number of predictors grows (n fixed), with markers as in the second figure."}
+draw_package_scaling(scal, keys_one, "on_p")
 ```
 
-With the objective and KKT residual both within $10^{-6}$, sparsenal is faster than every other package at `r sum(both$ratio > 1)` of the `r nrow(both)` sizes at which one of them reaches the criterion. fusednet is faster at the other `r sum(both$ratio < 1)`, which are fused lasso problems. The other packages need more than ten times as long on the tall lasso, group lasso and MCP designs up to $n$ = 10,000, where the coordinate descent packages need thresholds much tighter than their defaults, and `r sprintf("%.1f", min(big6$ratio))` to `r sprintf("%.0f", max(big6$ratio))` times as long at $n$ = 30,000. At $n$ = 100,000 and 300,000 the factors are between `r sprintf("%.1f", min(huge6$ratio))` and `r sprintf("%.0f", max(huge6$ratio))`. With the objective alone matched, and also with both measures at $10^{-4}$, fusednet is faster at the same sizes, and adelie is slightly faster for the group lasso at $p$ = 10,000.
+With the objective and KKT residual both within $10^{-6}$, sparsenal is faster than every other package at all `r nrow(rest)` sizes at which one of them reaches the criterion. The other packages need more than ten times as long on the tall lasso, group lasso and MCP designs up to $n$ = 10,000, where the coordinate descent packages need thresholds much tighter than their defaults, and `r sprintf("%.1f", min(big6$ratio))` to `r sprintf("%.0f", max(big6$ratio))` times as long at $n$ = 30,000. At $n$ = 100,000 and 300,000 the factors are between `r sprintf("%.1f", min(huge6$ratio))` and `r sprintf("%.0f", max(huge6$ratio))`. With the objective alone matched, and also with both measures at $10^{-4}$, the one exception is the group lasso at $p$ = 10,000, where adelie is slightly faster.
 
-The fused lasso problems in these figures have neighbors along a line. For them, sparsenal is faster than genlasso's exact path at every size, and the comparison with fusednet depends on the problem. For regression with up to 10,000 observations, fusednet takes `r sprintf("%.1f", min(fn_small))` to `r sprintf("%.0f", max(fn_small))` times as long as sparsenal, and with $n = p$ = 3,000 it does not reach the criterion at the settings tried. With 30,000 or more observations and 500 predictors, fusednet is faster, by factors of `r sprintf("%.1f", min(fn_big))` to `r sprintf("%.1f", max(fn_big))`. It is also faster for signals, which have no design matrix, by factors of `r sprintf("%.1f", min(fn_sig))` to `r sprintf("%.1f", max(fn_sig))`, and both packages take at most `r secs(max(fs$seconds_s))` seconds there. On a Mac, the times of fusednet include the gain from Apple's library, which the times of sparsenal do not.
+At the default settings, the other packages stop with KKT residuals between `r sci(min(dk$kkt))` and `r sci(max(dk$kkt))`, while sparsenal's default paths meet $10^{-6}$ at every size (top rows). sparsenal's default path is also the fastest at every size of the lasso and the logistic lasso, where the fastest other package takes between `r sprintf("%.0f", 100 * min(dl$ratio) - 100)` percent longer and `r sprintf("%.1f", max(dl$ratio))` times as long. The order depends on the design, however. On the `r length(own_s)` simulated designs of the [section on lasso designs](#the-lasso-across-designs-and-response-families), with each package's own sequence of $\lambda$ values, glmnet is faster at its default settings on `r sum(own_g < own_s)`, including those with sparse predictor matrices (table in the [benchmark details](#benchmark-details)). For the group lasso, adelie or grpreg is faster at every size with $n$ up to 30,000, by factors of `r sprintf("%.1f", min(1 / dgs$ratio))` to `r sprintf("%.1f", max(1 / dgs$ratio))`, and sparsenal is faster at the two larger values of $n$. For MCP with $n = p$ = 1,000, sparsenal's default path is stationary, but at some values of $\lambda$ it reaches a different local solution than the reference path, with an objective up to `r sprintf("%.1f", 100 * max(mcp_other$gap))` percent higher.
 
-fusednet fuses neighbors along one or more lines. sparsenal also fuses coefficients on trees, grids, maps and any other graph, and it penalizes higher order differences for trends, all with the lasso or with MCP, and for linear, generalized linear and Cox models. The next figure has the times for these patterns and for logistic and Cox models, with 30 values of $\lambda$ and default settings. On the map, each location is a neighbor of its five nearest locations. genlasso and flsa compute exact solutions, up to rounding.
+```{r huber}
+hb <- scal$table[scal$table$key == "huber_lasso", ]
+hs <- hb[hb$solver == "sparsenal" & hb$target == 1e-6, ]; hs <- hs[order(hs$n, hs$p), ]
+hq <- hb[hb$solver == "hqreg" & hb$target == 1e-6, ]; hq <- hq[match(hs$point, hq$point), ]
+stopifnot(all(hs$reached), !any(hq$reached), all(hs$reference_certified == hs$reference_points),
+          all(tol_of(hs$setting) >= 1e-8), max(hb$other_r) <= 1)
+```
+
+For the Huber lasso, sparsenal reaches the criterion at every size, in `r secs(min(hs$seconds))` to `r secs(max(hs$seconds))` seconds, and hqreg does not reach it at any size. hqreg's default paths take at most `r secs(max(hq$default_seconds))` seconds, at an accuracy between `r sci(min(hq$default_accuracy))` and `r sci(max(hq$default_accuracy))`.
+
+```{r huber-table}
+knitr::kable(data.frame(
+  n = big(hs$n), p = big(hs$p),
+  sparsenal = sprintf("%s s (%s)", secs(hs$seconds), setting(hs$setting)),
+  `hqreg, tightest setting run` = sprintf("%s s (%s); accuracy %s", secs(hq$seconds), setting(hq$setting), e1(hq$accuracy)),
+  `hqreg default` = sprintf("%s s; accuracy %s", secs(hq$default_seconds), e1(hq$default_accuracy)),
+  check.names = FALSE), align = "rrlll",
+  caption = "Huber lasso: seconds for a 50-point path. Accuracy is the larger of the largest relative objective gap and the largest KKT residual over the path; sparsenal's entries meet the criterion of 1e-6, and hqreg's do not.")
+```
+
+### Fused lasso on graphs, images and trends {#fusion-patterns}
+
+The fused lasso penalizes the differences between neighboring coefficients, and the neighbors are given by a graph, such as a tree, a grid or a map. sparsenal fits these penalties on any graph, and it also penalizes higher order differences for trends, all with the lasso or with MCP, and for linear, generalized linear and Cox models. The next figure has the times for several patterns and models, with 30 values of $\lambda$ and default settings. On the map, each location is a neighbor of its five nearest locations. genlasso and flsa compute exact solutions, up to rounding. Apart from genlasso's solutions for the longer trends, the objective of every completed path is within $10^{-6}$ of the smallest one.
 
 ```{r fused-setup}
 fu <- read_results("benchmark", "fused_n"); stopifnot(fu$lambdas == 30, fu$cap == 600); fu <- fu$table
@@ -149,7 +176,7 @@ stopifnot(max(fu$excess[exact]) < 1e-6, max(fu$excess[fu$solver == "sparsenal"],
           identical(trx$excess > 1e-6, trx$n >= 3000))
 ```
 
-```{r fig-fused-n, eval = has_pkg("ggplot2"), fig.width = 10, out.width = "100%", fig.height = 6.2, fig.cap = "Fused lasso for other patterns and models: time for a path of 30 values of lambda at default settings, one simulated data set per point. The six regression problems have 400 predictors. An arrow marks a run that was stopped after 10 minutes. No other package was timed on the logistic grid."}
+```{r fig-fused-n, eval = has_pkg("ggplot2"), fig.width = 10, out.width = "100%", fig.height = 6.2, fig.cap = "Fused lasso for eight patterns and models: time for a path of 30 values of lambda at default settings, one simulated data set per point. The six regression problems have 400 predictors. An arrow marks a run that was stopped after 10 minutes. No other package was timed on the logistic grid."}
 panels <- c(tree = "Tree", grid = "Grid", map = "Map", grid_logistic = "Grid, logistic", line_logistic = "Line, logistic", line_cox = "Line, Cox", image = "Image without predictors", trend = "Linear trend")
 fd <- fu[fu$pattern %in% names(panels) & (fu$p == 400 | fu$pattern %in% c("image", "trend")), ]
 fd$stopped <- !fd$finished; fd$seconds[fd$stopped] <- 600
@@ -179,27 +206,19 @@ st <- read_results("benchmark", "structured", check_version = FALSE)$table; st <
 stopifnot(st$excess[st$solver == "quadrupen"] > 0.1, max(st$excess[st$solver != "quadrupen"]) < 1e-6, st$size[1] == "n = 1,200, p = 400")
 ```
 
-At the default settings, the other packages stop with KKT residuals between `r sci(min(dk$kkt))` and `r sci(max(dk$kkt))`, while sparsenal's default paths meet $10^{-6}$ at every size (top rows). The exceptions are genlasso and, for signals, fusednet, whose solutions are exact up to rounding. sparsenal's default path is also the fastest at every size of the lasso and the logistic lasso, where the fastest other package takes between `r sprintf("%.0f", 100 * min(dl$ratio) - 100)` percent longer and `r sprintf("%.1f", max(dl$ratio))` times as long. The order depends on the design, however. On the `r length(own_s)` simulated designs of the [section on lasso designs](#the-lasso-across-designs-and-response-families), with each package's own sequence of $\lambda$ values, glmnet is faster at its default settings on `r sum(own_g < own_s)`, including those with sparse predictor matrices (table in the [benchmark details](#benchmark-details)). For the group lasso, adelie or grpreg is faster at every size with $n$ up to 30,000, by factors of `r sprintf("%.1f", min(1 / dgs$ratio))` to `r sprintf("%.1f", max(1 / dgs$ratio))`, and sparsenal is faster at the two larger values of $n$. For MCP with $n = p$ = 1,000, sparsenal's default path is stationary, but at some values of $\lambda$ it reaches a different local solution than the reference path, with an objective up to `r sprintf("%.1f", 100 * max(mcp_other$gap))` percent higher.
+### Fused lasso on a line and for signals {#fusion-line}
 
-```{r huber}
-hb <- scal$table[scal$table$key == "huber_lasso", ]
-hs <- hb[hb$solver == "sparsenal" & hb$target == 1e-6, ]; hs <- hs[order(hs$n, hs$p), ]
-hq <- hb[hb$solver == "hqreg" & hb$target == 1e-6, ]; hq <- hq[match(hs$point, hq$point), ]
-stopifnot(all(hs$reached), !any(hq$reached), all(hs$reference_certified == hs$reference_points),
-          all(tol_of(hs$setting) >= 1e-8), max(hb$other_r) <= 1)
+A line is the simplest pattern, in which each coefficient has at most two neighbors. fusednet has a dedicated algorithm for lines, and genlasso computes the exact path. The next two figures compare the packages by the accuracy measures of the first figures.
+
+```{r fig-line-n, eval = has_pkg("ggplot2") && has_pkg("patchwork"), fig.width = 10, out.width = "100%", fig.height = 8.6, fig.cap = "Fused lasso on a line as the number of observations grows (500 predictors, left) and for a signal without predictors as its length grows (right), with rows and markers as in the first figure."}
+draw_package_scaling(scal, fused, "on_n")
 ```
 
-For the Huber lasso, sparsenal reaches the criterion at every size, in `r secs(min(hs$seconds))` to `r secs(max(hs$seconds))` seconds, and hqreg does not reach it at any size. hqreg's default paths take at most `r secs(max(hq$default_seconds))` seconds, at an accuracy between `r sci(min(hq$default_accuracy))` and `r sci(max(hq$default_accuracy))`.
-
-```{r huber-table}
-knitr::kable(data.frame(
-  n = big(hs$n), p = big(hs$p),
-  sparsenal = sprintf("%s s (%s)", secs(hs$seconds), setting(hs$setting)),
-  `hqreg, tightest setting run` = sprintf("%s s (%s); accuracy %s", secs(hq$seconds), setting(hq$setting), e1(hq$accuracy)),
-  `hqreg default` = sprintf("%s s; accuracy %s", secs(hq$default_seconds), e1(hq$default_accuracy)),
-  check.names = FALSE), align = "rrlll",
-  caption = "Huber lasso: seconds for a 50-point path. Accuracy is the larger of the largest relative objective gap and the largest KKT residual over the path; sparsenal's entries meet the criterion of 1e-6, and hqreg's do not.")
+```{r fig-line-p, eval = has_pkg("ggplot2") && has_pkg("patchwork"), fig.width = 7, out.width = "70%", fig.height = 8.6, fig.cap = "Fused lasso on a line as the number of predictors grows (3,000 observations), with rows and markers as in the first figure."}
+draw_package_scaling(scal, "fused_regression", "on_p")
 ```
+
+With the objective and KKT residual both within $10^{-6}$, sparsenal is faster than genlasso's exact path at every size, and the comparison with fusednet depends on the problem. For regression with up to 10,000 observations, fusednet takes `r sprintf("%.1f", min(fn_small))` to `r sprintf("%.0f", max(fn_small))` times as long as sparsenal, and with $n = p$ = 3,000 it does not reach the criterion at the settings tried. With 30,000 or more observations and 500 predictors, fusednet is faster, by factors of `r sprintf("%.1f", min(fn_big))` to `r sprintf("%.1f", max(fn_big))`. It is also faster for signals, which have no design matrix, by factors of `r sprintf("%.1f", min(fn_sig))` to `r sprintf("%.1f", max(fn_sig))`, and both packages take at most `r secs(max(fs$seconds_s))` seconds there. On a Mac, the times of fusednet include the gain from Apple's library, which the times of sparsenal do not. The order of the two packages is the same for the weaker measures. At its default settings, fusednet stops the regressions with KKT residuals between `r sci(min(dkl$kkt))` and `r sci(max(dkl$kkt))`, and its solutions for signals are exact up to rounding.
 
 ### Overlapping groups {#overlapping-groups}
 
