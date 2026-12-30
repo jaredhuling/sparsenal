@@ -54,7 +54,10 @@
   v <- op$levels; W <- v$W; k <- length(W); seen <- W > 0
   if (sum(seen) < 3L) return(NULL)
   m <- numeric(k)
-  m[seen] <- as.numeric(rowsum((w %||% 1) * y, v$level)) / W[seen]
+  # A level can be present in the data with total weight zero. Keep the
+  # level indices when some rows are absent and others have zero weight.
+  keep <- seen[v$level]
+  m[seen] <- as.numeric(rowsum(((w %||% 1) * y)[keep], v$level[keep])) / W[seen]
   if (!all(seen)) {
     at <- .terms_places(v$D)
     if (is.null(at)) return(NULL)
@@ -74,7 +77,8 @@
     kkt <- kkt + W[!seen][1L] * sqrt(colSums(r^2)) / (1 + max(abs(W * m)))
     gap <- gap + W[!seen][1L] * sum(!seen) * diff(range(m))^2 / (1 + sum(W * m^2) / 2)
   }
-  if (!all(fit$certified) || !all(kkt <= tol)) return(NULL)
+  if (!all(fit$certified) || length(gap) != length(kkt) ||
+      !all(is.finite(kkt) & kkt <= tol & is.finite(gap) & gap <= tol)) return(NULL)
   beta <- op$k * sweep(theta[-1L, , drop = FALSE], 2L, theta[1L, ])
   list(beta = beta, lambda = fit$lambda, kkt = kkt, gap = gap, certified = rep(TRUE, length(kkt)), steps = fit$npasses,
        diagnostics = data.frame(point = seq_along(kkt), algorithms = fit$diagnostics$solver_route))

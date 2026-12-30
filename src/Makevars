@@ -41,6 +41,8 @@ SPARSENAL_HEADERS = \
     ../inst/include/freeset_solve.h \
     ../inst/include/fused1d_exact.h \
     ../inst/include/trend_exact.h \
+    ../inst/include/trend_order_exact.h \
+    ../inst/include/graph_exact.h \
     ../inst/include/twin_sequence.h \
     ../inst/include/gaussian_cd_path.h \
     ../inst/include/huber_analysis.h \
