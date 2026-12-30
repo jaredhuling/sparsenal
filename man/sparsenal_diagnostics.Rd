@@ -70,7 +70,9 @@ columns that describe other engines (theta, joint and conditional
 objectives) are omitted. Cox fits add the curvature refreshes
 (\code{curvature_refreshes}), the outer steps on the diagonal Hessian model
 (\code{diagonal_steps}) and, for MCP, group MCP and TWIN, the per-point saturation
-evidence (\code{saturated}). These cross-validation results keep no per-fold
+evidence (\code{saturated}). With a penalty on differences or on overlapping
+groups they add instead the number of Newton steps solved by the general
+solver (\code{general_solves}). These cross-validation results keep no per-fold
 diagnostics: \code{folds = TRUE} returns the full-data rows with a warning
 (Cox results count the uncertified fold points in \code{fold_uncertified}).
 }

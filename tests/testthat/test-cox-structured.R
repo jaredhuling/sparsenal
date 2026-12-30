@@ -120,3 +120,24 @@ test_that("Cox penalties on D beta support cross-validation, methods and input c
   cap <- cap[cap$family == "cox", ]
   expect_true(cap$fit && cap$cv && cap$predict)
 })
+
+test_that("sparsenal_diagnostics() covers Cox fits with penalties on D beta", {
+  d <- cox_struct_sim(120, rep(c(0.8, 0, -0.8), each = 3), seed = 20261229)
+  D <- fusion_matrix_1d(9)
+  for (pen in c("genlasso", "genmcp", "groupfused", "groupfusedmcp")) {
+    grouped <- startsWith(pen, "group"); mcp <- endsWith(pen, "mcp")
+    args <- list(d$x, d$y, family = "cox", penalty = pen, D = D, nlambda = 5)
+    if (grouped) args$d.groups <- rep(1:4, each = 2)
+    fit <- do.call(sparsenal, args)
+    out <- sparsenal_diagnostics(fit)
+    expect_identical(nrow(out), length(fit$lambda), info = pen)
+    expect_identical(out$certified, fit$certified, info = pen)
+    expect_equal(out$objective, fit$objective, info = pen)
+    expect_identical(unique(out$residual_type), if (mcp) "stationarity" else "optimality", info = pen)
+    expect_identical(unique(out$solver_route), "cox Newton (penalty on D beta)", info = pen)
+    expect_true("general_solves" %in% names(out), info = pen)
+    expect_equal(is.na(out$relative_gap), rep(mcp, nrow(out)), info = pen)
+  }
+  cv <- cv.sparsenal(d$x, d$y, family = "cox", penalty = "genlasso", D = D, nlambda = 5, nfolds = 3)
+  expect_identical(nrow(sparsenal_diagnostics(cv)), length(cv$sparsenal.fit$lambda))
+})

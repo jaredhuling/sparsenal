@@ -246,13 +246,15 @@
 .family_driver_diagnostics <- function(fit) {
   nl <- length(fit$lambda)
   is_cox <- inherits(fit, "sparsenal_cox")
-  convex <- if (is_cox) fit$penalty %in% c("lasso", "sgl") else TRUE
+  structured <- is_cox && !is.null(fit$D)          # a penalty on D beta (cox-structured.R)
+  convex <- if (structured) is.null(fit$local_gap) else if (is_cox) fit$penalty %in% c("lasso", "sgl") else TRUE
   kkt <- as.numeric(fit$kkt)
   valid <- is.finite(kkt)
   certified <- as.logical(fit$certified)
   converged <- as.logical(fit$converged)
   route <- if (is_cox) {
-    if (fit$penalty %in% c("sgl", "groupmcp")) "cox proximal Newton (block coordinate descent)"
+    if (structured) "cox Newton (penalty on D beta)"
+    else if (fit$penalty %in% c("sgl", "groupmcp")) "cox proximal Newton (block coordinate descent)"
     else "cox proximal Newton"
   } else paste("mgaussian", fit$route %||% "block coordinate descent")
   reason <- ifelse(certified, "certificate_passed", "certificate_not_reached")
@@ -270,7 +272,8 @@
     legacy_passes = as.integer(fit$npasses), stringsAsFactors = FALSE)
   if (is_cox) {
     out$curvature_refreshes <- as.integer(fit$refresh)
-    out$diagonal_steps <- as.integer(fit$diagnostics$diagonal_steps)
+    for (k in intersect(c("diagonal_steps", "general_solves"), names(fit$diagnostics)))
+      out[[k]] <- as.integer(fit$diagnostics[[k]])
     if (!is.null(fit$diagnostics$saturated)) out$saturated <- as.logical(fit$diagnostics$saturated)
   }
   out
@@ -317,7 +320,9 @@
 #' objectives) are omitted. Cox fits add the curvature refreshes
 #' (`curvature_refreshes`), the outer steps on the diagonal Hessian model
 #' (`diagonal_steps`) and, for MCP, group MCP and TWIN, the per-point saturation
-#' evidence (`saturated`). These cross-validation results keep no per-fold
+#' evidence (`saturated`). With a penalty on differences or on overlapping
+#' groups they add instead the number of Newton steps solved by the general
+#' solver (`general_solves`). These cross-validation results keep no per-fold
 #' diagnostics: `folds = TRUE` returns the full-data rows with a warning
 #' (Cox results count the uncertified fold points in `fold_uncertified`).
 #'

@@ -68,6 +68,19 @@ inline bool genlasso_face_gram_pays(int n, int p, int nlambda) {
 // Whether a design has a bound `longest` for the norms of its columns.
 template <class Model> constexpr auto genlasso_model_longest(int) -> decltype((void)std::declval<Model>().longest, true) { return true; }
 template <class Model> constexpr bool genlasso_model_longest(long) { return false; }
+// Whether a model is a dense design times the factor of a loss.
+template <class Model> constexpr auto genlasso_loss_design(int) -> decltype(Model::kLossDesign) { return Model::kLossDesign; }
+template <class Model> constexpr bool genlasso_loss_design(long) { return false; }
+
+// Component columns of a dense design that FaceCache may keep when it cannot
+// do without them (two n by min(3/2 q, p) matrices for q components): all of
+// them while the matrices take at most 2 GiB, which is then at most twice the
+// memory of the design. The q by q matrices limit q to 4096, as for the other
+// designs.
+inline double face_column_limit(double n, double p) {
+  const double room = 256.0 * 1024 * 1024;
+  return std::min(4096.0, 2.0 * n * p <= room ? p : room / (3.0 * n));
+}
 
 template <class Model>
 bool genlasso_face_fit(GenlassoFaces& faces, const Model& model,
@@ -86,11 +99,13 @@ bool genlasso_face_fit(GenlassoFaces& faces, const Model& model,
   rows.edges = &edges;
   rows.edge = lam2;
   FaceOptions opt;
-  // Two n by (3/2) q matrices are kept, bounded by 128 MiB. For a dense design
-  // FaceCache does without them when they are larger, as for products by
+  // Two n by (3/2) q matrices are kept, bounded by 128 MiB, or as in
+  // face_column_limit() with the factor of a loss (LossFaceDesign). For a dense
+  // design FaceCache does without them when they are larger, as for products by
   // entries, and only q by q matrices are left.
   opt.max_components = (int)std::min<double>(std::min(p, n - (model.sw ? 1 : 0)),
-      Model::kDense || model.by_entries() ? 4096.0 : 16.0 * 1024 * 1024 / (3.0 * n));
+      Model::kDense || model.by_entries() ? 4096.0 :
+      genlasso_loss_design<Model>(0) ? face_column_limit(n, p) : 16.0 * 1024 * 1024 / (3.0 * n));
   opt.max_systems = max_systems;
   opt.zero = 1e-7 * (1.0 + x.cwiseAbs().maxCoeff());
   FaceResult& face = faces.last;
