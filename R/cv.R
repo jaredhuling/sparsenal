@@ -332,7 +332,7 @@ cv.sparsenal <- function(x, y, family = "gaussian", penalty = "lasso", lambda = 
   # Each part repeats a setup of a few milliseconds, so "auto" is limited to
   # problems whose paths cost much more than that.
   if (identical(fold.stop, "auto")) {
-    size <- if (is.null(x)) 0 else as.double(nrow(x)) * ncol(x)
+    size <- if (!resumable) 0 else as.double(nrow(x)) * ncol(x)
     fold.stop <- resumable &&
       if (penalty == "sgl") size >= 4e4 && (ncol(x) > nrow(x) || !.is_gaussian_identity(.fit_family_object(family)))
       else size >= 1e5 && !.is_gaussian_identity(.fit_family_object(family))
@@ -445,10 +445,11 @@ cv.sparsenal <- function(x, y, family = "gaussian", penalty = "lasso", lambda = 
     ((capability$family_code == 0L && penalty == "groupfused") ||
        penalty == "lasso" ||
        (penalty %in% c("genlasso", "genmcp", "sgl", "mcp", "ssl", "twin.a", "twin.b") && !capability$bounded))
+  indexed <- inherits(x, "sparsenal_indexed_formula")
   if (!is.null(x)) {
-    x <- .validate_x(x, preserve_sparse = preserve_sparse)
+    if (!indexed) x <- .validate_x(x, preserve_sparse = preserve_sparse)
     y <- .validate_y(y, .family_name(family))
-    n <- nrow(x)
+    n <- if (indexed) x$n else nrow(x)
     if (length(y) != n)
       stop(sprintf("length(y) = %d does not match the number of rows of x = %d",
                    length(y), n), call. = FALSE)
@@ -524,6 +525,16 @@ cv.sparsenal <- function(x, y, family = "gaussian", penalty = "lasso", lambda = 
                       match.call(), capability, requested_method), denoise_offset, offset))
   }
 
+  # The default grid is sensitive to rounding when a training set has
+  # no observations at one of the levels. Check the split before the
+  # full fit so the original grid can be computed in a single pass.
+  folds <- NULL
+  if (indexed && is.null(lambda)) {
+    folds <- .cv_partition(n, nfolds, foldid)
+    obs <- .validate_observation_args(weights, offset, n)
+    if (.cv_absent_level(x, folds$foldid, obs$weights)) x <- .terms_expand(x)
+  }
+
   # 1. Full-data fit -> master lambda grid + warm-start coefficients.
   full <- do.call(.sparsenal_fit, c(list(x = x, y = y, penalty = penalty,
                                     family = family, D = D, gamma = gamma,
@@ -556,25 +567,9 @@ cv.sparsenal <- function(x, y, family = "gaussian", penalty = "lasso", lambda = 
   }
 
   # 2. Folds.
-  if (is.null(foldid)) {
-    if (length(nfolds) != 1L || !is.finite(nfolds) ||
-        nfolds != as.integer(nfolds) || nfolds < 2L || nfolds > n)
-      stop(sprintf("nfolds must be an integer between 2 and n = %d", n),
-           call. = FALSE)
-    nfolds <- as.integer(nfolds)
-    foldid <- sample(rep(seq_len(nfolds), length.out = n))
-  } else {
-    if (length(foldid) != n || anyNA(foldid))
-      stop(sprintf("foldid must have length n = %d and contain no missing values",
-                   n), call. = FALSE)
-    # Arbitrary labels are part of the public surface. Recode them to the
-    # contiguous 1..K indices used by one_fold; the old seq_len(K) loop silently
-    # skipped labels such as c(2,4,9).
-    foldid <- match(foldid, unique(foldid))
-    nfolds <- max(foldid)
-    if (nfolds < 2L)
-      stop("foldid must define at least two folds", call. = FALSE)
-  }
+  if (is.null(folds)) folds <- .cv_partition(n, nfolds, foldid)
+  foldid <- folds$foldid
+  nfolds <- folds$nfolds
 
   # 3. Per-fold fit + held-out loss.
   # Every fold must solve the complete master grid. User-supplied truncation
@@ -966,4 +961,27 @@ cv.sparsenal <- function(x, y, family = "gaussian", penalty = "lasso", lambda = 
                  if (!is.null(max_Hii)) list(max_Hii = max_Hii),
                  list(sparsenal.fit = full, call = call)),
             class = "cv.sparsenal")
+}
+
+.cv_partition <- function(n, nfolds, foldid) {
+  if (is.null(foldid)) {
+    if (length(nfolds) != 1L || !is.finite(nfolds) ||
+        nfolds != as.integer(nfolds) || nfolds < 2L || nfolds > n)
+      stop(sprintf("nfolds must be an integer between 2 and n = %d", n),
+           call. = FALSE)
+    nfolds <- as.integer(nfolds)
+    foldid <- sample(rep(seq_len(nfolds), length.out = n))
+  } else {
+    if (length(foldid) != n || anyNA(foldid))
+      stop(sprintf("foldid must have length n = %d and contain no missing values",
+                   n), call. = FALSE)
+    # Arbitrary labels are part of the public surface. Recode them to the
+    # contiguous 1..K indices used by one_fold; the old seq_len(K) loop silently
+    # skipped labels such as c(2,4,9).
+    foldid <- match(foldid, unique(foldid))
+    nfolds <- max(foldid)
+    if (nfolds < 2L)
+      stop("foldid must define at least two folds", call. = FALSE)
+  }
+  list(foldid = foldid, nfolds = nfolds)
 }

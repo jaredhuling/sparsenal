@@ -26,10 +26,38 @@
 # standardization (R/utils-standardize.R) and the result constructor.
 .cv_fold_rows_penalties <- c("lasso", "mcp", "ssl", "twin.a", "twin.b")
 
+# A level is present in every training set if its positive weight
+# observations belong to at least two folds. Include the reference level.
+.cv_absent_level <- function(x, foldid, weights) {
+  keep <- if (is.null(weights)) rep(TRUE, x$n) else weights > 0
+  id <- foldid[keep]
+  for (b in x$blocks) {
+    level <- b$level[keep]
+    k <- length(b$cols) + 1L
+    first <- id[match(seq_len(k), level)]
+    if (any(tabulate(level[id != first[level]], k) == 0L)) return(TRUE)
+  }
+  FALSE
+}
+
 # Training design of fold `train` (logical). The index form is used for a
 # dense double x on the native engine of the penalties above; otherwise
 # x[train, ], kept in the fold's thread state when the fold runs on threads.
 .cv_fold_design <- function(x, train, penalty, engine = "cpp") {
+  if (inherits(x, "sparsenal_indexed_formula")) {
+    # Retain the full factor coding. An absent training level needs the
+    # original rank and penalty rules, including the omitted reference.
+    x$n <- sum(train)
+    x$U <- x$U[train, , drop = FALSE]
+    x$blocks <- lapply(x$blocks, function(b) {
+      b$level <- b$level[train]
+      b
+    })
+    if (x$n < 4 * length(x$titles) ||
+        any(vapply(x$blocks, function(b) any(tabulate(b$level, length(b$cols) + 1L) == 0L), NA)))
+      return(.terms_expand(x))
+    return(x)
+  }
   native <- .cv_overhead_native()
   st <- if (native) .cvt$current else NULL
   if (!is.null(st) && !is.null(st$fold_x)) return(st$fold_x)
@@ -179,8 +207,18 @@
 .cv_fold_loss <- function(fit, x, test, y, offset, weights, family, type.measure) {
   loss <- .cv_fold_loss_native(fit, x, test, y, offset, weights, family, type.measure)
   if (!is.null(loss)) return(loss)
-  eta <- predict(fit, x[test, , drop = FALSE], type = "link",
-                 newoffset = if (is.null(offset)) NULL else offset[test])
+  if (inherits(x, "sparsenal_indexed_formula")) {
+    # The contribution of an indicator is the coefficient at its level,
+    # with zero for the omitted level. Each fold has its own coefficients.
+    beta <- fit$beta
+    eta <- if (length(x$plain)) x$U[test, , drop = FALSE] %*% beta[x$plain, , drop = FALSE] else
+      matrix(0, sum(test), ncol(beta))
+    for (b in x$blocks)
+      eta <- eta + rbind(0, beta[b$cols, , drop = FALSE])[b$level[test], , drop = FALSE]
+    eta <- .sweep_cols(eta, fit$a0, "+")
+    if (!is.null(offset)) eta <- eta + offset[test]
+  } else eta <- predict(fit, x[test, , drop = FALSE], type = "link",
+                        newoffset = if (is.null(offset)) NULL else offset[test])
   nl <- ncol(eta)
   reason <- integer(nl)
   fam <- if (is.null(fit$link)) NULL else

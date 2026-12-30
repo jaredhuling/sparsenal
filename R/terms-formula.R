@@ -716,7 +716,10 @@ NULL
   rest <- lapply(args[setdiff(names(args), c(at, "x", "y", "data", by_row))], eval, frame)
   if (is.null(environment(formula))) environment(formula) <- frame
   family <- rest$family
-  indexed <- identical(fitter, sparsenal) && identical(family %||% "gaussian", "gaussian") &&
+  indexed <- (identical(fitter, sparsenal) ||
+              (identical(fitter, cv.sparsenal) && !isTRUE(rest$parallel) &&
+               !identical(Sys.getenv("SSNAL_TERMS_CV_MOMENTS"), "0"))) &&
+    identical(family %||% "gaussian", "gaussian") &&
     identical(rest$multipliers %||% "fixed", "fixed") &&
     (is.null(rest$tol) || (is.numeric(rest$tol) && length(rest$tol) == 1L && isTRUE(rest$tol >= 1e-9))) &&
     !identical(Sys.getenv("SSNAL_TERMS_MOMENTS"), "0")
