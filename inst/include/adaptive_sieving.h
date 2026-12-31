@@ -17,10 +17,11 @@ namespace sparsenal {
 //
 // For each lambda (decreasing), AS solves a REDUCED problem on a small working
 // set I of features (the sieve), then CERTIFIES optimality on the FULL problem
-// and GROWS I on KKT violation until clean. At termination the reduced solution
-// equals the full-solve solution exactly: the variables outside I are optimal at
-// zero, so scattering the reduced primal into length-p beta reproduces the full
-// path. This is the same sequential-strong-rule + full-gradient KKT-recheck loop
+// and GROWS I on KKT violation until clean. For a convex objective, exact full
+// KKT conditions certify an optimum with the omitted coefficients set to zero.
+// Coefficients need not be unique. Numerically we check the requested tolerance.
+// See Tibshirani et al. (2012), Sec. 3.1, and Yuan et al. (arXiv:2306.17369v2),
+// Algorithm 1. This is the same sequential-strong-rule + full-gradient KKT loop
 // the wide path (ssnal_solve_path_wide) already runs for the lasso, refactored
 // behind a Policy so other penalties (group/genlasso) can plug in their own
 // init_set / reduce / expand / violations / grow without touching the driver.

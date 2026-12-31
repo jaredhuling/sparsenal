@@ -545,7 +545,19 @@ knitr::kable(data.frame(Family = fam_lab[os$family], Design = des_lab[os$design]
 
 **Selected variables.** The reference solution is sparsenal at `tol = 1e-10`. The variables left out by glmnet had reference coefficients at most `r sprintf("%.1f", 100 * max(sel$FE_rel_max))` percent of the largest at that $\lambda$, and those added had $|x_j^\top r|/n$ at the reference solution at least `r sprintf("%.0f", 100 * floor(100 * fi_min) / 100)` percent of $\lambda$ (a variable enters at 100 percent).
 
-**Machine.** All runs were single-threaded on an `r meta$cpu` with `r round(meta$memory_gb)` GB of memory, `r meta$R`, sparsenal `r meta$versions[["sparsenal"]]`, glmnet `r meta$versions[["glmnet"]]`, grpreg `r meta$versions[["grpreg"]]`, ncvreg `r meta$versions[["ncvreg"]]`, SSLASSO `r meta$versions[["SSLASSO"]]`, genlasso `r meta$versions[["genlasso"]]`, fusednet `r scal$versions[["fusednet"]]` and vennLasso `r unique(ot$version[ot$solver == "vennLasso"])`. Times depend on the hardware and on the BLAS library. The scripts that produce the results, with the full ladders, settings and seeds, are in `analysis/benchmark/` of the package source.
+**Software and machine.** The versions below come from the saved results for the main comparisons, the scaling study and the direct overlap study. The links give the software records for the competing solvers. For the methods papers and attribution of each program see `citation("glmnet")`, for example, using the version in the table.
+
+```{r comparator-versions}
+software <- c(meta$versions, scal$versions,
+              vennLasso = unique(ot$version[ot$solver == "vennLasso"])[1])
+software <- software[!duplicated(names(software))]
+pkgs <- names(software)
+records <- sprintf("[%s](https://CRAN.R-project.org/package=%s)", pkgs, pkgs)
+records[pkgs == "sparsenal"] <- "sparsenal"
+knitr::kable(data.frame(Package = records, Version = unname(software)))
+```
+
+All runs were single threaded on an `r meta$cpu` with `r round(meta$memory_gb)` GB of memory and `r meta$R`. Times depend on the hardware and on the BLAS library. The scripts that produce the results, with the full ladders, settings and seeds, are in `analysis/benchmark/` of the package source.
 
 </details>
 

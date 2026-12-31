@@ -13,7 +13,9 @@
 namespace sparsenal {
 
 // TWIN "two-mountains" non-convex penalty policy (Dai & Huling; transcribed from
-// the `twin` package src/CoordMtns.h). Penalty is lambda * rho(|b|) with a shape
+// J. D. Huling's `twin` package, src/CoordMtns.h, two_mountains_threshold).
+// See inst/twin-attribution.txt and Dai and Huling (2018), arXiv:1806.01936,
+// Examples 2.1 and 2.2. Penalty is lambda * rho(|b|) with a shape
 // parameter tau > 0 (twin's R default 0.15). Two piecewise redescending variants
 // share the parabolic "first mountain" 1 - ((b - tau)/tau)^2 near the origin;
 // the exponential variant has a smooth bump:

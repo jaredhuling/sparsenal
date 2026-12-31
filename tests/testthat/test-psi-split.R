@@ -468,9 +468,8 @@ test_that("psi_estimate_shape_conservative: protects coverage relative to the na
     expect_lt(cons_shape, point_shape)
 
     for (sh in list(list(val = point_shape, bucket = "naive"), list(val = cons_shape, bucket = "cons"))) {
-      # suppressWarnings: occasional glm.fit non-convergence on the V-refit
-      # in this hard (p > n) regime -- the fit result itself is unaffected
-      # (still returned and used), only the console warning is silenced.
+      # A GLM refit can fail to converge in this high-dimensional design.
+      # The comparison below includes only successful refits.
       fit <- tryCatch(
         suppressWarnings(split_infer(X, y, family = "gamma", penalty = "lasso", shape = sh$val, seed = r + 60000)),
         error = function(e) NULL)

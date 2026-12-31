@@ -246,7 +246,9 @@
 .family_driver_diagnostics <- function(fit) {
   nl <- length(fit$lambda)
   is_cox <- inherits(fit, "sparsenal_cox")
-  structured <- is_cox && !is.null(fit$D)          # a penalty on D beta (cox-structured.R)
+  # Formula/term and direct overlap wrappers remove the internal D matrix.
+  structured <- is_cox && (!is.null(fit[["D"]]) ||
+    fit$penalty %in% .cox_structured_penalties || identical(fit[["overlap"]], "direct"))
   convex <- if (structured) is.null(fit$local_gap) else if (is_cox) fit$penalty %in% c("lasso", "sgl") else TRUE
   kkt <- as.numeric(fit$kkt)
   valid <- is.finite(kkt)
@@ -322,9 +324,11 @@
 #' (`diagonal_steps`) and, for MCP, group MCP and TWIN, the per-point saturation
 #' evidence (`saturated`). With a penalty on differences or on overlapping
 #' groups they add instead the number of Newton steps solved by the general
-#' solver (`general_solves`). These cross-validation results keep no per-fold
-#' diagnostics: `folds = TRUE` returns the full-data rows with a warning
-#' (Cox results count the uncertified fold points in `fold_uncertified`).
+#' solver (`general_solves`). For multiple Gaussian responses, `folds = TRUE`
+#' includes the training fit in each fold. The `eligible` column indicates
+#' which values of lambda qualify for selection across all fits. Cox results
+#' retain counts of uncertified points in `fold_uncertified`. For Cox models,
+#' `folds = TRUE` returns the full sample results with a warning.
 #'
 #' @param object a `sparsenal`, `cv.sparsenal`, `sparsenal_sharing_fit`,
 #'   `sparsenal_sharing_comparison`, `sparsenal_additive_fit`,
@@ -365,7 +369,9 @@ sparsenal_diagnostics <- function(object,folds=FALSE) {
   fit <- if (is_cv) object$sparsenal.fit else object
   if (inherits(fit, c("sparsenal_cox", "sparsenal_mgaussian"))) {
     out <- cbind(sample = "full", .family_driver_diagnostics(fit), stringsAsFactors = FALSE)
-    if (is_cv && isTRUE(folds))
+    if (is_cv && inherits(fit, "sparsenal_mgaussian") && length(object$fold_diagnostics$paths)) {
+      out <- .append_fold_diagnostics(out, object, folds)
+    } else if (is_cv && isTRUE(folds))
       warning(sprintf(paste0("cross-validation with family = '%s' keeps no per-fold diagnostics; ",
                              "only the full-data rows are returned%s."), fit$family,
                       if (inherits(fit, "sparsenal_cox"))
@@ -377,8 +383,14 @@ sparsenal_diagnostics <- function(object,folds=FALSE) {
   if (!inherits(fit,"sparsenal") || is.null(fit$diagnostics))
     stop("Refit this model to obtain the current numerical diagnostics.",call.=FALSE)
   out <- cbind(sample="full",fit$diagnostics,stringsAsFactors=FALSE)
-  if (is_cv) out$eligible <- object$eligible
-  if (is_cv && isTRUE(folds) && length(object$fold_diagnostics$paths)) {
+  if (is_cv) out <- .append_fold_diagnostics(out, object, folds)
+  rownames(out) <- NULL
+  out
+}
+
+.append_fold_diagnostics <- function(out, object, folds) {
+  out$eligible <- object$eligible
+  if (isTRUE(folds) && length(object$fold_diagnostics$paths)) {
     pieces <- lapply(seq_along(object$fold_diagnostics$paths),function(k) {
       d <- object$fold_diagnostics$paths[[k]]
       d$eligible <- object$eligible

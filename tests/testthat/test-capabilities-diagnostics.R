@@ -290,6 +290,7 @@ test_that("capabilities list the multi-response Gaussian model", {
                   c("lasso cpp dense", "lasso cpp sparse", "sgl cpp dense", "sgl cpp sparse"))
   expect_true(all(ok$cv & ok$predict & ok$intercept & ok$penalty_factor))
   expect_false(any(mg$alo | mg$split | mg$polyhedral | mg$observation_options))
+  expect_true(all(ok$observation_weights & !ok$offset))
   expect_true(all(mg$link == "identity" & mg$residual_type == "optimality"))
   both <- sparsenal_capabilities(family = c("cox", "mgaussian"), penalty = "lasso")
   expect_setequal(unique(both$family), c("cox", "mgaussian"))

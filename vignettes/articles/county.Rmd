@@ -82,8 +82,8 @@ $$
 $$
 Many of the estimated differences are exactly zero, so the counties form regions with a common change. The number of regions and their shapes follow from the data and from $\lambda$, which is chosen by a form of cross-validation. We use two penalties.
 
-- The **graph fused lasso**, $P_\lambda(t) = \lambda t$, is convex and has a unique solution. Every difference is penalized at the same rate $\lambda$, however large it is, so large jumps are underestimated and tend to be split into several smaller ones.
-- **Generalized MCP** has the same slope $\lambda$ at zero, but the slope decreases to zero at $t = 3\lambda$, so large jumps are not shrunk. This suits a policy that may produce a few large jumps on a map that is otherwise nearly constant.
+- The **[graph fused lasso](https://doi.org/10.1214/11-AOS878)**, $P_\lambda(t) = \lambda t$, is convex and has a unique solution. Every difference is penalized at the same rate $\lambda$, however large it is, so large jumps are underestimated and tend to be split into several smaller ones.
+- **Generalized MCP** applies [Zhang's penalty](https://doi.org/10.1214/09-AOS729) to each difference. It has the same slope $\lambda$ at zero, but the slope decreases to zero at $t = 3\lambda$, so large jumps are not shrunk. This suits a policy that may produce a few large jumps on a map that is otherwise nearly constant.
 
 In sparsenal, the map enters through a matrix $D$ with one row for each pair of neighbors, and `x = NULL` indicates that there are no predictors.
 

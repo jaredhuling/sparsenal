@@ -528,7 +528,7 @@ Over a range of $\lambda$ there are exactly two clusters, one with the `r sum(sp
 
 A tree can also define neighbors. [Yan and Bien (2020)](https://doi.org/10.1080/01621459.2020.1796677) consider the prediction of hotel ratings from the words of a review. Many words are rare, so their coefficients are difficult to estimate individually, and they use a tree of word similarity to combine words with related meanings. We use the data in their R package rare: `r words$n` TripAdvisor reviews with ratings from 1 to 5 and counts of `r length(words$coef)` adjectives, of which `r words$single` occur in a single review.
 
-We assign a coefficient to every node of the tree and penalize the absolute difference between each node and its parent. The nodes above the words have no column of data, and they connect related words. This penalty differs from the one of Yan and Bien, who write the coefficient of a word as a sum over its ancestors and penalize the terms of the sum.
+We assign a coefficient to every node of the tree and penalize the absolute difference between each node and its parent. The nodes above the words have no column of data, and they connect related words. To relate the two formulations, write $\gamma_r=\beta_r$ at the root and $\gamma_v=\beta_v-\beta_{\mathrm{parent}(v)}$ elsewhere. Summing the $\gamma$'s along the path from the root to a word gives its coefficient. Thus our penalty $\lambda\sum_{v\ne r}|\gamma_v|$ is the fusion part of the [Yan and Bien formulation](https://arxiv.org/abs/1803.06675) with unit weights and a free root. They also allow a separate penalty on the word coefficients, which we omit.
 
 ```{r words-code, eval=FALSE}
 # x: counts of the words, followed by one column of zeros for each node above the words
@@ -616,6 +616,8 @@ stopifnot(all(round(default, 3) == c(0.490, 0.099)), all(round(jump(1), 2) == c(
 ```
 
 With weights equal to one, the jump at the rare level must exceed 10 standard deviations of the noise to be estimated as nonzero, so rare levels are almost always merged with their neighbors. With the default weights the two differences have the same chance of a false change.
+
+[Gertheiss and Tutz (2010, Sections 2.1 and 2.2)](https://doi.org/10.1214/10-AOAS355) describe both choices of pairs. For ordered levels we penalize differences between adjacent levels. For unordered levels we can compare every pair. The calculations here give the weights that `fuse()` uses for these comparisons.
 
 For an unordered factor with all pairs of levels penalized, the quantities compared with $\lambda w_{jk}$ are not unique, because the differences are linearly dependent. The default weights use the smallest set, for which the standard deviation is proportional to $\sqrt{p_j+p_k-(p_j-p_k)^2}/K$ with $K$ levels and proportions $p_j$. The chances of a false difference are equal for this set, and they are similar but not exactly equal for the estimates. The argument `weights` of `fuse()` replaces the default, and `multiplier` scales the penalty of one term relative to the others.
 

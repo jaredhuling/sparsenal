@@ -84,7 +84,7 @@ test_that("mgaussian print, plot, errors and size cap", {
   }
   expect_error(sparsenal(d$X, d$Y[, 1], family = "mgaussian"), "matrix")
   expect_error(sparsenal(d$X, d$Y, family = "mgaussian", penalty = "mcp"), "row-wise group lasso")
-  expect_error(sparsenal(d$X, d$Y, family = "mgaussian", weights = rep(1, 80)), "weights")
+  expect_error(sparsenal(d$X, d$Y, family = "mgaussian", weights = rep(1, 79)), "weights")
   withr::local_options(sparsenal.mgaussian_max_bytes = 1e4)
   withr::local_envvar(SPARSENAL_NO_MGAUSSIAN_CD = "1")   # the cap applies to the wrapper route
   expect_error(sparsenal(d$X, d$Y, family = "mgaussian"), "cap")
@@ -195,7 +195,7 @@ test_that("the reported certificate is reproduced by an independent KKT computat
     r <- ifelse(bn > 0, sqrt(rowSums((G - fit$lambda[l] * B / ifelse(bn > 0, bn, 1))^2)),
                 pmax(gn - fit$lambda[l], 0))
     expect_lt(abs(max(r) / gscale - fit$kkt[l]), 1e-9)
-    expect_true(fit$certified[l] == (fit$kkt[l] <= 1e-8))
+    expect_true(fit$certified[l] == (fit$kkt[l] <= 1e-8 && fit$gap[l] <= 1e-8))
   }
 })
 

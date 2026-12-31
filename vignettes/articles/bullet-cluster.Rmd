@@ -65,7 +65,7 @@ In the estimate with the fused lasso, the bullet on the right has a sharp bounda
 
 The count $y_i$ of pixel $i$ has the Poisson mean $e_i\exp(\beta_0+\beta_i)$, where $e_i$ is the time during which the pixel was observed. We minimize
 $$\sum_i\{\mu_i-y_i\log\mu_i\} + \lambda\sum_{i\sim j}\lvert\beta_i-\beta_j\rvert ,\qquad \mu_i=e_i\exp(\beta_0+\beta_i),$$
-where the second sum is over the `r format(result$meta$n_edges, big.mark = ",")` pairs of adjacent pixels. Most of these differences are zero, so that the image consists of regions with a constant brightness, whose number and shape are determined by the data and $\lambda$.
+where the second sum is over the `r format(result$meta$n_edges, big.mark = ",")` pairs of adjacent pixels. Each pair defines an edge of the [graph fused lasso](https://doi.org/10.1214/11-AOS878). The penalty acts on differences in log brightness, with the observation times entering the Poisson means as exposures. Most of these differences are zero, so that the image consists of regions with a constant brightness, whose number and shape are determined by the data and $\lambda$.
 
 ```{r fit, eval=FALSE}
 N <- 150

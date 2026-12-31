@@ -31,7 +31,13 @@ cv.sparsenal(
 \code{family = "mgaussian"} runs exact K-fold cross-validation of the
 multi-response Gaussian lasso (\code{y} an n x K matrix), with the squared error
 (or, for \code{type.measure = "mae"}, the absolute error) summed over the
-responses, as \code{cv.glmnet}; the result has class \code{cv.sparsenal_mgaussian}.
+responses. Each training fit uses its own weighted means and scales.
+The validation error averages the losses over observations using the
+supplied weights. Each fold must have positive total weight. A value
+of lambda qualifies for selection if the fit on all observations and
+every training fit pass their numerical checks and the validation
+mean and standard error are finite. The result has class
+\code{cv.sparsenal_mgaussian}. This family does not support offsets.
 \code{family = "cox"} runs exact K-fold cross-validation of the Cox lasso, MCP,
 group lasso, sparse group lasso, group MCP, \code{twin.b} (with \code{tau}),
 generalized lasso, generalized MCP, group fused lasso or group fused MCP

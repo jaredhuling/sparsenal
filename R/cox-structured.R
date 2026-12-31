@@ -6,6 +6,17 @@
 # families, the loss is a sum over observations and x keeps its own scale.
 .cox_structured_penalties <- c("genlasso", "genmcp", "groupfused", "groupfusedmcp")
 
+# Keep the residual and certification distinct. Directed fits have an
+# additional feasibility test in .directed_path(). A descent ray or a
+# nonfinite returned point cannot pass even with small residuals.
+.cox_structured_checks <- function(res, tol) {
+  ok <- is.finite(res$kkt) & res$kkt <= tol & is.finite(res$objective) &
+    colSums(!is.finite(res$beta)) == 0L & !(res$unbounded %in% c(TRUE, NA))
+  certified <- ok & is.finite(res$gap) & res$gap <= tol
+  if (!is.null(res$certified)) certified <- certified & (res$certified %in% TRUE)
+  list(converged = ok, certified = certified)
+}
+
 .cox_structured <- function(x, inp, penalty, lambda, nlambda, ratio, gamma, D, d.weights, d.groups,
                             group.weights, tol, dfmax, pmax, fdev, devmax, max_irls, rows, call) {
   p <- ncol(x); n <- inp$n
@@ -73,12 +84,12 @@
   L <- ncol(res$beta)
   beta <- res$beta
   dimnames(beta) <- list(colnames(x), NULL)
-  passed <- res$kkt <= tol
+  checks <- .cox_structured_checks(res, tol)
   fit <- list(beta = beta, lambda = lambda[seq_len(L)],
               df = as.integer(if (grouped) .groupfused_df(Ds, beta) else colSums(abs(beta) > 1e-10)),
               dim = c(p, L), dev.ratio = 1 - res$dev / res$nulldev, nulldev = res$nulldev, deviance = res$dev,
-              npasses = as.integer(res$steps), kkt = res$kkt, converged = passed,
-              certified = passed & is.finite(res$gap) & res$gap <= tol, objective = res$objective,
+              npasses = as.integer(res$steps), kkt = res$kkt, converged = checks$converged,
+              certified = checks$certified, objective = res$objective,
               lambda_max = lmax, family = "cox", penalty = penalty, gamma = if (!grouped || nonconvex) gamma,
               ties = inp$ties, standardize = FALSE, tol = tol, n = n, nevent = sum(inp$status),
               offset = any(inp$offset != 0), strata = length(unique(inp$strata)) > 1L, hessian = "exact",

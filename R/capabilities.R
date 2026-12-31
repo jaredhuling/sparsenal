@@ -115,7 +115,8 @@
       if (gi && penalty %in% c("groupfused","genlasso"))
         "sparse with fill-guarded dense fallback" else "densified"
       else "dense",
-    observation_options=TRUE, penalty_factor=penalty %in% c("lasso","mcp","ssl","twin.a","twin.b") && engine=="cpp",
+    observation_options=!penalty %in% c("gentwin.a","gentwin.b","groupfusedtwin.a","groupfusedtwin.b"),
+    penalty_factor=penalty %in% c("lasso","mcp","ssl","twin.a","twin.b") && engine=="cpp",
     ridge=fit && penalty %in% c("lasso","mcp") && fs$code %in% c(0L,3L,7L,10L) && engine=="cpp" && design!="identity",
     standardize=!pc$raw, intercept=!(pc$raw && gi),
     coordinates=if (latent) "latent-standardized" else pc$coordinates,
@@ -187,7 +188,7 @@
 
 # Multi-response Gaussian rows (family = "mgaussian", R/mgaussian.R): the
 # row-wise group lasso with one intercept per response, a dense x (a sparse x
-# is densified) and the C++ engine; penalty.factor, no observation weights or
+# is densified) and the C++ engine; penalty.factor and observation weights, no
 # offsets; no ALO or post-selection inference. The fit accepts
 # penalty = "lasso" and, as names of the same row-wise group lasso (each
 # predictor's K coefficients form one group), "group" and "sgl" (each of the 17 penalties was fitted, E5work/mgcap.R).
@@ -256,7 +257,10 @@
 #' @param design optional subset of `"dense"`, `"sparse"`, `"identity"`.
 #' @return A data frame describing structural support, objective coordinates,
 #'   observation options, support for the `ridge` argument, preprocessing, and
-#'   conditional inference/ALO support.
+#'   conditional inference/ALO support. For supported fits,
+#'   `observation_weights` and `offset` describe the two arguments
+#'   separately. The column `observation_options` indicates support for
+#'   both arguments. Individual fits can require strictly positive weights.
 #'   Inference with supplied known nuisance parameters and inference using
 #'   estimated nuisance parameters have different validity assumptions.
 #' @export
@@ -306,5 +310,7 @@ sparsenal_capabilities <- function(penalty=NULL, family=NULL, engine=NULL, desig
       as.data.frame(.mgaussian_capability(cgrid$penalty[i],cgrid$engine[i],cgrid$design[i]),
                     stringsAsFactors=FALSE)))
   out <- do.call(rbind,rows); rownames(out) <- NULL
+  out$observation_weights <- out$fit & (out$observation_options | out$family == "mgaussian")
+  out$offset <- out$fit & out$observation_options
   out
 }

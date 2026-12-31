@@ -6,7 +6,9 @@
 namespace sparsenal {
 
 // Direct Gaussian group lasso with unit selection rows. Groups form a
-// forest by inclusion. Every candidate is checked on the original X and D.
+// forest by inclusion. The Euclidean proximal composition visits subsets
+// before supersets (Jenatton, Mairal, Obozinski and Bach, JMLR 2011,
+// Corollary 1). Every candidate is checked on the original X and D.
 struct NestedGroups {
   std::vector<int> col, up;
 

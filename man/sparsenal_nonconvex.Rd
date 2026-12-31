@@ -69,6 +69,14 @@ fit starts at the preceding solution. The arguments are
 }
 
 \references{
+Zhang, C. H. (2010). Nearly unbiased variable selection under minimax
+concave penalty. \doi{10.1214/09-AOS729}
+
+Dai, X. and Huling, J. D. (2018). Selection and estimation optimality in
+high dimensions with the TWIN penalty. \url{https://arxiv.org/abs/1806.01936}
+The scalar threshold calculations draw on J. D. Huling's \code{twin} package.
+See \code{system.file("twin-attribution.txt", package = "sparsenal")}.
+
 Rockova, V. and George, E. I. (2018). The spike-and-slab LASSO. \emph{Journal of the
 American Statistical Association}, 113(521), 431-444.
 \doi{10.1080/01621459.2016.1260469}

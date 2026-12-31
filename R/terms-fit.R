@@ -42,14 +42,17 @@
   first <- -as.numeric(Matrix::rowSums(op$D))
   first[abs(first) <= 1e-12 * as.numeric(Matrix::rowSums(abs(op$D)))] <- 0        # rounding error
   D <- .as_dgC_matrix(Matrix::drop0(cbind(Matrix::Matrix(first, sparse = TRUE), op$D)), allow_empty_rows = TRUE)
-  if (!is.null(idx)) return(list(level = idx$level, W = idx$W, D = D))
+  if (!is.null(idx)) {
+    if ((glm || mcp || term$order > 2L) && any(idx$W <= 0)) return(NULL)
+    return(list(level = idx$level, W = idx$W, D = D))
+  }
   on <- which(x != 0)
   row <- (on - 1L) %% nrow(x) + 1L
   if (any(x[on] != 1) || anyDuplicated(row)) return(NULL)
   level <- rep(1L, nrow(x)); level[row] <- (on - 1L) %/% nrow(x) + 2L
   W <- as.numeric(rowsum(w %||% rep(1, nrow(x)), factor(level, seq_len(ncol(D)))))
   total <- numeric(ncol(D)); total[sort(unique(level))] <- W
-  if ((glm || term$order > 2L) && any(total <= 0)) return(NULL)
+  if ((glm || mcp || term$order > 2L) && any(total <= 0)) return(NULL)
   list(level = level, W = total, D = D)
 }
 
@@ -61,8 +64,9 @@
 #
 # A level without observations, as in a cross-validation fold, has W_l = 0. It
 # has the weight 1e-8 mean(W) here and a mean interpolated between its
-# neighbors. The difference between the two problems at the solution is added to
-# the residual and to the gap. NULL when a point is not certified.
+# neighbors. The size of the perturbation serves as an initial screen.
+# The original regression must also pass both checks. Use the general fit
+# for MCP since the convex gap does not apply to its local majorant.
 .terms_smooth_path <- function(op, y, w, mcp, gamma, lambda, nlambda, ratio, tol) {
   v <- op$levels; W <- v$W; k <- length(W); seen <- W > 0
   if (sum(seen) < 3L) return(NULL)
@@ -85,15 +89,30 @@
       lambda.min.ratio = ratio, tol = tol, fdev = 0, devmax = 2)), error = function(e) NULL)
   if (is.null(fit)) return(NULL)
   theta <- unname(as.matrix(fit$beta)) + rep(fit$a0 %||% 0, each = k)
+  beta <- op$k * sweep(theta[-1L, , drop = FALSE], 2L, theta[1L, ])
   kkt <- fit$kkt; gap <- fit$gap %||% fit$local_gap
   if (!all(seen)) {
     r <- (theta - m)[!seen, , drop = FALSE]
     kkt <- kkt + W[!seen][1L] * sqrt(colSums(r^2)) / (1 + max(abs(W * m)))
     gap <- gap + W[!seen][1L] * sum(!seen) * diff(range(m))^2 / (1 + sum(W * m^2) / 2)
+    if (length(gap) != length(kkt) || !all(is.finite(kkt) & kkt <= tol & is.finite(gap) & gap <= tol))
+      return(NULL)
+    # The interpolation gives a candidate. Verify it with the same weighted
+    # design, response and penalty as the regression on the original rows.
+    sw <- sqrt(w %||% 1)
+    D <- .as_dgC_matrix(op$inner$D / op$k)
+    st <- .genlasso_gap_setup(sw * op$X, sw * y, D, 0, grp = list(id = op$id, w = op$w))
+    for (j in seq_along(gap)) {
+      b <- beta[, j]; l <- fit$lambda[j]
+      z <- .genlasso_gap_complete(st, st$At(st$b - st$A(b)), numeric(nrow(D)))
+      if (any(!is.finite(z))) return(NULL)
+      z <- .gl_proj2(st, z, l)
+      kkt[j] <- max(kkt[j], .groupfused_kkt_parts(st, D, op$id, op$w, l, b, z))
+      gap[j] <- max(gap[j], .genlasso_gap_point(st, l, b, z, tol = tol)$relative)
+    }
   }
   if (!all(fit$certified) || length(gap) != length(kkt) ||
       !all(is.finite(kkt) & kkt <= tol & is.finite(gap) & gap <= tol)) return(NULL)
-  beta <- op$k * sweep(theta[-1L, , drop = FALSE], 2L, theta[1L, ])
   list(beta = beta, lambda = fit$lambda, kkt = kkt, gap = gap, certified = rep(TRUE, length(kkt)), steps = fit$npasses,
        diagnostics = data.frame(point = seq_along(kkt), algorithms = fit$diagnostics$solver_route))
 }
@@ -358,12 +377,8 @@
   beta <- as.matrix(fit$beta)
   if (!is.null(op$inner$T)) beta <- as.matrix(op$inner$T %*% beta)
   if (!is.null(fit$group.weights)) fit$group.weights <- op$w
-  # MCP fits can leave rounding error in place of a zero. A coefficient is set
-  # to zero when its contribution is at rounding level relative to the largest.
-  # The coefficient of a column of zeros, such as a level without observations,
-  # follows from the penalty and is compared on the scale of the other columns.
-  effect <- abs(beta) * ifelse(op$size > 0, op$size, max(op$size))
-  beta[effect < rep(1e-10 * apply(effect, 2L, max), each = nrow(beta))] <- 0
+  # Preserve the coefficients used for the loss and certificate. A small
+  # contribution relative to another term may still exceed its own penalty.
   beta <- beta / op$k
   if (anyDuplicated(op$from)) fit$latent <- beta                 # one row for each column of the repeated design
   if (!identical(op$from, seq_along(op$center)))
@@ -471,7 +486,6 @@
     }
     fit$fit_spec$dimensions["n"] <- n
     fit$fit_spec$resolved$observation_weights <- w %||% rep(1, n)
-    fit$fit_spec$resolved$offset <- numeric(n)
     fit$fit_spec$moment_rows <- nrow(x)
   }
   fit <- .terms_result(fit, 1 / n, op, colnames(x))
@@ -483,6 +497,9 @@
                gamma = gamma, gamma_scale = args[["gamma_scale"]][1L] %||% "curvature", lambda = fit$lambda,
                intercept = TRUE, D = NULL, d.groups = NULL, group.weights = NULL)
   fs[names(user)] <- user
+  # For Gaussian terms the solver sees y - offset. The public specification
+  # describes the original response, including when we fitted moment rows.
+  if (gaussian) fs$resolved$offset <- obs$offset %||% numeric(n)
   fs$gamma_effective <- fit$gamma_effective
   fs$capability[c("alo", "split", "polyhedral")] <- FALSE
   fs$objective_contract["normalization"] <- "mean"

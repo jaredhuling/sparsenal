@@ -2,20 +2,21 @@
 # term. The model is a ridge regression whose penalty for term t uses the same
 # rows D_t and weights W_t as the term,
 #
-#   e = U a + sum_t X_t b_t + noise,   b_t ~ N(0, s^2 v_t (D_t'W_t^2 D_t)^+),
+#   e = U a + sum_t X_t b_t + noise,   b_t ~ N(0, s^2 v_t A_t^+),
 #
-# where U contains the intercept, the columns without a penalty and the
-# combinations of columns that D_t leaves free. The v_t maximize the restricted
-# likelihood. With n the sum of the observation weights, the multiplier is
+# where A_t = sum_g (w_g^2/q_g) D_g' D_g and q_g counts the rows in block g.
+# U includes the intercept, unpenalized columns and null directions of A_t.
+# On the scale of the working response the noise covariance is s^2 I.
+# The fit uses restricted likelihood on a bounded interval for each v_t.
+# For GLMs and Cox models it uses the local quadratic working problem.
+# For N = sum(null$w) the conversion to a relative penalty strength is
 #
-#   (c r_t / m_t)^h_t / sqrt(1 + n v_t),   h_t = n v_t / (1 + n v_t),
+#   (c r_t / m_t)^h_t / sqrt(1 + N v_t),   h_t = N v_t / (1 + N v_t),
 #
-# with r_t = rank(D_t), m_t the mean of the penalty of the term for v_t = 1 and
-# s = 1, and c = sqrt(2 / pi), for which c r_t / m_t = 1 for lasso(). For large
-# v_t this is proportional to r_t / (m_t sqrt(v_t)), the ratio at which the mean
-# of the penalty under an exponential prior equals that of the ridge model. For
-# v_t = 0 it is 1, the multiplier of the default weights. For other families than the Gaussian, e and the rows of the design are those of
-# the weighted least squares problem at the model with U only.
+# where c = sqrt(2/pi), r_t = rank(A_t). For each block, m_t uses the
+# expectation of the Euclidean norm of an isotropic normal vector with the
+# same mean marginal variance as D_g b_t at v_t = s = 1. This is exact for
+# scalar or isotropic blocks and an approximation for other blocks.
 #
 # Returns `terms` with these multipliers, scaled to a geometric mean of 1 and
 # times those of the user, and a table as the attribute "estimated".

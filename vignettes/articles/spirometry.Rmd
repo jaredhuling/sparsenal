@@ -58,9 +58,11 @@ The model selects `r length(mcp$kept)` of the `r meta$p` measurements. FEV1 is h
 
 ## Model and code {#model}
 
-The model for the logarithm of FEV1 is $y_i = \alpha + \sum_g f_g(x_{ig}) + \varepsilon_i$, where $f_g(x)=\Phi_g(x)^\top\beta_g$ is a natural cubic spline of measurement $g$, scaled so that $\lVert\beta_g\rVert_2$ is the standard deviation of the effect. We minimize
+The model for the logarithm of FEV1 is $y_i = \alpha + \sum_g f_g(x_{ig}) + \varepsilon_i$, where $f_g(x)=\Phi_g(x)^\top\beta_g$ is a natural cubic spline of measurement $g$, scaled so that $\lVert\beta_g\rVert_2$ is the standard deviation of the effect. Grouping the spline coefficients of a predictor allows us to remove its whole effect ([Huang, Horowitz and Wei, 2010](https://doi.org/10.1214/09-AOS781)). For the group MCP fit in the figure we minimize
 $$\frac{1}{2n}\sum_i\Big(y_i-\alpha-\sum_g f_g(x_{ig})\Big)^2 + \sum_g p(\lVert\beta_g\rVert_2;\lambda),$$
-with the group minimax concave penalty $p$, for which large effects are not shrunk. If $\beta_g=0$, measurement $g$ is not in the model. The function `fit_additive()` constructs the splines and chooses $\lambda$ and the number of knots by cross-validation.
+with the group minimax concave penalty $p$, for which large effects are not shrunk. If $\beta_g=0$, measurement $g$ is not in the model. The group MCP acts on the norm of a block of coefficients ([Breheny and Huang, Section 2](https://arxiv.org/abs/1209.2160v2)). We use the same basis construction for the group lasso and group TWIN-b.
+
+Cross-validation compared a linear model with natural cubic splines having 3, 7 or 15 interior knots. It also varied $\lambda$ and the strength $\mu$ of a separate penalty $\mu\sum_g\{\int_0^1 [h_g''(u)]^2\,du\}^{1/2}$ on curvature. Here $h_g$ expresses the effect of predictor $g$ after rescaling its training range to $[0,1]$. The curvature fractions were 0, 0.25, 1 and 4. Each of the three group penalties selected three knots and $\mu=0$, which accounts for the form of the objective above. A spline with three knots can bend even when its curvature receives no additional penalty. [Meier, van de Geer and Bühlmann (2009)](https://doi.org/10.1214/09-AOS692) discuss joint control of sparsity and smoothness. Here the two penalties enter as separate terms. [SPLAM](https://arxiv.org/abs/1407.4729) instead penalizes a block of nonlinear coefficients.
 
 ```{r fit, eval=FALSE}
 people <- read.csv("data/spirometry/spirometry.csv")
@@ -68,13 +70,17 @@ candidates <- read.csv("data/spirometry/spirometry-codebook.csv")$variable
 training <- subset(people, role != "test")
 fit <- fit_additive(reformulate(candidates, response = "log_fev1"), training, penalty = "mcp",
                     selection_rows = which(training$role == "selection"), foldid = training$fold[training$role == "selection"],
-                    interior = c(3, 7, 15), lambda_fraction = exp(seq(0, log(0.01), length.out = 12)))
+                    interior = c(3, 7, 15), curvature_fraction = c(0, .25, 1, 4),
+                    linear_candidate = TRUE, capacity_rule = "minimum",
+                    lambda_fraction = exp(seq(0, log(0.01), length.out = 12)))
 infer(fit)         # tests from the other rows, which were not used for the selection
 ```
 
-The data are from the survey cycles 2007 to 2012 ([National Center for Health Statistics](https://wwwn.cdc.gov/nchs/nhanes/)), restricted to measurements of FEV1 of high quality. The participants were divided at random into three samples. The predictors were selected with `r format(meta$n_selection, big.mark = ",")` participants, the effects in the figure and their tests were computed with another `r format(meta$n_inference, big.mark = ",")`, and the remaining `r format(meta$n_test, big.mark = ",")` were used for the errors of prediction. The tests are therefore not affected by the selection.
+The data are from the survey cycles 2007 to 2012 ([National Center for Health Statistics](https://wwwn.cdc.gov/nchs/nhanes/)), restricted to measurements of FEV1 of high quality. The participants were divided at random into three samples. The predictors were selected with `r format(meta$n_selection, big.mark = ",")` participants, the effects in the figure and their tests were computed with another `r format(meta$n_inference, big.mark = ",")`, and the remaining `r format(meta$n_test, big.mark = ",")` were used for the errors of prediction. Conditional on the selection sample, the refit targets the projection of the mean onto the selected spline basis in the inference sample. The bands use an $F$ confidence ellipsoid for each selected component, dividing the error probability of 0.05 by the number selected. This covers the entire family of selected curves under independent Gaussian errors of common variance, even though the figure shows only four. The sampling design limits that interpretation here, as discussed below.
 
 ## Selection {#selection}
+
+For comparison we fitted smooth effects using [mgcv](https://CRAN.R-project.org/package=mgcv) version `r meta$versions[["mgcv"]]` on the selection rows. The comparison labeled “without selection” uses `mgcv::gam()` with `method = "REML"` and `select = FALSE`. It estimates the smoothness of each effect without adding a penalty to remove the entire term.
 
 A comparison of penalties is of interest because most of the candidate measurements are correlated, and it is not known which of them have an effect. We added randomly permuted copies of `r meta$n_placebo_cols` measurements to the data, `r meta$n_placebo` times. The permuted copies have no effect, and a method should not select them.
 

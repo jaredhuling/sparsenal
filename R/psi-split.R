@@ -1,17 +1,13 @@
 #' Post-selection inference by randomized-response splitting (data fission)
 #'
-#' Selects a model on one randomized copy of the response and performs
-#' ordinary inference on an independent copy, following the randomized-response
-#' (data fission) construction of Rasines & Young (2023, Biometrika).
-#' With correct nuisance inputs, Gaussian, Poisson, and Gamma splitting gives
-#' independent selection and inference responses; binomial splitting uses
-#' a conditional model with a known offset. Estimated Gaussian noise or Gamma
-#' shape produces approximate plug-in inference, with no independence guarantee.
-#' The selection rule can use any supported penalty. This is the
-#' penalty-agnostic member of the package's post-selection inference
-#' toolkit: it works unchanged for every `sparsenal` penalty (lasso,
-#' generalized lasso, group/sparse-group, and the non-convex MCP,
-#' spike-and-slab, and TWIN penalties), because the selector is a black box.
+#' Selects a model using a randomized response `U` and estimates the selected
+#' coefficients using a second response `V`. For Gaussian responses with known
+#' variance, Poisson counts and Gamma responses with known shape, the two
+#' responses are independent under the stated models. For binary outcomes
+#' the refit uses the distribution of `V` given `U`. Estimating the Gaussian
+#' variance or Gamma shape from the original response gives approximate
+#' inference. See Rasines and Young (2023) for Gaussian splitting, Leiner et
+#' al. (2025) for data fission and Neufeld et al. (2024) for thinning.
 #'
 #' @details
 #' # Gaussian outcomes (`family = "gaussian"`)
@@ -35,8 +31,10 @@
 #' true standard deviation breaks independence. Wider reported intervals do
 #' not restore this missing premise: an arbitrary selector can exploit the
 #' dependence. If `sigma` is estimated from `y`, the joint law is additionally
-#' affected by that estimation. The default is an upper-bound estimator, and its output is labeled
-#' `validity = "approximate plug-in"`; it is not a universal coverage repair.
+#' affected by that estimation. The default uses the upper endpoint of a nominal
+#' chi-squared interval for the variance, transformed to the standard deviation
+#' scale. This reference distribution is approximate after model selection.
+#' The output reports `validity = "approximate plug-in"`.
 #'
 #' # Poisson outcomes (`family = "poisson"`)
 #' For `y_i ~ Poisson(lambda_i)` independent across observations, draw
@@ -44,20 +42,11 @@
 #'       V_i = y_i - U_i,}
 #' where `epsilon = thin_frac`. This gives `U_i ~ Poisson(epsilon *
 #' lambda_i)` and `V_i ~ Poisson((1 - epsilon) * lambda_i)`, independent of
-#' each other exactly, a finite-sample property of the binomial thinning of
-#' a Poisson variable rather than an asymptotic approximation. The rate
-#' `lambda_i` cancels entirely out of the construction, so no nuisance
-#' parameter is estimated for this branch, unlike the Gaussian case's
-#' `sigma`. A model is selected on `U` by a Poisson-family `sparsenal`
-#' penalty fit; because thinning shifts only the intercept under the
-#' canonical log link, an ordinary Poisson GLM refit of `V` on the selected
-#' active set, `glm(V ~ ., family = poisson())`, targets the same
-#' coefficients as the original model, using the usual asymptotic Wald
-#' standard errors, z-statistics, and confidence intervals. The
-#' independence of `U` and `V` is exact and finite-sample here, the same
-#' guarantee as the Gaussian branch; the Wald inference performed on `V`
-#' given the fixed active set carries the same asymptotic approximation any
-#' ordinary, non-selective Poisson regression relies on.
+#' each other (Neufeld et al., 2024, Table 2). Under the log link the mean
+#' of `V` has the same slopes as the original model and an intercept shifted
+#' by `log(1 - thin_frac)`. The table reports the intercept on the scale of
+#' the refit. Wald inference for the slopes requires a correctly specified
+#' selected model and uses a large sample approximation.
 #'
 #' # Gamma outcomes (`family = "gamma"`)
 #' For `y_i ~ Gamma(shape = alpha, rate = alpha/mu_i)` (mean-parameterized,
@@ -70,10 +59,9 @@
 #' shape. When `alpha_hat = alpha` this is the standard Beta-Gamma algebraic
 #' identity: `U_i ~ Gamma(eps*alpha, alpha/mu_i)` and
 #' `V_i ~ Gamma((1-eps)*alpha, alpha/mu_i)`, independent of each other
-#' exactly. Under the log link, thinning shifts only the intercept, the
-#' same structure as the Poisson branch, so an ordinary Gamma GLM refit of
-#' `V` on the active set targets the same slope coefficients as the
-#' original model. This branch is restricted to the log link internally
+#' exactly (Neufeld et al., 2024, Table 2). The intercept reported for `V`
+#' includes the shift `log(1 - thin_frac)`. The slopes have the
+#' same interpretation as in the original model under the log link. This branch is restricted to the log link internally
 #' (`Gamma(link = "log")`); `sparsenal`'s other supported Gamma links
 #' (inverse, identity) do not reduce thinning to a pure intercept shift, so
 #' there is no user-facing link argument here.
@@ -87,6 +75,12 @@
 #' labeled approximate; an empirical calibration in particular designs does
 #' not prove validity for arbitrary selection rules.
 #'
+#' The refit estimates the dispersion from `V` even when the shape used for
+#' splitting is known. Both the two-sided tests and the confidence intervals
+#' use the Student t distribution with the residual degrees of freedom from
+#' this refit, following [stats::summary.glm()]. This approximation requires
+#' a correctly specified selected model.
+#'
 #' # Binomial outcomes (`family = "binomial"`)
 #' For `y_i ~ Bernoulli(theta_i)` (single-trial binary outcomes, standard
 #' logistic regression), draw
@@ -97,9 +91,9 @@
 #' where `epsilon = thin_frac`. Unlike the Poisson and Gamma branches, `V`
 #' is not a new random draw: independent-parts thinning of a single
 #' Bernoulli trial is provably impossible (Dharamshi, Neufeld, Motwani, Gao,
-#' Witten & Bien 2024), so this branch instead works with the exact
+#' Witten & Bien 2025), so this branch instead works with the exact
 #' conditional distribution of `V` given `U`, following Neufeld, Dharamshi,
-#' Gao, Witten & Bien (2024). A model is selected on `U` by a
+#' Gao, Witten & Bien (2025). A model is selected on `U` by a
 #' binomial-family `sparsenal` penalty fit, restricted internally to the
 #' logit link; the selected coefficients are then estimated by an ordinary
 #' logistic GLM refit of `V` on the active set, with an offset absorbing
@@ -108,22 +102,16 @@
 #'       \text{ if } U_i = 1, \qquad
 #'       \log\!\left(\frac{\varepsilon}{1-\varepsilon}\right)
 #'       \text{ if } U_i = 0,}
-#' which targets the original coefficients exactly. This offset is not
-#' optional: the first published version of this construction fit an
-#' ordinary GLM on the marginal distribution of the inference copy rather
-#' than its distribution conditional on the selection copy, and a direct
-#' reproduction of that construction shows non-uniform p-values under the
-#' global null, an uncontrolled Type I error rate rather than a theoretical
-#' curiosity.
+#' which follows by applying Bayes' rule to the two possible values of `U_i`.
+#' The offset preserves the original slopes when the selected logistic
+#' model is correctly specified. The Wald intervals are approximate.
 #'
-#' `epsilon = 0.5` is degenerate for this branch, the opposite of its role
-#' in the Poisson and Gamma branches: at `epsilon = 0.5`, `U` carries no
-#' information about `y` at all, regardless of `theta`, making selection
-#' powerless. `thin_frac` therefore defaults to `0.8` when
-#' `family = "binomial"` (`0.5` remains the default for the other three
-#' families), following the validated choice in the source literature;
-#' moving `epsilon` toward either `0` or `1` increases selection power at
-#' the cost of a larger offset correction.
+#' At `thin_frac = 0.5` the selection copy is independent of the outcome
+#' and contains no information about the regression. The default value
+#' of `0.8` is the flip probability in the simulations of Neufeld et al.
+#' (2025). As the flip probability approaches zero or one, the original
+#' response becomes increasingly predictable from `U`, leaving less
+#' information for conditional inference.
 #'
 #' @param x design matrix (n x p), original (unstandardized) scale. For
 #'   Gaussian `penalty = "genlasso"`, `x = NULL` requests denoising
@@ -145,7 +133,7 @@
 #'   flip probability, `epsilon`; a number strictly between `0` and `1`.
 #'   Defaults to `NULL`, resolved internally to `0.5` for
 #'   `family` `"poisson"`/`"gamma"` (a balanced split) or `0.8` for
-#'   `family = "binomial"` (the validated literature default; `0.5` is
+#'   `family = "binomial"` (`0.5` is
 #'   degenerate for that family specifically, see Details). Not used for
 #'   `family = "gaussian"`.
 #' @param sigma known or plug-in Gaussian noise standard deviation;
@@ -154,13 +142,14 @@
 #' @param shape known or plug-in Gamma shape parameter; estimated via
 #'   [psi_estimate_shape_conservative()] if `NULL` (default). Only used when
 #'   `family = "gamma"`.
-#' @param level confidence level (default `0.95`).
+#' @param level confidence level strictly between 0 and 1 (default `0.95`).
 #' @param select_s which path value to read the selection from after fitting
 #'   `cv.sparsenal` on `U`: `"lambda.min"` (default) or `"lambda.1se"`.
-#' @param active optional pre-computed active-set index vector, bypassing the
-#'   internal `cv.sparsenal` selection step entirely -- for use with an
-#'   external selector (the selection event only needs to be independent of
-#'   `V`, i.e. a function of `U` alone, or of external randomness).
+#' @param active optional vector of distinct positive integer column indices.
+#'   Supplying these indices bypasses the
+#'   internal `cv.sparsenal` selection step. Specify the indices in advance
+#'   or use a selector based on `U` and independent randomization. Using
+#'   the original response to choose these indices invalidates the split.
 #' @param nfolds number of CV folds for the internal selection step.
 #' @param seed optional integer seed for the randomization draw, for
 #'   reproducibility.
@@ -222,13 +211,20 @@
 #' Meinshausen, N., Meier, L. and Buhlmann, P. (2009). P-values for
 #' high-dimensional regression. *JASA*, 104(488), 1671-1681.
 #'
-#' Neufeld, A., Dharamshi, A., Gao, L. L., Witten, D. and Bien, J. (2024).
+#' Leiner, J., Duan, B., Wasserman, L. and Ramdas, A. (2025).
+#' Data fission: splitting a single data point. \doi{10.1080/01621459.2023.2270748}
+#'
+#' Neufeld, A., Dharamshi, A., Gao, L. L. and Witten, D. (2024).
+#' Data thinning for convolution-closed distributions. *Journal of Machine
+#' Learning Research*, 25(57), 1 to 35. \url{https://jmlr.org/papers/v25/23-0446.html}
+#'
+#' Neufeld, A., Dharamshi, A., Gao, L. L., Witten, D. and Bien, J. (2025).
 #' Discussion of "Data fission: splitting a single data point".
-#' arXiv:2409.03069.
+#' \doi{10.1080/01621459.2024.2421998}
 #'
 #' Dharamshi, A., Neufeld, A., Motwani, K., Gao, L. L., Witten, D. and Bien,
-#' J. (2024). Generalized data thinning using sufficient statistics.
-#' arXiv:2303.12931.
+#' J. (2025). Generalized data thinning using sufficient statistics.
+#' \doi{10.1080/01621459.2024.2353948}
 #'
 #' @seealso [infer], the unified fit-first entry point that dispatches to this engine.
 #'
@@ -249,6 +245,9 @@ split_infer <- function(x, y, family = c("gaussian", "poisson", "gamma", "binomi
                         model_family = NULL, fused_tol = 1e-6,
                         tune = c("none", "thin", "sure"), ...) {
   family <- match.arg(family)
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) ||
+      level <= 0 || level >= 1)
+    stop("level must be a single number strictly between 0 and 1.", call. = FALSE)
   tune <- match.arg(tune)
   if (tune != "none" && !is.null(x))
     stop("tune applies to x = NULL denoising; with a design, lambda is tuned by cross-validation on U.", call. = FALSE)
@@ -303,6 +302,12 @@ split_infer <- function(x, y, family = c("gaussian", "poisson", "gamma", "binomi
     x <- .validate_x(x,preserve_sparse=TRUE)
     n <- nrow(x)
   }
+  if (length(y) != n || any(!is.finite(y)))
+    stop("y must contain one finite value per observation.", call. = FALSE)
+  if (!is.null(active) &&
+      (!is.numeric(active) || !is.null(dim(active)) || any(!is.finite(active)) ||
+       any(active < 1 | active > ncol(x) | active != trunc(active)) || anyDuplicated(active)))
+    stop("active must contain distinct positive integer column indices of x.", call. = FALSE)
   mc <- match.call()
 
   # Seed before any draw, including the CV folds of a sigma or shape estimate.
@@ -435,7 +440,7 @@ split_infer <- function(x, y, family = c("gaussian", "poisson", "gamma", "binomi
          "degrees of freedom for inference on the inference split (n = ", n, ").")
   }
 
-  q <- stats::qnorm(1 - (1 - level) / 2)
+  q <- stats::qnorm((1 - level) / 2, lower.tail = FALSE)
 
   if (family == "gaussian") {
     Xd <- cbind(1, as.matrix(x[, active, drop = FALSE]))
@@ -470,6 +475,14 @@ split_infer <- function(x, y, family = c("gaussian", "poisson", "gamma", "binomi
     } else {
       stats::glm(fm, data = df_v, family = refit_family)
     }
+    if (!isTRUE(fit_v$converged))
+      stop("The selected GLM did not converge on the inference split.", call. = FALSE)
+    if (fit_v$rank != length(active) + 1L)
+      stop("The selected GLM is rank-deficient on the inference split.", call. = FALSE)
+    # summary.glm estimates the Gamma dispersion from the refit on V.
+    # Use the same reference distribution for the interval and the test.
+    if (family == "gamma")
+      q <- stats::qt((1 - level) / 2, df = fit_v$df.residual, lower.tail = FALSE)
     co <- summary(fit_v)$coefficients
     coefs <- unname(co[, "Estimate"])
     se <- unname(co[, "Std. Error"])
@@ -576,7 +589,7 @@ split_infer <- function(x, y, family = c("gaussian", "poisson", "gamma", "binomi
 }
 
 .split_z_table <- function(terms, est, se, level) {
-  q <- stats::qnorm(1 - (1 - level) / 2)
+  q <- stats::qnorm((1 - level) / 2, lower.tail = FALSE)
   z <- est / se
   data.frame(term = terms, estimate = est, std.error = se, statistic = z,
              p.value = 2 * stats::pnorm(-abs(z)), conf.low = est - q * se,

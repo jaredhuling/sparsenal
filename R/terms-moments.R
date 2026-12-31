@@ -1,11 +1,12 @@
-# Gaussian fits with several terms. Each fused factor contributes one
-# integer per observation. Keep the ordinary columns on their original rows.
-.formula_index <- function(values, titles, built, variables, n) {
+# Gaussian fits with several terms. Keep a level index per observation
+# for an indicator block, and also the predictor for a varying slope.
+.formula_index <- function(values, titles, built, variables, n, columns, slopes) {
   p <- length(titles)
   # Avoid a dense factorization for wide designs. Require enough indicator
   # columns to cover the cost of factoring the joint Gram matrix.
   if (n < 4 * p || p > 2000L) return(NULL)
   blocks <- list()
+  nslopes <- 0L
   for (b in built) {
     term <- b$term
     if (!identical(term$direction, "none") && !is.null(term$direction)) return(NULL)
@@ -13,8 +14,34 @@
     # the reduced row count and change the default lambda range.
     if (term$type == "group" && identical(term$overlap, "latent") &&
         anyDuplicated(unlist(term$columns, use.names = FALSE))) return(NULL)
-    if (term$type != "fuse") next
     i <- b$info
+    if (slopes && !is.null(i$by)) {
+      # One block per predictor. fuse() lists the columns by level,
+      # group() by predictor. Each row has one possible nonzero per block.
+      v <- variables[[i$by]]
+      g <- match(v$levels, i$levels)[v$code]
+      if (anyNA(g) || any(tabulate(g, length(i$levels)) == 0L)) return(NULL)
+      J <- do.call(rbind, i$columns)
+      if (term$type == "group") J <- t(J)
+      # The number of tables of weighted products grows quadratically.
+      nslopes <- nslopes + ncol(J)
+      if (nslopes > 16L) return(NULL)
+      for (k in seq_len(ncol(J))) {
+        j <- as.integer(J[, k])
+        # A name collision can reuse a column from another term.
+        if (!all(vapply(j, function(at) {
+          z <- columns[[at]]
+          length(z) == 2L && identical(z[[2L]]$variable, i$by) &&
+            identical(z[[1L]], columns[[j[1L]]][[1L]])
+        }, NA))) return(NULL)
+        f <- columns[[j[1L]]][[1L]]
+        value <- .formula_factor(variables[[f$variable]], f)
+        if (any(!is.finite(value))) return(NULL)
+        blocks[[length(blocks) + 1L]] <- list(cols = j, level = g, value = value)
+      }
+      next
+    }
+    if (term$type != "fuse") next
     if (is.null(i$variable) || is.null(i$reference)) return(NULL)
     v <- variables[[i$variable]]
     lev <- c(i$reference, setdiff(i$levels, i$reference))
@@ -24,7 +51,7 @@
   }
   cols <- unlist(lapply(blocks, "[[", "cols"), use.names = FALSE)
   if (length(cols) < 20L || length(cols) < p / 2 || anyDuplicated(cols) ||
-      (length(blocks) == 1L && length(cols) == p)) return(NULL)
+      (length(blocks) == 1L && length(cols) == p && !slopes)) return(NULL)
   plain <- setdiff(seq_len(p), cols)
   U <- matrix(unlist(values[plain], use.names = FALSE) %||% numeric(), n, length(plain))
   if (any(!is.finite(U))) return(NULL)
@@ -36,8 +63,10 @@
   X <- matrix(0, x$n, length(x$titles), dimnames = list(NULL, x$titles))
   X[, x$plain] <- x$U
   for (b in x$blocks) {
-    i <- which(b$level > 1L)
-    X[cbind(i, b$cols[b$level[i] - 1L])] <- 1
+    if (is.null(b$value)) {
+      i <- which(b$level > 1L)
+      X[cbind(i, b$cols[b$level[i] - 1L])] <- 1
+    } else X[cbind(seq_len(x$n), b$cols[b$level])] <- b$value
   }
   X
 }
@@ -63,18 +92,34 @@
   for (i in seq_along(blocks)) {
     b <- blocks[[i]]; j <- b$cols
     W <- as.numeric(rowsum(wt, b$level))
-    if (any(W < total * 1e-10)) return(NULL)
-    mu <- W[-1L] / total
+    if (length(W) != length(j) + is.null(b$value) || any(W < total * 1e-10)) return(NULL)
+    # Indicators omit the reference level. Slopes retain all levels
+    # and contribute the predictor value rather than one on their support.
+    keep <- if (is.null(b$value)) -1L else seq_along(j)
+    B <- if (is.null(b$value)) W else as.numeric(rowsum(wt * b$value, b$level))
+    Q <- if (is.null(b$value)) W else as.numeric(rowsum(wt * b$value^2, b$level))
+    if (any(!is.finite(B)) || any(!is.finite(Q))) return(NULL)
+    mu <- B[keep] / total
     center[j] <- mu
-    G[j, j] <- diag(W[-1L], length(j)) - tcrossprod(W[-1L], mu)
-    G[j, small] <- rowsum(V, b$level)[-1L, , drop = FALSE] - tcrossprod(mu, colSums(V))
+    G[j, j] <- diag(Q[keep], length(j)) - tcrossprod(B[keep], mu)
+    sums <- rowsum(if (is.null(b$value)) V else b$value * V, b$level)
+    G[j, small] <- sums[keep, , drop = FALSE] - tcrossprod(mu, colSums(V))
     G[small, j] <- t(G[j, small, drop = FALSE])
-    # Cross products between two factors are centered weighted cell counts.
+    # Two slopes indexed by the same factor have a diagonal raw cross product.
+    # For different strata we need the weighted products in each cell.
     for (h in seq_len(i - 1L)) {
       a <- blocks[[h]]; k <- a$cols
-      cells <- Matrix::sparseMatrix(i = b$level, j = a$level, x = wt,
-                                    dims = c(length(j) + 1L, length(k) + 1L))
-      G[j, k] <- as.matrix(cells[-1L, -1L, drop = FALSE]) - tcrossprod(W[-1L], center[k])
+      keep_a <- if (is.null(a$value)) -1L else seq_along(k)
+      products <- wt
+      if (!is.null(a$value)) products <- products * a$value
+      if (!is.null(b$value)) products <- products * b$value
+      if (identical(a$level, b$level)) {
+        cells <- diag(as.numeric(rowsum(products, b$level)), length(W))
+      } else {
+        cells <- Matrix::sparseMatrix(i = b$level, j = a$level, x = products,
+                                      dims = c(length(W), length(k) + is.null(a$value)))
+      }
+      G[j, k] <- as.matrix(cells[keep, keep_a, drop = FALSE]) - tcrossprod(B[keep], center[k])
       G[k, j] <- t(G[j, k, drop = FALSE])
     }
   }

@@ -49,24 +49,31 @@
   reused <- integer(nl)
   # Overlapping groups of coefficients: the compiled solver for the whole path.
   col <- .selection_columns(D)
-  whole <- if (!is.null(col) && max_outer == 500L && max_inner == 500L)
+  overlap_path <- function(grid)
     overlap_glm_path_cpp(x, as.double(y), as.double(weights), as.double(offset), bin, seq_len(ncol(x)) - 1L,
-                         col - 1L, .selection_entries(D), id - 1L, as.double(w), lambda, a, tol)
+                         col - 1L, .selection_entries(D), id - 1L, as.double(w), grid, base$a, tol)
+  whole <- if (!is.null(col) && max_outer == 500L && max_inner == 500L)
+    overlap_path(lambda)
   else if (max_outer == 500L && max_inner == 500L && max_irls == 30L && ncol(x) <= 3000L &&
            !nzchar(Sys.getenv("SSNAL_NO_GF_FACE")) && !nzchar(Sys.getenv("SSNAL_NO_GF_GLM_NEWTON")))
     .groupfused_glm_newton(x, y, D, id, w, weights, offset, bin, lambda, base, tol)
   if (length(whole) && whole$solved == nl) {
+    # The structured Newton path already checks the full score and a
+    # dual bound on the profiled likelihood. A completed path needs
+    # only one valid bound per point. The overlap solver returns only
+    # KKT residuals and always requires the independent calculation.
+    if (is.null(col) && length(whole$gap) == nl &&
+        all(is.finite(whole$gap) & whole$gap >= 0 & whole$gap <= tol) &&
+        all(is.finite(whole$kkt) & whole$kkt <= tol) &&
+        !nzchar(Sys.getenv("SSNAL_NO_GF_GLM_GAP_REUSE")))
+      return(.groupfused_glm_result(whole, whole$gap, lambda, tol, seq_len(nl), overlap_path,
+                                    FALSE, x, y, D, spec, weights, offset, grp))
     g <- .genlasso_glm_gap(x, y, D, 0, lambda, whole$beta, whole$a0, whole$dual, spec, weights,
                            offset, tol = tol, kkt = whole$kkt, grp = grp)
     # Both bounds hold for the same objective, so the smaller one is reported.
     if (length(whole$gap) == nl) g$gap <- pmin(g$gap, whole$gap)
-    trace <- data.frame(point = seq_len(nl), algorithms = "active-newton", glm_outer = whole$steps,
-                        groupfused_reused = 0L, groupfused_reduced = 0L)
-    return(list(beta = whole$beta, a0 = whole$a0, lambda = lambda, dual = whole$dual, kkt = whole$kkt,
-                diagnostics = trace, solver_converged = is.finite(whole$kkt) & whole$kkt <= tol,
-                solver_termination_reason = rep(NA_character_, nl), objective = whole$objective, gap = g$gap,
-                steps = whole$steps, partitions = partitions, reused = reused,
-                certified = whole$kkt <= tol & is.finite(g$gap) & g$gap <= tol))
+    return(.groupfused_glm_result(whole, g$gap, lambda, tol, seq_len(nl), overlap_path,
+                                  !is.null(col), x, y, D, spec, weights, offset, grp))
   }
   eligible <- max_outer == 500L && max_inner == 500L && ncol(x) <= 3000L &&
     !nzchar(Sys.getenv("SSNAL_NO_GF_REUSE"))
@@ -159,11 +166,54 @@
     ifelse(partitions > 0, "irls+groupfused-partition", "irls+groupfused")), glm_outer = steps,
     groupfused_reused = reused, groupfused_reduced = partitions)
   trace$algorithms[done] <- "active-newton"
-  list(beta = beta, a0 = a0, lambda = lambda, dual = dual, kkt = kkt,
-       diagnostics = trace, solver_converged = is.finite(kkt) & kkt <= tol,
-       solver_termination_reason = ifelse(kkt > tol & steps >= max_irls, "iteration_limit", NA_character_),
-       objective = objective, gap = g$gap, steps = steps, partitions = partitions, reused = reused,
-       certified = is.finite(kkt) & kkt <= tol & is.finite(g$gap) & g$gap <= tol)
+  res <- list(beta = beta, a0 = a0, dual = dual, kkt = kkt, objective = objective, steps = steps)
+  .groupfused_glm_result(res, g$gap, lambda, tol, done, overlap_path, !is.null(col),
+                         x, y, D, spec, weights, offset, grp, trace, partitions, reused, max_irls)
+}
+
+# The overlap Newton path stops on the score and the block subgradient
+# equations. With ill-conditioned trend bases this can leave a large gap.
+# Retry each failed warm start once from the constrained intercept. The
+# other points, including any IRLS continuation, keep their original fits.
+.groupfused_glm_result <- function(res, gap, lambda, tol, done, restart, overlap,
+                                   x, y, D, spec, weights, offset, grp,
+                                   trace = NULL, partitions = integer(length(lambda)),
+                                   reused = integer(length(lambda)), max_irls = 30L) {
+  nl <- length(lambda)
+  if (is.null(trace))
+    trace <- data.frame(point = seq_len(nl), algorithms = "active-newton", glm_outer = res$steps,
+                        groupfused_reused = 0L, groupfused_reduced = 0L)
+  if (overlap && length(done) > 1L) {
+    bad <- done[-1L]
+    bad <- bad[!is.finite(gap[bad]) | gap[bad] > tol]
+    for (j in bad) {
+      cold <- tryCatch(restart(lambda[j]), error = function(e) NULL)
+      trace$algorithms[j] <- "active-newton+retry"
+      if (!length(cold) || cold$solved != 1L) next
+      res$steps[j] <- res$steps[j] + cold$steps
+      trace$glm_outer[j] <- res$steps[j]
+      old <- res$objective[j]
+      if (!is.finite(cold$kkt) || cold$kkt > tol ||
+          !all(is.finite(c(cold$beta, cold$a0, cold$dual, cold$objective, old))) ||
+          cold$objective > old + 64 * .Machine$double.eps * max(1, abs(old))) next
+      g <- tryCatch(.genlasso_glm_gap(x, y, D, 0, lambda[j], cold$beta, cold$a0, cold$dual,
+                             spec, weights, offset, tol = tol, kkt = cold$kkt, grp = grp)$gap,
+                    error = function(e) NULL)
+      if (length(g) != 1L || !is.finite(g) || g > tol) next
+      res$beta[, j] <- cold$beta[, 1L]
+      res$dual[, j] <- cold$dual[, 1L]
+      res$a0[j] <- cold$a0
+      res$objective[j] <- cold$objective
+      res$kkt[j] <- cold$kkt
+      gap[j] <- g
+    }
+  }
+  ok <- is.finite(res$kkt) & res$kkt <= tol
+  list(beta = res$beta, a0 = res$a0, lambda = lambda, dual = res$dual, kkt = res$kkt,
+       diagnostics = trace, solver_converged = ok,
+       solver_termination_reason = ifelse(!ok & res$steps >= max_irls, "iteration_limit", NA_character_),
+       objective = res$objective, gap = gap, steps = res$steps, partitions = partitions, reused = reused,
+       certified = ok & is.finite(gap) & gap <= tol)
 }
 
 # The fit with D beta = 0, from which the path starts: an intercept `a`,

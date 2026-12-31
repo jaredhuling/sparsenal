@@ -128,14 +128,48 @@ inline int gf_flow_dual(const GraphRows& rows, const std::vector<int>& fused, co
   return score.maxCoeff() > 0 && usable() ? -1 : 0;
 }
 
+// One fixed Gram matrix per solver. For a component membership matrix B,
+// Q = B' gram B is unchanged when only the response or penalty changes.
+// Keep at most one dense reduction (up to 32 MiB) across solves.
+struct GfReduction {
+  MatrixXd Q;
+  std::vector<int> label;
+
+  void reduce(const MatrixXd& gram, const std::vector<int>& lab, int q) {
+    if (label == lab) return;
+    label.clear();
+    Q.setZero(q, q);
+    // Stream one column of gram B at a time. Prepending in reverse order
+    // preserves the order of addition in both products.
+    const int p = gram.rows();
+    std::vector<int> first(q, -1), next(p);
+    for (int j = p - 1; j >= 0; --j) {
+      next[j] = first[lab[j]];
+      first[lab[j]] = j;
+    }
+    VectorXd sum(p);
+    for (int j = 0; j < q; ++j) {
+      const int h = first[j];
+      const double* col = gram.col(h).data();
+      if (next[h] >= 0) {
+        sum = gram.col(h);
+        for (int k = next[h]; k >= 0; k = next[k]) sum += gram.col(k);
+        col = sum.data();
+      }
+      for (int i = 0; i < p; ++i) Q(lab[i], j) += col[i];
+    }
+    label = lab;
+  }
+};
+
 bool gf_face_fit(const MatrixXd& gram, const VectorXd& c, const Eigen::SparseMatrix<double>& D,
                         const GraphRows& rows, const GfGroups& G, double lam, double tol, double scale,
-                        GfFaceState& st, GroupfusedResult& fit, int ground = -1,
+                        GfFaceState& st, GroupfusedResult& fit, GfReduction& cache, int ground = -1,
                         const SparseGram* sparse = nullptr);
 #ifdef SPARSENAL_DEFINE_GROUPFUSED
 bool gf_face_fit(const MatrixXd& gram, const VectorXd& c, const Eigen::SparseMatrix<double>& D,
                         const GraphRows& rows, const GfGroups& G, double lam, double tol, double scale,
-                        GfFaceState& st, GroupfusedResult& fit, int ground,
+                        GfFaceState& st, GroupfusedResult& fit, GfReduction& cache, int ground,
                         const SparseGram* sparse) {
   const int p = gram.rows(), m = D.rows();
   if (sparse && !sparse->usable) sparse = nullptr;
@@ -170,15 +204,15 @@ bool gf_face_fit(const MatrixXd& gram, const VectorXd& c, const Eigen::SparseMat
     // The graph must contain the rows of every group that is at zero.
     if (rejoined) continue;
 
-    MatrixXd Q = MatrixXd::Zero(q, q);
+    GfReduction local;
+    GfReduction& reduction = sparse || q > 2048 ? local : cache;
     VectorXd r = VectorXd::Zero(q), alpha(q);
     VectorXd us;                                 // Q + us us' is sparse
-    if (sparse) sparse->reduce(lab, q, Q, us);
-    else {
-      MatrixXd half = MatrixXd::Zero(p, q);
-      for (int j = 0; j < p; ++j) half.col(lab[j]) += gram.col(j);
-      for (int j = 0; j < q; ++j) for (int i = 0; i < p; ++i) Q(lab[i], j) += half(i, j);
-    }
+    if (sparse) {
+      reduction.Q.setZero(q, q);
+      sparse->reduce(lab, q, reduction.Q, us);
+    } else reduction.reduce(gram, lab, q);
+    const MatrixXd& Q = reduction.Q;
     // beta is constant on components, so its values are copied without rounding.
     for (int j = 0; j < p; ++j) { r(lab[j]) += c(j); alpha(lab[j]) = beta(j); }
     auto contrast = [&](const VectorXd& a, int g, VectorXd& out) {
@@ -561,15 +595,21 @@ class GfFaceSolver {
   template <class Mat, class Vec>
   GfFaceSolver(const Mat& X, const Vec& y, const Eigen::SparseMatrix<double>& D_, double ridge_ = 0.0)
       : D(D_), ridge(ridge_) {
-    const int p = X.cols(), m = D.rows();
-    if (!gf_face_enabled() || p > 3000 || !m || m > std::max(8 * p, 200000) || p != D.cols() || X.rows() != y.size()) return;
-    rows.init(D);
-    if (!rows.valid && add_ground()) rows.init(D);
-    if (!rows.valid || std::find(rows.a.begin(), rows.a.end(), -1) != rows.a.end()) return;
-    scope.reset(new GraphSolveScope(D));
+    if (X.rows() != y.size() || !prepare(X.cols())) return;
     form_gram(X);
     usable = gram.allFinite();
     set_response(X.transpose() * y);
+  }
+
+  // A profiled GLM can supply its model Hessian and linear term directly.
+  struct FromGram {};
+  GfFaceSolver(FromGram, const MatrixXd& H, const VectorXd& rhs, const Eigen::SparseMatrix<double>& op)
+      : D(op) {
+    if (H.rows() != H.cols() || rhs.size() != H.rows() || !prepare(H.cols())) return;
+    gram = H;
+    ground_gram();
+    usable = gram.allFinite();
+    set_response(rhs);
   }
 
   // Start from beta with the groups whose contrasts are at most eps fused.
@@ -602,7 +642,7 @@ class GfFaceSolver {
       state.beta = VectorXd::Zero(D.cols());
       state.z = VectorXd::Zero(D.rows());
     }
-    if (gf_face_fit(gram, c, D, rows, G, lam, tol, scale, state, fit, ground, &sparse)) {
+    if (gf_face_fit(gram, c, D, rows, G, lam, tol, scale, state, fit, cache, ground, &sparse)) {
       if (ground >= 0) fit.beta = VectorXd(fit.beta.head(ground).array() - fit.beta(ground));
       return true;
     }
@@ -611,6 +651,15 @@ class GfFaceSolver {
   }
 
  private:
+  bool prepare(int p) {
+    const int m = D.rows();
+    if (!gf_face_enabled() || p > 3000 || !m || m > std::max(8 * p, 200000) || p != D.cols()) return false;
+    rows.init(D);
+    if (!rows.valid && add_ground()) rows.init(D);
+    if (!rows.valid || std::find(rows.a.begin(), rows.a.end(), -1) != rows.a.end()) return false;
+    scope.reset(new GraphSolveScope(D));
+    return true;
+  }
   template <class Mat>
   void form_gram(const Mat& X) {
     gram = MatrixXd::Zero(X.cols(), X.cols());
@@ -666,6 +715,7 @@ class GfFaceSolver {
   double ridge = 0.0;                          // added to the diagonal of X'X
   GraphRows rows;
   std::unique_ptr<GraphSolveScope> scope;
+  GfReduction cache;
   MatrixXd gram;
   VectorXd c;
   SparseGram sparse;                             // X'X again, when it is sparse

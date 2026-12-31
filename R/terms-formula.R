@@ -387,7 +387,9 @@ NULL
   position <- new.env(hash = TRUE)                                 # of a column name
   # Delay constructing the indicators until we know whether the model
   # needs a dense design. Compare the actual values on a name collision.
-  indexed <- indexed && any(heads == "fuse")
+  slopes <- indexed && !identical(Sys.getenv("SSNAL_TERMS_SLOPES"), "0") &&
+    any(vapply(calls, function(t) !is.null(t$by), NA))
+  indexed <- indexed && (slopes || any(heads == "fuse"))
   value_at <- function(j) if (is.list(values[[j]])) value_of(columns[[j]]) else values[[j]]
   enter <- function(name, column, value, longer = NULL, defer = FALSE) {
     for (k in c(name, longer)) {
@@ -490,7 +492,7 @@ NULL
     v <- variables[[by]]
     lapply(keep, function(l) vapply(seq_along(f$f), function(j) {
       column <- list(f$f[[j]], list(variable = by, type = "level", at = l, center = 0))
-      enter(paste0(f$names[j], ":", v$text, v$levels[l]), column, value_of(column))
+      enter(paste0(f$names[j], ":", v$text, v$levels[l]), column, value_of(column), defer = slopes)
     }, 0L))
   }
 
@@ -630,7 +632,7 @@ NULL
   }
   if (any(dot)) for (k in rest) if (!.formula_is_level(variables[[k]]$value) || sum(code(k)$known) > 1L) enter_all(k)
   if (!length(columns)) stop("the formula contains no predictor", call. = FALSE)
-  x <- if (indexed) .formula_index(values, titles, built, variables, m)
+  x <- if (indexed) .formula_index(values, titles, built, variables, m, columns, slopes)
   if (is.null(x)) {
     if (indexed) for (j in which(vapply(values, is.list, NA))) values[[j]] <- value_at(j)
     x <- matrix(unlist(values, use.names = FALSE), m, dimnames = list(NULL, titles))

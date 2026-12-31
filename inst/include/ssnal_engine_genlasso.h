@@ -1,5 +1,9 @@
 #ifndef SSNAL_ENGINE_GENLASSO_H
 #define SSNAL_ENGINE_GENLASSO_H
+// Li, Sun and Toh (2018, doi:10.1137/16M1097572) develop SSNAL for the
+// lasso. Their fused lasso paper (doi:10.1137/17M1136390, eqs. 1 and 2)
+// uses successive differences. Here a separate constrained dual variable
+// represents each row of an arbitrary D. See Mathematical details, Section 5.
 #include "sparsenal_types.h"   // brings in Eigen typedefs (VectorXd, MatrixXd)
 #include "glm_prof.h"          // PROF (env-gated; inert unless SSNAL_GLM_PROF set)
 #include "genlasso_schur_operator.h"

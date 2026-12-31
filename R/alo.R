@@ -5,7 +5,7 @@
 # lambda column and each observation i, one Newton step on the active-set fit
 # gives the held-out predicted response mu-hat_{/i}; `cv_measure()` then maps the
 # matrix of mu-hat_{/i} to a per-lambda loss exactly as the exact K-fold path
-# does. See Rahnama Rad & Maleki (2020, JRSS-B) and Auddy et al. (2024) for the
+# does. See Rahnama Rad & Maleki (2020, JRSS-B) and Auddy et al. (2023, arXiv:2310.17629v1) for the
 # one-Newton-step ALO derivation.
 
 # Map a (possibly normalized) family spec to the integer code expected by

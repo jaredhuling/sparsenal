@@ -597,14 +597,14 @@ using namespace Rcpp;
 // the active set until the largest block move c_j ||dB_j|| is below a
 // threshold, one pass over the strong set, a full KKT scan over every
 // predictor (violators join the strong set), and a tighter threshold when the
-// full relative KKT residual still exceeds tol.
+// relative KKT residual or the relative duality gap still exceeds tol.
 //
 // kkt = max_j r_j / gscale, with r_j = ||g_j - lambda w_j B_j/||B_j|| || for
 // B_j != 0, max(||g_j|| - lambda w_j, 0) for B_j = 0 and ||g_j|| for w_j = 0,
 // and gscale = max_j ||x_j' Y||/n (the score at the null model), so kkt is a
 // relative stationarity residual. gap is the relative duality gap
-// (primal - dual)/primal with the dual point s R, s = min(1, lambda / max_j
-// ||g_j||/w_j) (NaN when some w_j = 0).
+// (primal - dual)/primal, initially using s R, s = min(1, lambda / max_j
+// ||g_j||/w_j) (unavailable for a free row or zero lambda).
 namespace {
 typedef Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> RowMat;
 struct MgState {
@@ -745,7 +745,100 @@ List mgaussian_bcd_path_cpp(const Eigen::Map<Eigen::MatrixXd> Xm,
     }
     return r / gscale;
   };
+  // For a feasible dual sR, expand the gap as a squared residual
+  // plus rowwise slack. This avoids subtracting nearly equal objectives.
+  // Y = XB + R, so <Y,R>/n = sum_j B_j' g_j + ||R||^2/n.
+  const bool penalized = w.minCoeff() > 0;
+  auto relative_gap = [&](double lam, double rss, double prim) {
+    if (!penalized || lam <= 0 || !gn.allFinite()) return std::numeric_limits<double>::quiet_NaN();
+    double m = 0;
+    for (int j = 0; j < p; ++j) m = std::max(m, gn(j) / w(j));
+    const double s = m > lam ? lam / m : 1.0;
+    double gap = 0.5 * (1 - s) * (1 - s) * rss / n;
+    for (int j : act)
+      gap += std::max(lam * w(j) * B.row(j).norm() - s * B.row(j).dot(G.row(j)), 0.0);
+    return gap / std::max(prim, 1e-300);
+  };
+  // A nearly zero residual is particularly sensitive to rescaling.
+  // Fit the equalities X_A' U/n = lambda w_j B_j/||B_j|| on the active
+  // rows by correcting R in span(X_A). This only proposes a dual point.
+  // Scale it against ALL predictors and evaluate its own gap from scratch.
+  // Skip large or singular systems. No change to B or the KKT test.
+  auto improve_gap = [&](double lam, double prim, double& gap) {
+    std::vector<int> idx;
+    for (int j : act) if (B.row(j).squaredNorm() > 0) idx.push_back(j);
+    const int q = idx.size();
+    if (!q || q > n || q > 256 || double(n) * (q + K) + double(p) * K > 4e6) return;
+    Eigen::MatrixXd A(n, q), delta(q, K);
+    for (int i = 0; i < q; ++i) {
+      const int j = idx[i];
+      A.col(i) = X.col(j);
+      delta.row(i) = (lam * w(j) / B.row(j).norm()) * B.row(j) - G.row(j);
+    }
+    Eigen::LLT<Eigen::MatrixXd> factor((A.transpose() * A) / double(n));
+    if (factor.info() != Eigen::Success) return;
+    factor.matrixL().solveInPlace(delta);
+    factor.matrixU().solveInPlace(delta);
+    if (!delta.allFinite()) return;
+    Eigen::MatrixXd U = R + A * delta;
+    Eigen::MatrixXd H = (X.transpose() * U) / double(n);
+    if (!H.allFinite()) return;
+    double m = 0;
+    for (int j = 0; j < p; ++j) m = std::max(m, H.row(j).norm() / w(j));
+    const double s = m > lam ? lam / m : 1.0;
+    // P(B)-D(sU) = ||R-sU||^2/(2n) + sum_j (lambda w_j ||B_j|| - s <B_j,H_j>).
+    double bound = (R - s * U).squaredNorm() / (2.0 * n);
+    for (int j : idx)
+      bound += std::max(lam * w(j) * B.row(j).norm() - s * B.row(j).dot(H.row(j)), 0.0);
+    if (std::isfinite(bound)) gap = std::min(gap, bound / std::max(prim, 1e-300));
+  };
+  // Direct and covariance updates use the same final score check. In
+  // residual mode rebuild R to remove drift before certifying a point.
   const Eigen::VectorXd yssk = Y.colwise().squaredNorm();
+  Eigen::VectorXd rssk(K);
+  int dual_attempts = 0;
+  auto audit = [&](double lam, double& kkt, double& rss, double& prim, double& gap) {
+    if (!st.cov) {
+      R = Y;
+      for (int j : act) R.noalias() -= X.col(j) * B.row(j);
+    }
+    full_grad();
+    double pen = 0;
+    for (int j : act) pen += w(j) * B.row(j).norm();
+    if (st.cov) {
+      // ||R_k||^2 = ||Y_k||^2 - n sum_j B_jk (xy_jk + G_jk).
+      for (int k = 0; k < K; ++k) {
+        double a = 0.0;
+        for (int j : act) a += B(j, k) * (st.xy(j, k) + G(j, k));
+        rssk(k) = std::max(yssk(k) - n * a, 0.0);
+      }
+      // Near interpolation the subtraction above can lose the RSS.
+      if (rssk.sum() <= 1e-10 * yss) {
+        R = Y;
+        for (int j : act) R.noalias() -= X.col(j) * B.row(j);
+        rssk = R.colwise().squaredNorm().transpose();
+        G.noalias() = (X.transpose() * R) / (double)n;
+        for (int j = 0; j < p; ++j) gn(j) = c(j) > 0 ? G.row(j).norm() : 0.0;
+      }
+    } else rssk = R.colwise().squaredNorm().transpose();
+    rss = rssk.sum();
+    prim = rss / (2.0 * n) + lam * pen;
+    kkt = kkt_at(lam);
+    gap = relative_gap(lam, rss, prim);
+    // The first candidate can precede a change of support. Permit one
+    // more solve when the KKT residual approaches the rounding floor.
+    const bool retry = dual_attempts == 1 && kkt <= 64 * std::numeric_limits<double>::epsilon();
+    if ((dual_attempts == 0 || retry) && kkt <= tol && gap > tol && std::isfinite(prim)) {
+      ++dual_attempts;
+      if (st.cov) {
+        R = Y;
+        for (int j : act) R.noalias() -= X.col(j) * B.row(j);
+      }
+      improve_gap(lam, prim, gap);
+    }
+    return std::isfinite(prim) && std::isfinite(kkt) && kkt <= tol &&
+      (!penalized || lam <= 0 || (std::isfinite(gap) && gap <= tol));
+  };
   std::vector<Eigen::VectorXd> rsskv;
   std::vector<double> kkts, gaps, rsss, objs;
   std::vector<int> dfs, passes;
@@ -759,22 +852,25 @@ List mgaussian_bcd_path_cpp(const Eigen::Map<Eigen::MatrixXd> Xm,
 
   for (int l = 0; l < L; ++l) {
     const double lam = lambda(l);
+    dual_attempts = 0;
     // Strong set: active plus sequential strong rule.
     for (int j = 0; j < p; ++j)
       in_s[j] = (c(j) > 0) && (active[j] || w(j) == 0.0 || gn(j) >= w(j) * (2.0 * lam - lam_prev));
     double tI = std::max(tol * gscale, 1e-15 * gscale);
     long sweeps = 0; bool ok = false;
     double kkt = std::numeric_limits<double>::infinity();
-    bool grad_fresh = false;
+    bool checked = false;
+    double rss = 0, prim = 0, gap = 0;
     for (int outer = 0; outer < 200 && sweeps < max_sweeps; ++outer) {
       // 1. cycle the active set to the threshold
-      grad_fresh = false;
+      checked = false;
       decide();
       for (;;) {
         double mv = 0.0;
         for (size_t a = 0; a < act.size(); ++a) mv = std::max(mv, st.update(act[a], lam));
         ++sweeps;
-        if (mv <= tI || sweeps >= max_sweeps) break;
+        if (mv <= std::max(tI, std::numeric_limits<double>::epsilon() * gscale) ||
+            sweeps >= max_sweeps) break;
       }
       // 2. one pass over the strong set; new nonzero rows join the active set
       bool joined = false;
@@ -783,51 +879,34 @@ List mgaussian_bcd_path_cpp(const Eigen::Map<Eigen::MatrixXd> Xm,
         st.update(j, lam);
         if (B.row(j).squaredNorm() > 0) { active[j] = 1; act.push_back(j); joined = true; }
       }
-      if (joined) { std::sort(act.begin(), act.end()); grad_fresh = false; continue; }
-      // 3. full KKT scan
-      full_grad(); grad_fresh = true;
+      if (joined) { std::sort(act.begin(), act.end()); continue; }
+      // Reuse the full scan for screening, the KKT check and the gap.
+      ok = audit(lam, kkt, rss, prim, gap);
+      checked = true;
       bool violated = false;
       for (int j = 0; j < p; ++j)
         if (c(j) > 0 && !in_s[j] && gn(j) > w(j) * lam * (1.0 + 1e-12)) { in_s[j] = 1; violated = true; }
-      if (violated) { grad_fresh = false; continue; }
-      kkt = kkt_at(lam);
-      if (kkt <= tol) { ok = true; break; }
-      tI *= 0.2;
+      if (violated) continue;
+      if (ok) break;
+      // Continue at this lambda with the current active rows. The measured
+      // error controls the next scan, never the acceptance criteria.
+      const double error = std::isfinite(gap) ? std::max(kkt, gap) : kkt;
+      tI *= std::max(0.001, std::min(0.5, 0.75 * tol / error));
       if (tI < 1e-18 * gscale) break;
     }
-    // drop rows that ended at zero from the active list
-    { std::vector<int> keep; for (int j : act) if (B.row(j).squaredNorm() > 0 || w(j) == 0.0) keep.push_back(j); else active[j] = 0; act.swap(keep); }
-    // exact residual (removes accumulated rank-one update drift)
-    if (!st.cov) { R = Y; for (int j : act) R.noalias() -= X.col(j) * B.row(j); }
-    // The certificate is reported at the returned point: gradient and residual
-    // are recomputed after the exact rebuild, whether or not the loop certified.
-    full_grad();
-    kkt = kkt_at(lam); ok = kkt <= tol;
-    double pen = 0.0; int df = 0;
-    for (int j = 0; j < p; ++j) { const double bn = B.row(j).norm(); if (bn > 0) { pen += w(j) * bn; ++df; if (!ever[j]) { ever[j] = 1; ever_active.push_back(j); } } }
-    double rss, yr;   // ||R||^2 and Y'R
-    Eigen::VectorXd rssk(K);   // per-response ||R_k||^2
-    if (st.cov) {
-      // ||Y - XB||^2 = ||Y||^2 - n sum_j B_j'(xy_j + g_j), Y'R = ||Y||^2 - n sum_j xy_j'B_j
-      double a = 0.0, b2 = 0.0;
-      for (int j : act) { a += B.row(j).dot(st.xy.row(j) + G.row(j)); b2 += B.row(j).dot(st.xy.row(j)); }
-      rss = std::max(yss - n * a, 0.0); yr = yss - n * b2;
-      for (int k = 0; k < K; ++k) {
-        double ak = 0.0;
-        for (int j : act) ak += B(j, k) * (st.xy(j, k) + G(j, k));
-        rssk(k) = std::max(yssk(k) - n * ak, 0.0);
+    if (!checked) ok = audit(lam, kkt, rss, prim, gap);
+    int df = 0;
+    std::vector<int> keep;
+    for (int j : act) {
+      const bool present = B.row(j).squaredNorm() > 0;
+      if (present || w(j) == 0.0) keep.push_back(j); else active[j] = 0;
+      if (present) {
+        ++df;
+        if (!ever[j]) { ever[j] = 1; ever_active.push_back(j); }
       }
-    } else { rss = R.squaredNorm(); yr = (Y.array() * R.array()).sum(); rssk = R.colwise().squaredNorm().transpose(); }
-    rsskv.push_back(rssk);
-    const double prim = rss / (2.0 * n) + lam * pen;
-    double gap = std::numeric_limits<double>::quiet_NaN();
-    if (!has_unpen) {
-      double m = 0.0;
-      for (int j = 0; j < p; ++j) if (c(j) > 0 && w(j) > 0) m = std::max(m, gn(j) / w(j));
-      const double s = m > lam ? lam / m : 1.0;
-      const double dual = (yss - (yss - 2.0 * s * yr + s * s * rss)) / (2.0 * n);
-      gap = std::max(prim - dual, 0.0) / std::max(prim, 1e-300);
     }
+    act.swap(keep);
+    rsskv.push_back(rssk);
     kkts.push_back(kkt); gaps.push_back(gap); rsss.push_back(rss); objs.push_back(prim);
     dfs.push_back(df); passes.push_back((int)sweeps); conv.push_back(ok ? 1 : 0);
     path.push_back(B);

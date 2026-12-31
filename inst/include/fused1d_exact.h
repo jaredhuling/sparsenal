@@ -11,7 +11,11 @@
 // separates over components into
 //   minimize  sum_k w_k/2 (b_k - y_k)^2 + sum_k l_k |b_{k+1} - b_k|.
 //
-// Dynamic program (derived here; the module cites no paper). Put
+// Dynamic programming for chain total variation goes back to Johnson (2013,
+// doi:10.1080/10618600.2012.681238). For the weighted recurrence see
+// Kolmogorov, Pock and Rolinek (2016, arXiv:1502.07770v3, Algorithm 2
+// and Section 4.1). Here a knot stores changes to both slope and intercept.
+// The recovered edge duals feed the package's certificate below. Put
 //   F_1(b) = w_1/2 (b - y_1)^2,
 //   M_k(b) = min_u F_k(u) + l_k |b - u|,     F_{k+1}(b) = M_k(b) + w_{k+1}/2 (b - y_{k+1})^2.
 // Each F_k is convex with a continuous, strictly increasing, piecewise linear

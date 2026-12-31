@@ -50,7 +50,7 @@ MCP concavity parameter) that are passed through \code{...}.}
 flip probability, \code{epsilon}; a number strictly between \code{0} and \code{1}.
 Defaults to \code{NULL}, resolved internally to \code{0.5} for
 \code{family} \code{"poisson"}/\code{"gamma"} (a balanced split) or \code{0.8} for
-\code{family = "binomial"} (the validated literature default; \code{0.5} is
+\code{family = "binomial"} (\code{0.5} is
 degenerate for that family specifically, see Details). Not used for
 \code{family = "gaussian"}.}
 
@@ -62,15 +62,16 @@ Only used when \code{family = "gaussian"}.}
 \code{\link[=psi_estimate_shape_conservative]{psi_estimate_shape_conservative()}} if \code{NULL} (default). Only used when
 \code{family = "gamma"}.}
 
-\item{level}{confidence level (default \code{0.95}).}
+\item{level}{confidence level strictly between 0 and 1 (default \code{0.95}).}
 
 \item{select_s}{which path value to read the selection from after fitting
 \code{cv.sparsenal} on \code{U}: \code{"lambda.min"} (default) or \code{"lambda.1se"}.}
 
-\item{active}{optional pre-computed active-set index vector, bypassing the
-internal \code{cv.sparsenal} selection step entirely -- for use with an
-external selector (the selection event only needs to be independent of
-\code{V}, i.e. a function of \code{U} alone, or of external randomness).}
+\item{active}{optional vector of distinct positive integer column indices.
+Supplying these indices bypasses the
+internal \code{cv.sparsenal} selection step. Specify the indices in advance
+or use a selector based on \code{U} and independent randomization. Using
+the original response to choose these indices invalidates the split.}
 
 \item{nfolds}{number of CV folds for the internal selection step.}
 
@@ -117,18 +118,14 @@ tuning on \code{U}, or \code{NULL} when no lambda was tuned on \code{U}), \code{
 (\code{family = "gamma"}).
 }
 \description{
-Selects a model on one randomized copy of the response and performs
-ordinary inference on an independent copy, following the randomized-response
-(data fission) construction of Rasines & Young (2023, Biometrika).
-With correct nuisance inputs, Gaussian, Poisson, and Gamma splitting gives
-independent selection and inference responses; binomial splitting uses
-a conditional model with a known offset. Estimated Gaussian noise or Gamma
-shape produces approximate plug-in inference, with no independence guarantee.
-The selection rule can use any supported penalty. This is the
-penalty-agnostic member of the package's post-selection inference
-toolkit: it works unchanged for every \code{sparsenal} penalty (lasso,
-generalized lasso, group/sparse-group, and the non-convex MCP,
-spike-and-slab, and TWIN penalties), because the selector is a black box.
+Selects a model using a randomized response \code{U} and estimates the selected
+coefficients using a second response \code{V}. For Gaussian responses with known
+variance, Poisson counts and Gamma responses with known shape, the two
+responses are independent under the stated models. For binary outcomes
+the refit uses the distribution of \code{V} given \code{U}. Estimating the Gaussian
+variance or Gamma shape from the original response gives approximate
+inference. See Rasines and Young (2023) for Gaussian splitting, Leiner et
+al. (2025) for data fission and Neufeld et al. (2024) for thinning.
 }
 \section{Gaussian outcomes (\code{family = "gaussian"})}{
 Write \code{y = mu + eps}, \verb{eps ~ N(0, sigma^2 I)}. Given independent noise
@@ -151,8 +148,10 @@ With a fixed working noise standard deviation \code{s}, the covariance is
 true standard deviation breaks independence. Wider reported intervals do
 not restore this missing premise: an arbitrary selector can exploit the
 dependence. If \code{sigma} is estimated from \code{y}, the joint law is additionally
-affected by that estimation. The default is an upper-bound estimator, and its output is labeled
-\code{validity = "approximate plug-in"}; it is not a universal coverage repair.
+affected by that estimation. The default uses the upper endpoint of a nominal
+chi-squared interval for the variance, transformed to the standard deviation
+scale. This reference distribution is approximate after model selection.
+The output reports \code{validity = "approximate plug-in"}.
 }
 
 \section{Poisson outcomes (\code{family = "poisson"})}{
@@ -160,20 +159,11 @@ For \code{y_i ~ Poisson(lambda_i)} independent across observations, draw
 \deqn{U_i \mid y_i \sim \mathrm{Binomial}(y_i, \varepsilon), \qquad
       V_i = y_i - U_i,}
 where \code{epsilon = thin_frac}. This gives \code{U_i ~ Poisson(epsilon * lambda_i)} and \code{V_i ~ Poisson((1 - epsilon) * lambda_i)}, independent of
-each other exactly, a finite-sample property of the binomial thinning of
-a Poisson variable rather than an asymptotic approximation. The rate
-\code{lambda_i} cancels entirely out of the construction, so no nuisance
-parameter is estimated for this branch, unlike the Gaussian case's
-\code{sigma}. A model is selected on \code{U} by a Poisson-family \code{sparsenal}
-penalty fit; because thinning shifts only the intercept under the
-canonical log link, an ordinary Poisson GLM refit of \code{V} on the selected
-active set, \code{glm(V ~ ., family = poisson())}, targets the same
-coefficients as the original model, using the usual asymptotic Wald
-standard errors, z-statistics, and confidence intervals. The
-independence of \code{U} and \code{V} is exact and finite-sample here, the same
-guarantee as the Gaussian branch; the Wald inference performed on \code{V}
-given the fixed active set carries the same asymptotic approximation any
-ordinary, non-selective Poisson regression relies on.
+each other (Neufeld et al., 2024, Table 2). Under the log link the mean
+of \code{V} has the same slopes as the original model and an intercept shifted
+by \code{log(1 - thin_frac)}. The table reports the intercept on the scale of
+the refit. Wald inference for the slopes requires a correctly specified
+selected model and uses a large sample approximation.
 }
 
 \section{Gamma outcomes (\code{family = "gamma"})}{
@@ -187,10 +177,9 @@ where \code{epsilon = thin_frac} and \code{alpha_hat} is the (known or estimated
 shape. When \code{alpha_hat = alpha} this is the standard Beta-Gamma algebraic
 identity: \code{U_i ~ Gamma(eps*alpha, alpha/mu_i)} and
 \code{V_i ~ Gamma((1-eps)*alpha, alpha/mu_i)}, independent of each other
-exactly. Under the log link, thinning shifts only the intercept, the
-same structure as the Poisson branch, so an ordinary Gamma GLM refit of
-\code{V} on the active set targets the same slope coefficients as the
-original model. This branch is restricted to the log link internally
+exactly (Neufeld et al., 2024, Table 2). The intercept reported for \code{V}
+includes the shift \code{log(1 - thin_frac)}. The slopes have the
+same interpretation as in the original model under the log link. This branch is restricted to the log link internally
 (\code{Gamma(link = "log")}); \code{sparsenal}'s other supported Gamma links
 (inverse, identity) do not reduce thinning to a pure intercept shift, so
 there is no user-facing link argument here.
@@ -203,6 +192,12 @@ Either direction of misspecification breaks independence. The historical
 lower-bound estimator remains available, but estimated-shape inference is
 labeled approximate; an empirical calibration in particular designs does
 not prove validity for arbitrary selection rules.
+
+The refit estimates the dispersion from \code{V} even when the shape used for
+splitting is known. Both the two-sided tests and the confidence intervals
+use the Student t distribution with the residual degrees of freedom from
+this refit, following \code{\link[stats:summary.glm]{stats::summary.glm()}}. This approximation requires
+a correctly specified selected model.
 }
 
 \section{Binomial outcomes (\code{family = "binomial"})}{
@@ -215,9 +210,9 @@ logistic regression), draw
 where \code{epsilon = thin_frac}. Unlike the Poisson and Gamma branches, \code{V}
 is not a new random draw: independent-parts thinning of a single
 Bernoulli trial is provably impossible (Dharamshi, Neufeld, Motwani, Gao,
-Witten & Bien 2024), so this branch instead works with the exact
+Witten & Bien 2025), so this branch instead works with the exact
 conditional distribution of \code{V} given \code{U}, following Neufeld, Dharamshi,
-Gao, Witten & Bien (2024). A model is selected on \code{U} by a
+Gao, Witten & Bien (2025). A model is selected on \code{U} by a
 binomial-family \code{sparsenal} penalty fit, restricted internally to the
 logit link; the selected coefficients are then estimated by an ordinary
 logistic GLM refit of \code{V} on the active set, with an offset absorbing
@@ -226,22 +221,16 @@ the conditional shift,
       \text{ if } U_i = 1, \qquad
       \log\!\left(\frac{\varepsilon}{1-\varepsilon}\right)
       \text{ if } U_i = 0,}
-which targets the original coefficients exactly. This offset is not
-optional: the first published version of this construction fit an
-ordinary GLM on the marginal distribution of the inference copy rather
-than its distribution conditional on the selection copy, and a direct
-reproduction of that construction shows non-uniform p-values under the
-global null, an uncontrolled Type I error rate rather than a theoretical
-curiosity.
+which follows by applying Bayes' rule to the two possible values of \code{U_i}.
+The offset preserves the original slopes when the selected logistic
+model is correctly specified. The Wald intervals are approximate.
 
-\code{epsilon = 0.5} is degenerate for this branch, the opposite of its role
-in the Poisson and Gamma branches: at \code{epsilon = 0.5}, \code{U} carries no
-information about \code{y} at all, regardless of \code{theta}, making selection
-powerless. \code{thin_frac} therefore defaults to \code{0.8} when
-\code{family = "binomial"} (\code{0.5} remains the default for the other three
-families), following the validated choice in the source literature;
-moving \code{epsilon} toward either \code{0} or \code{1} increases selection power at
-the cost of a larger offset correction.
+At \code{thin_frac = 0.5} the selection copy is independent of the outcome
+and contains no information about the regression. The default value
+of \code{0.8} is the flip probability in the simulations of Neufeld et al.
+(2025). As the flip probability approaches zero or one, the original
+response becomes increasingly predictable from \code{U}, leaving less
+information for conditional inference.
 }
 
 \section{Structural refit for the generalized lasso}{
@@ -279,13 +268,20 @@ post-selection inference. \emph{Biometrika}, 110(3), 597-614.
 Meinshausen, N., Meier, L. and Buhlmann, P. (2009). P-values for
 high-dimensional regression. \emph{JASA}, 104(488), 1671-1681.
 
-Neufeld, A., Dharamshi, A., Gao, L. L., Witten, D. and Bien, J. (2024).
+Leiner, J., Duan, B., Wasserman, L. and Ramdas, A. (2025).
+Data fission: splitting a single data point. \doi{10.1080/01621459.2023.2270748}
+
+Neufeld, A., Dharamshi, A., Gao, L. L. and Witten, D. (2024).
+Data thinning for convolution-closed distributions. \emph{Journal of Machine
+Learning Research}, 25(57), 1 to 35. \url{https://jmlr.org/papers/v25/23-0446.html}
+
+Neufeld, A., Dharamshi, A., Gao, L. L., Witten, D. and Bien, J. (2025).
 Discussion of "Data fission: splitting a single data point".
-arXiv:2409.03069.
+\doi{10.1080/01621459.2024.2421998}
 
 Dharamshi, A., Neufeld, A., Motwani, K., Gao, L. L., Witten, D. and Bien,
-J. (2024). Generalized data thinning using sufficient statistics.
-arXiv:2303.12931.
+J. (2025). Generalized data thinning using sufficient statistics.
+\doi{10.1080/01621459.2024.2353948}
 }
 \seealso{
 \link{infer}, the unified fit-first entry point that dispatches to this engine.

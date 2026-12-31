@@ -92,6 +92,7 @@ class GlmProfileLoss {
     total_ = v_.sum();
     return true;
   }
+  const VectorXd& curvature_weights() const { return v_; }
   template <class AT, class OutT>
   void weighted_design(const AT& A, OutT& out, bool) {
     const double rn = 1.0 / std::sqrt((double)n_);

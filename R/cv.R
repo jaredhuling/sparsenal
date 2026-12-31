@@ -27,7 +27,13 @@
 #'   `family = "mgaussian"` runs exact K-fold cross-validation of the
 #'   multi-response Gaussian lasso (`y` an n x K matrix), with the squared error
 #'   (or, for `type.measure = "mae"`, the absolute error) summed over the
-#'   responses, as `cv.glmnet`; the result has class `cv.sparsenal_mgaussian`.
+#'   responses. Each training fit uses its own weighted means and scales.
+#'   The validation error averages the losses over observations using the
+#'   supplied weights. Each fold must have positive total weight. A value
+#'   of lambda qualifies for selection if the fit on all observations and
+#'   every training fit pass their numerical checks and the validation
+#'   mean and standard error are finite. The result has class
+#'   `cv.sparsenal_mgaussian`. This family does not support offsets.
 #'   `family = "cox"` runs exact K-fold cross-validation of the Cox lasso, MCP,
 #'   group lasso, sparse group lasso, group MCP, `twin.b` (with `tau`),
 #'   generalized lasso, generalized MCP, group fused lasso or group fused MCP
@@ -264,8 +270,8 @@ cv.sparsenal <- function(x, y, family = "gaussian", penalty = "lasso", lambda = 
                          fold.stop = "auto", overlap = c("latent", "direct"),
                          terms = NULL, other = c("penalized", "unpenalized"), ...) {
   if (is.character(family) && length(family) == 1L && identical(family, "mgaussian")) {
-    if (!is.null(weights) || !is.null(offset))
-      stop("family = 'mgaussian' does not yet support observation weights or offsets", call. = FALSE)
+    if (!is.null(offset))
+      stop("family = 'mgaussian' does not support offsets", call. = FALSE)
     mg_bad <- setdiff(names(match.call())[-1L], c("x", "y", "family", "penalty", "penalty.factor", "nlambda",
       "lambda", "lambda.min.ratio", "nfolds", "foldid", "type.measure", "method", "parallel", "threads", "weights", "offset"))
     mg_bad <- mg_bad[mg_bad %in% names(formals(.cv_sparsenal_fit)) & mg_bad != "..."]
@@ -276,7 +282,7 @@ cv.sparsenal <- function(x, y, family = "gaussian", penalty = "lasso", lambda = 
       warning("family = 'mgaussian' cross-validation runs serially; parallel and threads are ignored", call. = FALSE)
     if (!missing(method) && !identical(method[1L], "exact"))
       stop("family = 'mgaussian' supports method = 'exact' only", call. = FALSE)
-    return(.cv_mgaussian(x, y, lambda = lambda, nfolds = nfolds, foldid = foldid,
+    return(.cv_mgaussian(x, y, weights = weights, lambda = lambda, nfolds = nfolds, foldid = foldid,
                          type.measure = type.measure, nlambda = nlambda,
                          lambda.min.ratio = lambda.min.ratio, call = match.call(),
                          penalty = if (missing(penalty)) "lasso" else penalty,

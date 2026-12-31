@@ -1,0 +1,13 @@
+TWIN penalties and scalar threshold calculations
+
+Dai, X. and Huling, J. D. (2018). Selection and estimation optimality
+in high dimensions with the TWIN penalty. Examples 2.1 and 2.2.
+https://arxiv.org/abs/1806.01936
+
+The scalar threshold calculations in include/penalty_twin.h draw on
+Jared Huling's R package twin, Variable Selection via the TWIN Penalty,
+version 0.0.1 (declared license GPL-2), src/CoordMtns.h, in particular
+two_mountains_threshold. The comparison used revision
+fe382f772073535bb4e625b5077f9e4675d41142. In the cubic for the tail
+of TWIN-a, gamma times penalty in twin corresponds to tau times t here.
+The group and difference penalties apply the shapes to other arguments.

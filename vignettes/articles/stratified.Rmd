@@ -1,5 +1,5 @@
 ---
-title: "Uninsured rates by state"
+title: "County uninsured rates and state-specific regression slopes"
 description: "A regression for 3,121 U.S. counties in which most states share the coefficient of a predictor, and some states have their own."
 ---
 
@@ -12,28 +12,297 @@ library(sparsenal)
 result <- read_results("stratified", "summary")
 ```
 
-Counties with more low-income adults have more adults without health insurance. Is this association the same in every state, and which states differ? A regression with one coefficient for all states cannot answer this question, and separate regressions for `r nrow(result$estimate$lambda.1se)` states are too variable, since some states have only `r min(result$counties)` counties. We fit one regression with a penalty on the differences between the coefficients of any two states. Most states then have equal coefficients, and the states that differ are identified by the fit.
+We estimate the association between educational attainment and the uninsured rate among counties within each of 46 states. We fit a regression line for each state and penalize differences between the slopes. Two states can then have the same estimated association with education even if the fitted uninsured rate is higher in one state at every level of education. We extend the model to six predictors, each of which can have a different set of states with a common slope.
 
 | Section | Content |
 |:-----------------|:-------------------------------------------------|
-| [States that differ](#states) | Coefficients of six predictors, and their stability |
-| [Data and model](#model) | Variables, penalty and formula |
+| [Education and the uninsured rate](#slopes) | State intercepts, slopes and the fusion penalty |
+| [Formula and matrix interfaces](#interfaces) | Two ways to fit the same regression and interpret its slopes |
+| [Regression with six predictors](#model) | Predictor scales and separate penalties for each predictor |
+| [Adjusted associations](#states) | Coefficients of six predictors and their stability |
 | [Prediction](#prediction) | Comparison with common, separate and random coefficients |
 | [Limitations](#limitations) | Interpretation of the coefficients and groups |
 
-The call that fits the model is shown in the text, and the remaining code is in the dropdowns.
+The dropdowns contain the code for the figures and for checking the results.
 
 ```{r button, echo=FALSE}
 article_button()
 ```
 
-## States that differ {#states}
+## Education and the uninsured rate {#slopes}
+
+The [county data](https://raw.githubusercontent.com/jaredhuling/sparsenal/main/vignettes/articles/data/stratified/county_uninsured.csv) contain one row per county. To run the code, save the file as `data/stratified/county_uninsured.csv` in your working directory. The response `y` is the estimated percentage of adults aged 18 to 64 who were uninsured in 2023, from the U.S. Census Bureau. The predictor `no_hs` is the percentage of adults without a high school diploma, from the U.S. Department of Agriculture.
+
+Consider two counties in the same state in which 10% and 20% of adults, respectively, lack a high school diploma. We code the predictor so that it equals 0 for the first county and 1 for the second. The slope then gives the difference in fitted uninsured rates between these counties in percentage points.
+
+```{r one-data}
+library(sparsenal)
+counties <- read.csv("data/stratified/county_uninsured.csv")
+counties$state <- factor(counties$state)
+counties$education <- (counties$no_hs - 10) / 10
+set.seed(784935340)
+counties$fold <- ave(seq_len(nrow(counties)), counties$state,
+  FUN = function(i) sample(rep_len(1:5, length(i))))
+```
+
+### Regression model and fusion penalty {#state-model}
+
+For county $i$, let $s_i$ denote its state, $y_i$ its uninsured rate and $x_i$ the value of `education`. We fit the model
+$$
+y_i=\alpha_{s_i}+x_i\beta_{s_i}+\varepsilon_i,
+\qquad \mathrm{E}(\varepsilon_i \mid x_i,s_i)=0.
+$$
+In state $s$, the fitted uninsured rate is $\hat\alpha_s$ at 10% and $\hat\alpha_s+\hat\beta_s$ at 20%. States with equal fitted slopes have parallel regression lines.
+
+The sample consists of $n=3{,}121$ counties in $K=46$ states with at least ten counties each. We minimize
+$$
+\frac{1}{2n}\sum_{i=1}^{n}
+  (y_i-\alpha_{s_i}-x_i\beta_{s_i})^2 + P_\lambda(\beta),
+$$
+where the penalty on differences in slopes is
+$$
+P_\lambda(\beta)=\lambda\sum_{s=1}^{K-1}\sum_{t=s+1}^{K}
+  w_{st}\,|\beta_s-\beta_t|.
+$$
+[Gertheiss and Tutz (2010, equation 3)](https://doi.org/10.1214/10-AOAS355) penalize all pairwise differences between the effects of an unordered factor. Here the factor is state and we apply the penalty to the slopes. Each state has its own unrestricted intercept.
+
+Each of the $\binom{46}{2}=1{,}035$ pairs of states contributes one term. For example, the contribution for Texas and Tennessee is zero when their slopes coincide, regardless of the difference between their intercepts. The weights $w_{st}$ determine the relative penalties on the slope differences. These weights apply to the pairs of slopes, while the squared error loss assigns equal weight to every county.
+
+<details class="code">
+<summary>Default weights for all pairs of slopes</summary>
+
+Let $z_s$ be the column with entries $x_i\mathbf{1}(s_i=s)$. Since adding the same constant to every slope leaves all differences unchanged, the common slope is unpenalized. The corresponding predictor is $x=\sum_s z_s$. Let $r_s$ be the residual vector from regressing $z_s$ on an intercept and $x$. For the complete set of pairs in this example, the default weights are
+$$
+u_{st}=\frac{\lVert r_s-r_t\rVert_2}{K\sqrt{n}},
+\qquad
+w_{st}=\max\left\{u_{st},\frac{\max_{a<b}u_{ab}}{\sqrt{n}}\right\}.
+$$
+To see the factor $1/K$, let $\bar\beta$ be the average slope. Since $\sum_s r_s=0$, the part of the predictor remaining after projection on the intercept and $x$ can be written as
+$$
+\sum_s r_s(\beta_s-\bar\beta)
+  =\frac{1}{K}\sum_{s<t}(r_s-r_t)(\beta_s-\beta_t).
+$$
+Thus $u_{st}$ is the root mean square of the column multiplying $\beta_s-\beta_t$ in this representation. The lower bound keeps the weight positive for pairs with little variation in the predictor. The general definition in `?penalty_terms` also covers comparisons restricted to specified neighbors.
+
+</details>
+
+For cross-validation, we divide the counties of each state among five folds. This estimates prediction error for another county in a state represented in the training data. The weights for each training fit are computed from its training rows.
+
+### Formula and matrix interfaces {#interfaces}
+
+| Model component | Formula | Design matrix |
+|:--|:--|:--|
+| State intercepts | `lasso(state, multiplier = 0)` | One indicator for each state except the first, with penalty multiplier zero |
+| State slopes | `fuse(education, by = state)` | One column per state, equal to `education` in that state and zero elsewhere |
+| Pairs of slopes to compare | All pairs by default for an unordered factor | `fuse(slopes, neighbors = "all")` |
+
+The formula supplies the design matrix. To construct the same matrix by hand, let `S` have a column for each state. The package fits an overall intercept, so we omit the first state indicator from the intercept block. We keep **all** state indicators in the slope block because there is no separate common slope in this model.
+
+```{r one-matrix}
+S <- model.matrix(~ state - 1, counties)
+K <- ncol(S)
+X <- cbind(S[, -1], S * counties$education)
+slopes <- K:(2 * K - 1)
+colnames(X)[slopes] <- paste0("education:", colnames(S))
+```
+
+Both calls use the same folds. Each constructs its own sequence of $\lambda$ values.
+
+<style>
+.slope-pair {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,325px),1fr));gap:1rem;margin:1rem 0}
+.slope-pair > div {min-width:0}
+.slope-pair pre {font-size:0.87em;overflow-x:auto}
+</style>
+
+:::: {.slope-pair}
+::: {.slope-formula}
+**Formula**
+
+```{r one-formula}
+by_formula <- cv.sparsenal(
+  y ~ lasso(state, multiplier = 0) +
+    fuse(education, by = state),
+  data = counties,
+  foldid = fold,
+  nlambda = 30,
+  lambda.min.ratio = 0.001
+)
+```
+:::
+::: {.slope-matrix}
+**Matrix and response vector**
+
+```{r one-x}
+by_matrix <- cv.sparsenal(
+  X, counties$y,
+  terms = list(
+    lasso(1:(K - 1), multiplier = 0),
+    fuse(slopes, neighbors = "all")
+  ),
+  foldid = counties$fold,
+  nlambda = 30,
+  lambda.min.ratio = 0.001
+)
+```
+:::
+::::
+
+```{r one-compare, fold="Check the validation errors, selected penalties and predictions"}
+p_formula <- predict(by_formula, newdata = counties, s = "lambda.1se")
+p_matrix <- predict(by_matrix, X, s = "lambda.1se")
+stopifnot(all(by_formula$eligible), all(by_matrix$eligible),
+          max(abs(by_formula$lambda - by_matrix$lambda)) < 1e-6,
+          identical(by_formula$index, by_matrix$index),
+          max(abs(by_formula$cvm - by_matrix$cvm)) < 1e-6,
+          max(abs(as.numeric(coef(by_formula, s = "lambda.1se")) -
+                  as.numeric(coef(by_matrix, s = "lambda.1se")))) < 1e-6,
+          max(abs(by_formula$cvsd - by_matrix$cvsd)) < 1e-6,
+          max(abs(p_formula - p_matrix)) < 1e-6)
+```
+
+The two calls agree on both choices of $\lambda$. The fit with the smallest estimated prediction error has `r length(unique(summary(by_formula, s = "lambda.min")$tables[[2]]$set))` distinct slopes. We report the fit at the largest $\lambda$ for which the error is within one standard error of the minimum. This fit has only two distinct slopes. The number of sets therefore depends on the choice of $\lambda$.
+
+```{r one-choices}
+at <- by_formula$index
+data.frame(rule = names(at), lambda = by_formula$lambda[at],
+           mean_squared_error = by_formula$cvm[at],
+           standard_error = by_formula$cvsd[at])
+```
+
+### Interpretation of the fitted slopes
+
+The second term in the formula is the slope. In its summary, states with the same value of `set` share a fitted slope. The numbers identifying the sets have no ordering.
+
+```{r one-summary}
+sl <- summary(by_formula, s = "lambda.1se")$tables[[2]]
+table(sl$set)
+sl[sl$level %in% c("TX", "TN", "KY"), c("level", "set", "coefficient")]
+```
+
+```{r one-lines, fig.height=3.5, fig.width=8.1, eval=has_pkg("ggplot2"), fold="Draw the fitted lines from predict()", fig.cap="Each gray point represents one county. The lines give the fitted uninsured rate at each value of the predictor. The two large dots mark the fitted rates at 10% and 20%. The change between them is the slope in percentage points."}
+library(ggplot2)
+states <- c("TX", "TN", "KY")
+new <- expand.grid(state = states, no_hs = 5:25)
+new$education <- (new$no_hs - 10) / 10
+new$rate <- as.numeric(predict(by_formula, newdata = new, s = "lambda.1se"))
+shown <- subset(counties, state %in% states)
+shown$state <- factor(shown$state, states)
+new$state <- factor(new$state, states)
+slope <- sl$coefficient[match(states, sl$level)]
+panels <- setNames(sprintf("%s\n%+.2f percentage points",
+  c("Texas", "Tennessee", "Kentucky"), slope), states)
+ggplot(shown, aes(no_hs, y)) +
+  geom_vline(xintercept = c(10, 20), colour = "grey80", linetype = 3) +
+  geom_point(colour = "grey45", alpha = .36, size = 1.1) +
+  geom_line(data = new, aes(y = rate, colour = state), linewidth = 1.1) +
+  geom_point(data = subset(new, no_hs %in% c(10, 20)),
+             aes(y = rate, colour = state), size = 2.7) +
+  facet_wrap(~ state, nrow = 1, labeller = as_labeller(panels)) +
+  scale_colour_manual(values = c(TX = "#075985", TN = "#075985", KY = "#AD431E"),
+                      guide = "none") +
+  coord_cartesian(xlim = c(5, 25)) +
+  labs(x = "Adults without a high school diploma (%)",
+       y = "Uninsured adults aged 18 to 64 (%)") +
+  theme_bw(base_size = 12) +
+  theme(strip.background = element_blank(), panel.grid.minor = element_blank())
+```
+
+```{r one-values, include=FALSE}
+selected <- c("TX", "TN", "KY")
+contrast <- expand.grid(state = selected, education = 0:1)
+rates <- matrix(predict(by_formula, newdata = contrast, s = "lambda.1se"),
+                ncol = 2, dimnames = list(selected, NULL))
+stopifnot(all(abs(rates[, 2] - rates[, 1] - sl$coefficient[match(selected, sl$level)]) < 1e-6),
+          length(unique(sl$set)) == 2, sum(sl$set == sl$set[sl$level == "KY"]) == 1)
+```
+
+In Texas and Tennessee the fitted uninsured rates at 10% are `r one(rates["TX", 1])`% and `r one(rates["TN", 1])`%, respectively. The rates differ, but the change from 10% to 20% is `r one(diff(rates["TX", ]), 2)` percentage points in both states. In Kentucky the change is `r one(diff(rates["KY", ]), 2)` percentage points. In all, `r K - 1` states share the slope estimated for Texas and Tennessee. The figure shows counties in the displayed range of the predictor. All `r format(nrow(counties), big.mark = ",")` counties enter the fit.
+
+These are comparisons of counties. They do not measure how an individual’s insurance coverage would change with education. The penalty estimates which slopes can be represented by a common value. Membership in the same set does not establish that two population slopes are equal.
+
+### Generalized lasso representation
+
+Let $S$ be the matrix of state indicators and $Z=[S,\mathrm{diag}(x)S]$. Write $\theta=(\alpha^\top,\beta^\top)^\top$. For each pair of states, a row of $C$ has a 1 in one state's column, a $-1$ in the other and zeros elsewhere. With $D=[0,C]$ and $W=\mathrm{diag}(w_{st})$, the penalty is $\lambda\lVert WD\theta\rVert_1$. The zero block leaves the intercepts unpenalized.
+
+The Gaussian generalized lasso in `sparsenal()` uses half the sum of squared errors. Multiplying the entire criterion above by $n$ gives the equivalent minimization problem
+$$
+\min_{\theta}\ \frac{1}{2}\lVert y-Z\theta\rVert_2^2
+       + n\lambda\lVert WD\theta\rVert_1.
+$$
+We therefore pass $n\lambda$ to `sparsenal()` and supply all $K$ state indicators because `penalty = "genlasso"` fits no additional intercept. We take the weights in the same pair order from the formula fit.
+
+```{r one-D, fold="Construct D and check the generalized lasso predictions"}
+pairs <- t(combn(K, 2))
+C <- graph_diff_matrix(pairs, K)
+D <- cbind(Matrix::Matrix(0, nrow(C), K, sparse = TRUE), C)
+Z <- cbind(S, S * counties$education)
+raw <- sparsenal(Z, counties$y, penalty = "genlasso", D = D,
+  d.weights = by_formula$sparsenal.fit$term_penalty$w,
+  lambda = nrow(Z) * by_formula$lambda.1se)
+stopifnot(all(raw$certified), max(abs(predict(raw, Z) - p_formula)) < 1e-5)
+```
+
+### Penalties for state intercepts and slopes
+
+| Quantity penalized | Formula term |
+|:--|:--|
+| Differences between state intercepts | `fuse(state)` |
+| Differences between state slopes for $x$ | `fuse(x, by = state)` |
+| Euclidean norm of the two slope differences for each pair of states | `fuse(cbind(x, z), by = state, joint = TRUE)` |
+| Joint selection of the state slopes for $x$ using a group penalty | `group(x, by = state)` |
+
+## Regression with six predictors {#model}
+
+Each slope in this model is adjusted for the other five predictors and reported per standard deviation. The numerical values therefore differ from those in the model with education alone.
+
+The uninsured rate and the share of adults with an income of at most 138 percent of the poverty level come from the [Small Area Health Insurance Estimates](https://www.census.gov/programs-surveys/sahie.html) of the U.S. Census Bureau. The other predictors are from the [county files](https://www.ers.usda.gov/data-products/county-level-data-sets/) of the U.S. Department of Agriculture. All predictors are standardized.
+
+Let $x_{ij}$ denote the standardized value of predictor $j$ for county $i$. The regression model is
+$$
+y_i=\alpha_{s_i}+\sum_{j=1}^6 x_{ij}\beta_{s_i j}+\varepsilon_i.
+$$
+We minimize
+$$
+\frac{1}{2n}\sum_{i=1}^n
+  \left(y_i-\alpha_{s_i}-\sum_{j=1}^6 x_{ij}\beta_{s_i j}\right)^2
+  +P_\lambda(\beta),
+$$
+with a separate sum of pairwise differences for each predictor,
+$$
+P_\lambda(\beta)=\lambda\sum_{j=1}^6\sum_{s<t}
+     w_{stj}|\beta_{sj}-\beta_{tj}|.
+$$
+Each `fuse(z, by = state)` term contributes one of the six sums. We calculate $w_{stj}$ using the [same weight formula](#state-model) with $x$ replaced by predictor $j$. All six sums use the same $\lambda$. Two states can have equal fitted slopes for education and different fitted slopes for income. The intercepts remain unpenalized.
+
+```{r data, fold="Standardize the six predictors and retain the same folds"}
+predictors <- c("low_income", "log_income", "unemp", "bachelor", "no_hs", "rural")
+counties[predictors] <- scale(counties[predictors])
+```
+
+```{r fit}
+fit <- cv.sparsenal(
+  y ~ lasso(state, multiplier = 0) + fuse(low_income, by = state) + fuse(log_income, by = state) +
+    fuse(unemp, by = state) + fuse(bachelor, by = state) + fuse(no_hs, by = state) + fuse(rural, by = state),
+  data = counties, foldid = fold, nlambda = 40, lambda.min.ratio = 0.001)
+low_income <- summary(fit, s = "lambda.1se")$tables[[2]]      # the coefficient of low_income in each state
+with(low_income, data.frame(states = tapply(level, round(coefficient, 2), paste, collapse = " ")))
+```
+
+```{r fit-checks, include=FALSE}
+B <- result$estimate$lambda.1se
+now <- as.matrix(coef(fit, s = "lambda.1se"))[, 1]
+stopifnot(all.equal(fit$lambda.1se, result$chosen[["lambda.1se"]], tolerance = 1e-6),
+          all.equal(sort(unname(now[grep("low_income", names(now))])), sort(unname(B[, "low_income"])), tolerance = 1e-5))
+```
+
+To restrict comparisons to states that share a border, supply those pairs to the `neighbors` argument of each `fuse()` term.
+
+## Adjusted associations by state {#states}
 
 ```{r figure, fold="Code for the figure", eval=has_pkg("ggplot2"), fig.cap="Estimated coefficients in percentage points of uninsured adults per standard deviation of the predictor. Gray: the coefficient shared by the largest number of states, with this number. Red: states with another coefficient. Large red points with labels are states that also differ from the largest set in at least 75 percent of the random splits."}
 library(ggplot2)
 labels <- c(low_income = "Low-income adults", no_hs = "No high school diploma", unemp = "Unemployment rate",
             rural = "Nonmetropolitan county", bachelor = "Bachelor's degree", log_income = "Median household income (log)")
-B <- result$estimate$lambda.1se
 points <- do.call(rbind, lapply(names(labels), function(v) {
   b <- round(B[, v], 8)
   shared <- as.numeric(names(which.max(table(b))))
@@ -71,40 +340,6 @@ stopifnot(freq["TX", "low_income"] == 1, freq["KY", "no_hs"] == 1, B["TX", "low_
 For each predictor, between `r min(sapply(colnames(B), size))` and `r max(sapply(colnames(B), size))` of the `r nrow(B)` states share one coefficient. Texas has the most distinct one. An increase of one standard deviation (`r round(result$sds[["low_income"]], 1)` percentage points) in the share of low-income adults is associated with `r one(B["TX", "low_income"])` more percentage points of uninsured adults in Texas and with `r one(common("low_income"))` in most other states. In Kentucky, and to a smaller degree in Louisiana and Virginia, the share of adults without a high school diploma has a weaker association with the uninsured rate, `r one(B["KY", "no_hs"])` percentage points in Kentucky compared with `r one(common("no_hs"))` in the largest set of states.
 
 To assess the stability of these sets, the model was fitted again to `r nrow(result$errors)` random samples of two thirds of the counties in each state. Texas and Kentucky differ from the largest set in each of these fits, and Louisiana and Virginia in `r pc(freq["LA", "no_hs"])` percent. The coefficient for nonmetropolitan counties, which is `r one(B["VA", "rural"])` in Virginia and `r one(common("rural"))` in most other states, differs in `r pc(freq["VA", "rural"])` percent. The other `r differ - 5` differences in the figure are found in fewer of the samples, and they should not be interpreted for single states.
-
-## Data and model {#model}
-
-The response is the percentage of adults aged 18 to 64 without health insurance in 2023, from the [Small Area Health Insurance Estimates](https://www.census.gov/programs-surveys/sahie.html) of the U.S. Census Bureau, for `r format(result$n, big.mark = ",")` counties of the states with at least ten counties. The share of adults with an income of at most 138 percent of the poverty level is from the same source. The other predictors are from the [county files](https://www.ers.usda.gov/data-products/county-level-data-sets/) of the U.S. Department of Agriculture. All predictors are standardized.
-
-For county $i$ in state $s(i)$, the model is $y_i = \alpha_{s(i)} + \sum_j x_{ij}\beta_{s(i)j} + \varepsilon_i$, with one intercept for each state and a coefficient $\beta_{sj}$ for each state and predictor. We minimize
-$$\frac{1}{2n}\sum_i \Big(y_i - \alpha_{s(i)} - \sum_j x_{ij}\beta_{s(i)j}\Big)^2 + \lambda\sum_j\sum_{s<t} w_{stj}\lvert\beta_{sj}-\beta_{tj}\rvert .$$
-There is one term for each pair of states and each predictor, and most of these differences are estimated as exactly zero. The weights $w_{stj}$ are larger for pairs of states with more information about their difference (see `?penalty_terms`). In the formula, `fuse(z, by = state)` gives `z` one coefficient in each state and penalizes their differences. The intercepts are not penalized.
-
-```{r data, fold="Code for the data and the folds"}
-counties <- read.csv("data/stratified/county_uninsured.csv")
-predictors <- c("low_income", "log_income", "unemp", "bachelor", "no_hs", "rural")
-counties[predictors] <- scale(counties[predictors])
-counties$state <- factor(counties$state)
-set.seed(784935340)
-counties$fold <- ave(seq_len(nrow(counties)), counties$state, FUN = function(i) sample(rep_len(1:5, length(i))))
-```
-
-```{r fit}
-fit <- cv.sparsenal(
-  y ~ lasso(state, multiplier = 0) + fuse(low_income, by = state) + fuse(log_income, by = state) +
-    fuse(unemp, by = state) + fuse(bachelor, by = state) + fuse(no_hs, by = state) + fuse(rural, by = state),
-  data = counties, foldid = fold, nlambda = 40, lambda.min.ratio = 0.001)
-low_income <- summary(fit, s = "lambda.1se")$tables[[2]]      # the coefficient of low_income in each state
-with(low_income, data.frame(states = tapply(level, round(coefficient, 2), paste, collapse = " ")))
-```
-
-```{r fit-checks, include=FALSE}
-now <- as.matrix(coef(fit, s = "lambda.1se"))[, 1]
-stopifnot(all.equal(fit$lambda.1se, result$chosen[["lambda.1se"]], tolerance = 1e-6),
-          all.equal(sort(unname(now[grep("low_income", names(now))])), sort(unname(B[, "low_income"])), tolerance = 1e-5))
-```
-
-If the penalty should compare only states with a common border, the pairs are given by the argument `neighbors`.
 
 ## Prediction {#prediction}
 

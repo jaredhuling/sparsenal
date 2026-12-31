@@ -33,7 +33,7 @@
   id <- foldid[keep]
   for (b in x$blocks) {
     level <- b$level[keep]
-    k <- length(b$cols) + 1L
+    k <- length(b$cols) + is.null(b$value)
     first <- id[match(seq_len(k), level)]
     if (any(tabulate(level[id != first[level]], k) == 0L)) return(TRUE)
   }
@@ -51,10 +51,11 @@
     x$U <- x$U[train, , drop = FALSE]
     x$blocks <- lapply(x$blocks, function(b) {
       b$level <- b$level[train]
+      if (!is.null(b$value)) b$value <- b$value[train]
       b
     })
     if (x$n < 4 * length(x$titles) ||
-        any(vapply(x$blocks, function(b) any(tabulate(b$level, length(b$cols) + 1L) == 0L), NA)))
+        any(vapply(x$blocks, function(b) any(tabulate(b$level, length(b$cols) + is.null(b$value)) == 0L), NA)))
       return(.terms_expand(x))
     return(x)
   }
@@ -208,13 +209,18 @@
   loss <- .cv_fold_loss_native(fit, x, test, y, offset, weights, family, type.measure)
   if (!is.null(loss)) return(loss)
   if (inherits(x, "sparsenal_indexed_formula")) {
-    # The contribution of an indicator is the coefficient at its level,
-    # with zero for the omitted level. Each fold has its own coefficients.
+    # Look up the coefficient at the held out level. An indicator has
+    # a reference with coefficient zero. A slope multiplies the predictor.
     beta <- fit$beta
     eta <- if (length(x$plain)) x$U[test, , drop = FALSE] %*% beta[x$plain, , drop = FALSE] else
       matrix(0, sum(test), ncol(beta))
-    for (b in x$blocks)
-      eta <- eta + rbind(0, beta[b$cols, , drop = FALSE])[b$level[test], , drop = FALSE]
+    for (b in x$blocks) {
+      if (is.null(b$value)) {
+        eta <- eta + rbind(0, beta[b$cols, , drop = FALSE])[b$level[test], , drop = FALSE]
+      } else {
+        eta <- eta + b$value[test] * beta[b$cols[b$level[test]], , drop = FALSE]
+      }
+    }
     eta <- .sweep_cols(eta, fit$a0, "+")
     if (!is.null(offset)) eta <- eta + offset[test]
   } else eta <- predict(fit, x[test, , drop = FALSE], type = "link",

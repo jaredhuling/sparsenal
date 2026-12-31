@@ -94,3 +94,43 @@ test_that("a dense design above the storage bound keeps the reduced route", {
   expect_false("huber_reduced_ssnal" %in% algorithm(xs))
   expect_equal(as.matrix(g$beta), as.matrix(f$beta), tolerance = 1e-10)
 })
+
+test_that("the Huber chain map agrees with the minimum norm inverse and its transpose", {
+  for (p in c(2L, 17L)) for (intercept in c(FALSE, TRUE)) {
+    D <- fusion_matrix_1d(p)
+    if (intercept) D <- cbind(Matrix::Matrix(0, p - 1L, 1L, sparse = TRUE), D)
+    map <- .robust_chain_map(D)
+    B <- .robust_right_inverse(D)
+    N <- as.matrix(.sparse_null_basis(D))
+    v <- sin(seq_len(nrow(D)))
+    g <- cos(seq_len(ncol(D)))
+    X <- outer(1:5, g)
+    expect_equal(map$beta(v), as.numeric(B %*% v), tolerance = 1e-10)
+    expect_equal(map$dual(g), as.numeric(crossprod(B, g)), tolerance = 1e-10)
+    expect_equal(map$design(X, N), X %*% cbind(B, N), tolerance = 1e-10)
+    # A common shift affects only the unpenalized columns.
+    Z <- X + 1e8
+    centered <- Z - Z[, 1L + intercept]
+    expect_equal(map$design(Z, N)[, seq_len(nrow(D)), drop = FALSE],
+      centered %*% B, tolerance = 1e-10)
+    expect_null(.robust_chain_map(-D))
+    expect_null(.robust_chain_map(2 * D))
+  }
+  D <- fusion_matrix_1d(8L)
+  expect_null(.robust_chain_map(D[7:1, ]))
+  expect_null(.robust_chain_map(D[, c(2:8, 1)]))
+})
+
+test_that("weighted Huber paths agree under reversal of all chain differences", {
+  args <- .reduced_case("genlasso", 72, 20, 20261230, weighted = TRUE)
+  args$lambda <- c(24, 12, 6)
+  for (intercept in c(FALSE, TRUE)) {
+    args$intercept <- intercept
+    fit <- do.call(fit_robust, args)
+    ref <- do.call(fit_robust, utils::modifyList(args, list(D = -args$D)))
+    expect_true(all(fit$status == "validated_numerically"))
+    expect_true(all(ref$status == "validated_numerically"))
+    expect_equal(fit$objective, ref$objective, tolerance = 1e-7)
+    expect_equal(predict(fit, args$x), predict(ref, args$x), tolerance = 1e-6)
+  }
+})

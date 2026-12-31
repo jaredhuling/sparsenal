@@ -102,8 +102,8 @@
   # objective itself); they are certified only when it passes as well.
   for (nm in c("gap", "local_gap")) if (!is.null(fields[[nm]])) {
     gv <- fields[[nm]]
-    gap_na <- is.na(gv) & !is.nan(gv)
-    good <- good & (gap_na | (!is.nan(gv) & gv <= spec$tol))
+    gap_na <- isTRUE(spec$capability$bounded) & is.na(gv) & !is.nan(gv)
+    good <- good & (gap_na | (is.finite(gv) & gv <= spec$tol))
   }
   if (!is.null(fields$converged)) good <- good & fields$converged
   # A passing residual on a ray of strict descent toward an unattained
@@ -133,6 +133,8 @@
   }
   finite <- is.finite(fields$objective) & is.finite(fields$kkt) &
     apply(is.finite(fields$beta),2,all) & is.finite(fields$a0)
+  fields$coefficient_converged <- fields$coefficient_converged & finite
+  fields$joint_converged <- fields$joint_converged & finite
   fields$converged <- fields$converged & finite
   fields$certified <- fields$certified & finite
   fields$diagnostics <- .fit_diagnostic_table(fields,spec,native)

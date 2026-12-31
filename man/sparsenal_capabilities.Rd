@@ -27,7 +27,10 @@ names such as \code{"cox"} or \code{"mgaussian"} list only those rows.}
 \value{
 A data frame describing structural support, objective coordinates,
 observation options, support for the \code{ridge} argument, preprocessing, and
-conditional inference/ALO support.
+conditional inference/ALO support. For supported fits,
+\code{observation_weights} and \code{offset} describe the two arguments
+separately. The column \code{observation_options} indicates support for
+both arguments. Individual fits can require strictly positive weights.
 Inference with supplied known nuisance parameters and inference using
 estimated nuisance parameters have different validity assumptions.
 }

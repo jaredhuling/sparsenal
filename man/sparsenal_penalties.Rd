@@ -163,6 +163,16 @@ lists the combinations.
 }
 
 \references{
+Yuan, M. and Lin, Y. (2006). Model selection and estimation in regression
+with grouped variables. \doi{10.1111/j.1467-9868.2005.00532.x}
+
+Simon, N., Friedman, J., Hastie, T. and Tibshirani, R. (2013).
+A sparse-group lasso. \doi{10.1080/10618600.2012.681250}
+
+Breheny, P. and Huang, J. Group descent algorithms for nonconvex
+penalized linear and logistic regression models with grouped predictors.
+\url{https://arxiv.org/abs/1209.2160v2}
+
 Jacob, L., Obozinski, G. and Vert, J.-P. (2009). Group lasso with overlap and
 graph lasso. \emph{Proceedings of the 26th International Conference on Machine
 Learning}, 433-440.

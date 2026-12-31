@@ -118,7 +118,10 @@ or penalized as they are (\code{overlap = "direct"}, so that the columns that ar
 not selected form a union of groups).
 \item \code{fuse()}: each block is a difference of coefficients, so that coefficients
 become equal. With \code{order} greater than one the blocks are higher order
-differences, as in trend filtering.
+differences, as in trend filtering. For a factor, adjacent levels in
+their specified order and all pairs of unordered levels give the two
+constructions in Gertheiss and Tutz (2010, Sections 2.1 and 2.2).
+The design determines the default weights described below.
 \item \code{hierarchy()}: overlapping groups with the direct penalty. With \code{tree},
 every set of columns in the list is a branch, and a branch is dropped as a
 whole. With \code{main} and \code{interactions}, each interaction is a block, and each
@@ -192,26 +195,24 @@ solutions on the default path.
 The tuning parameter of term \code{t} is \code{lambda} times its multiplier \code{m_t}, and
 cross-validation chooses \code{lambda} only. With \code{multipliers = "estimated"} in
 \code{\link[=sparsenal]{sparsenal()}} or \code{\link[=cv.sparsenal]{cv.sparsenal()}}, the \code{m_t} are estimated from the data before
-the path is computed. They are based on a ridge regression in which the
-penalty of each term has the same rows \code{D_t} and weights as the term, and its
-own variance \code{v_t} of the coefficients. The variances maximize the restricted
-likelihood. A term with a larger variance obtains a smaller multiplier, and
-terms with a variance of zero obtain the same one. The multipliers have a
-geometric mean of 1 and are then multiplied by those given in the terms, so
-that \code{multiplier = 0} still gives an unpenalized term. For binomial, Poisson
-and Cox models the likelihood is that of a quadratic approximation at the
-model with the unpenalized columns only. The estimates are shown by
-\code{summary()}.
+the path is computed. A Gaussian working model assigns one variance
+component to each penalized term. For Gaussian regression the components
+are estimated by restricted likelihood over a bounded range. For the
+other supported models the calculation uses a weighted least squares
+approximation at the fit with just the unpenalized columns.
 
-The default is \code{multipliers = "fixed"}. In simulations, the estimated
-multipliers reduced the prediction error when most of the signal was in one
-factor among many other predictors, and changed it little otherwise. In
-several data sets the errors were similar to those with fixed multipliers or
-slightly larger. The two choices can be compared by the cross-validation
-error with the same \code{foldid}. The multipliers are computed once from all
-observations and are the same in each fold, so the cross-validation error with
-estimated multipliers is slightly too small. In \code{\link[=infer]{infer()}} they are estimated
-again from the part of the data that is used for the selection.
+A separate calculation converts the estimated variances into penalty
+multipliers using each term's rank and the sizes of its blocks. These
+factors are divided by their geometric mean before multiplication by
+the user supplied values. A term with \code{multiplier = 0} remains free.
+See \code{summary()} for the estimates.
+
+The default is \code{multipliers = "fixed"}. With estimated multipliers, all
+observations contribute to their estimation before the folds are fit.
+Thus the cross-validation error can be optimistic. To assess prediction
+for the entire procedure, estimate the multipliers within each training
+sample of an outer validation loop. For supported models, \code{\link[=infer]{infer()}} repeats
+estimation on the selection response.
 
 Estimated multipliers require at least two penalized terms without common
 columns, \code{standardize = TRUE}, and a Gaussian, binomial (logit), Poisson (log)
@@ -230,6 +231,9 @@ fit <- cv.sparsenal(x, y, terms = list(fuse(paste0("age", 2:6), reference = "age
 coef(fit)
 }
 \references{
+Gertheiss, J. and Tutz, G. (2010). Sparse modeling of categorial
+explanatory variables. \doi{10.1214/10-AOAS355}
+
 Chiquet, J., Grandvalet, Y. and Charbonnier, C. (2012). Sparsity with
 sign-coherent groups of variables via the cooperative-Lasso. \emph{The Annals of
 Applied Statistics}, 6(2), 795-830. \doi{10.1214/11-AOAS520}

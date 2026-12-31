@@ -54,9 +54,12 @@ default sequence of \code{lambda} ends where the solution approaches this case.
 For \code{family = "mgaussian"}, \code{y} is a matrix with one column per response. The
 penalty is the sum over the predictors of the norm of their coefficients for all
 responses, so a predictor is selected for all responses or for none. The
-objective is that of \pkg{glmnet}. Only \code{penalty = "lasso"} is available, without
-\code{weights} and \code{offset}. With \code{standardize.response = TRUE} each response is
-divided by its standard deviation first. \code{coef()} returns a list with one matrix
+objective is that of \pkg{glmnet}. The names \code{"lasso"}, \code{"group"} and \code{"sgl"}
+refer to the same penalty. Each observation has one weight shared by all
+responses. The weights sum to the sample size after normalization.
+Centering and scaling use these weights. With \code{standardize.response = TRUE}
+the fit divides each centered response by its weighted root mean square.
+This family does not support offsets. \code{coef()} returns a list with one matrix
 per response, and \code{predict()} an array.
 }
 

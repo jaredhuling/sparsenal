@@ -1,6 +1,7 @@
-# Randomized splitting for models with terms. The response is divided into a
-# selection copy U and an inference copy V that is independent of U (given U,
-# for a binary response). The whole selection is repeated on U. Given U, the
+# For Gaussian responses with the correct noise level and for Poisson
+# counts, U and V are independent. For binary outcomes the logistic refit
+# conditions on U using the offset in Neufeld et al. (2025), Example 3 of
+# arXiv:2409.03069v1. Selection is repeated on U. Given U, the
 # selected structure is a fixed set of columns: one for each set of merged
 # levels, for each segment of a linear trend and for each selected column. The
 # refit of V on these columns gives ordinary normal intervals and Wald tests.

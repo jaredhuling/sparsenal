@@ -28,6 +28,7 @@
 // its certificate are then those of the constrained problem.
 
 #include "cox_loss.h"
+#include <cstdlib>
 #include "eta_solve.h"
 #include "face_solver.h"
 #include "genlasso_face_fit.h"
@@ -182,6 +183,72 @@ struct LossOnComponents {
   }
 };
 
+class GlmProfileLoss;
+
+// Each column is a constant plus its deviations from that constant.
+// Centering a working regression removes the constant. The first rows
+// merely propose a shift. Store every nonzero difference without a cutoff.
+class GlmRowIndex {
+  struct Entry { int col; double x; };
+  std::vector<std::vector<Entry>> rows;
+ public:
+  bool ready() const { return !rows.empty(); }
+  void init(const MatrixXd& X) {
+    const int n = X.rows(), p = X.cols();
+    if (p < 40 || p > 2000 || n < 4 * p || n > 500000 ||
+        std::getenv("SSNAL_NO_GLM_ROW_INDEX")) return;
+    std::vector<std::vector<Entry>> temp(n);
+    size_t count = 0;
+    for (int j = 0; j < p; ++j) {
+      const size_t start = count;
+      double shift = 0;
+      for (int i = 0; i < 5; ++i) {
+        const double x = X(i, j);
+        int votes = 0;
+        for (int h = 0; h < 5; ++h) votes += X(h, j) == x;
+        if (votes >= 3) { shift = x; break; }
+      }
+      for (int i = 0; i < n; ++i) {
+        const double d = X(i, j) - shift;
+        if (d == 0) continue;
+        if (temp[i].size() >= 12 || ++count > 2000000 || !std::isfinite(d)) return;
+        temp[i].push_back({j, d});
+      }
+      // A constant column can represent a stratum absent in a CV fold.
+      // Preserve the dense solver's choice among equivalent solutions.
+      if (count == start) return;
+    }
+    if (count <= 0.12 * n * p) rows.swap(temp);
+  }
+
+  // H = Z' V Z - (Z' v)(Z' v)' / sum(v), including all cross terms.
+  // A large cancellation in a diagonal calls for direct centering.
+  bool curvature(const VectorXd& v, int p, MatrixXd& H) const {
+    H.setZero(p, p);
+    VectorXd h = VectorXd::Zero(p);
+    for (int i = 0; i < v.size(); ++i) {
+      const auto& entries = rows[i];
+      for (const auto& a : entries) {
+        const double t = v(i) * a.x;
+        h(a.col) += t;
+        for (const auto& b : entries) {
+          if (b.col > a.col) break;
+          H(a.col, b.col) += t * b.x;
+        }
+      }
+    }
+    const double total = v.sum();
+    if (!(total > 0) || !std::isfinite(total)) return false;
+    for (int i = 0; i < p; ++i) {
+      if (h(i) * (h(i) / total) > 0.99 * H(i, i)) return false;
+      for (int j = 0; j <= i; ++j)
+        H(j, i) = H(i, j) = H(i, j) - h(i) * (h(j) / total);
+    }
+    return H.allFinite();
+  }
+};
+
+
 // Losses whose Hessian does not depend on the point (Gaussian).
 template <class Loss> constexpr auto fixed_hessian(int) -> decltype(Loss::kFixedHessian) { return Loss::kFixedHessian; }
 template <class Loss> constexpr bool fixed_hessian(long) { return false; }
@@ -210,6 +277,8 @@ class StructuredFit {
     if (grouped) G = gf_make_groups(id, w);
     fused.init(D);
     if (VectorXd e; !grouped || !overlap_rows(D, selection, e)) selection.clear();
+    if constexpr (std::is_same<Loss, GlmProfileLoss>::value)
+      if (grouped && selection.empty() && mcp == 0 && gf_face_enabled()) index.init(X);
     CoxEval ev;
     Base own = base_of(loss);
     if (!own.eval(off.head(nb), ev)) Rcpp::stop("The loss cannot be evaluated at the offset.");
@@ -270,7 +339,7 @@ class StructuredFit {
         ++P.hessians;
         curved = true;
         faces.cache.reweighted();
-        formed = false; over.reset(); graph.reset(); for (auto& s : proximal) s.reset(); for (auto& s : stable) s.reset();
+        formed = false; over.reset(); graph.reset(); indexed_graph.reset(); for (auto& s : proximal) s.reset(); for (auto& s : stable) s.reset();
         refresh = false;
       }
       VectorXd r;
@@ -286,7 +355,7 @@ class StructuredFit {
 
       VectorXd next, z1 = P.z1, z = P.z;
       bool tangent = true;              // the step minimizes a convex majorizer
-      if (!step(y, P.beta, lam, next, z1, z, tangent, P)) {
+      if (!step(y, P.beta, grad, lam, next, z1, z, tangent, P)) {
         if (fresh) break;
         refresh = true;
         continue;
@@ -505,6 +574,8 @@ class StructuredFit {
   std::unique_ptr<GfFaceSolver> graph, proximal[3];
   std::unique_ptr<GenlassoH0Cache> h0;
   MatrixXd At, XN, AAt, AtA;
+  GlmRowIndex index;
+  std::unique_ptr<GfFaceSolver> indexed_graph;
   SparseGram sparse;                    // AtA again, when it is sparse
   struct Rows {                         // (K'K + small ridge)^{-1} for rows K of D
     Sparse K;
@@ -833,7 +904,7 @@ class StructuredFit {
   }
 
   // One Newton step: the minimizer of the quadratic model with response y.
-  bool step(const VectorXd& y, const VectorXd& beta, double lam, VectorXd& next, VectorXd& z1, VectorXd& z,
+  bool step(const VectorXd& y, const VectorXd& beta, const VectorXd& grad, double lam, VectorXd& next, VectorXd& z1, VectorXd& z,
             bool& tangent, Point& P) {
     const double itol = std::min(1e-8, std::max(1e-13, accuracy));    // relative to the model
     image.resize(0);
@@ -925,6 +996,23 @@ class StructuredFit {
     if (mcp > 0 || extra.size()) {
       const VectorXd u = D * beta;
       for (int g = 0; g < G.ng; ++g) H.w(g) = slope_of(g, unit_norm(u, g), lam) / lam;
+    }
+    // The working quadratic has linear term H beta - grad. Keep the
+    // model Hessian only until the next curvature refresh. The gradient,
+    // line search and certificate always use the original dense design.
+    if constexpr (std::is_same<Loss, GlmProfileLoss>::value) {
+      if (index.ready() && !formed) {
+        if (!indexed_graph) {
+          if (index.curvature(loss.curvature_weights(), p, AtA))
+            indexed_graph.reset(new GfFaceSolver(GfFaceSolver::FromGram{}, AtA, AtA * beta - grad, D));
+        } else indexed_graph->set_response(AtA * beta - grad);
+        if (indexed_graph && indexed_graph->usable) {
+          if (beta.isZero(0.0)) indexed_graph->state = GfFaceState();
+          else indexed_graph->start(beta, z, H, eps);
+          if (indexed_graph->solve(lam, H, itol, r)) { next = r.beta; z = r.z2; return true; }
+        }
+        indexed_graph.reset();
+      }
     }
     form();
     if (!selection.empty()) {
@@ -1041,7 +1129,13 @@ Rcpp::List structured_path(const MatrixXd& X, const Loss& loss, const VectorXd& 
   std::unique_ptr<Fit> majorizer;       // the convex problem of the same D
   if (mcp > 0.0) majorizer.reset(new Fit(X, loss, off, D, N, id, uw, l1, 0.0, curvature, 10.0 * tol));
   if (majorizer) majorizer->set_directions(extra);
-  if (mcp > 0.0 && rule.devmax <= 1.0) majorizer->floor = fit.floor = 0.5 * (1.0 - rule.devmax) * rule.nulldev;
+  // For Gaussian group MCP, a small residual during an iteration need
+  // not imply saturation at a stationary point. Finish that point and
+  // include it in the usual PathStop test below. Dropping it here would
+  // cause R to repeat the entire path with deviance stopping disabled.
+  const bool gaussian_groups = fixed_hessian<Loss>(0) && id.size() && !extra.size();
+  if (mcp > 0.0 && rule.devmax <= 1.0 && !gaussian_groups)
+    majorizer->floor = fit.floor = 0.5 * (1.0 - rule.devmax) * rule.nulldev;
   MatrixXd B(p, nl), Z(m, nl);
   VectorXd kkt(nl), gap(nl), dev(nl), objective(nl), reversal(nl);
   Rcpp::IntegerVector steps(nl), hessians(nl), general(nl);

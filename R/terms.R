@@ -18,7 +18,10 @@
 #'   not selected form a union of groups).
 #' * `fuse()`: each block is a difference of coefficients, so that coefficients
 #'   become equal. With `order` greater than one the blocks are higher order
-#'   differences, as in trend filtering.
+#'   differences, as in trend filtering. For a factor, adjacent levels in
+#'   their specified order and all pairs of unordered levels give the two
+#'   constructions in Gertheiss and Tutz (2010, Sections 2.1 and 2.2).
+#'   The design determines the default weights described below.
 #' * `hierarchy()`: overlapping groups with the direct penalty. With `tree`,
 #'   every set of columns in the list is a branch, and a branch is dropped as a
 #'   whole. With `main` and `interactions`, each interaction is a block, and each
@@ -128,32 +131,33 @@
 #' The tuning parameter of term `t` is `lambda` times its multiplier `m_t`, and
 #' cross-validation chooses `lambda` only. With `multipliers = "estimated"` in
 #' [sparsenal()] or [cv.sparsenal()], the `m_t` are estimated from the data before
-#' the path is computed. They are based on a ridge regression in which the
-#' penalty of each term has the same rows `D_t` and weights as the term, and its
-#' own variance `v_t` of the coefficients. The variances maximize the restricted
-#' likelihood. A term with a larger variance obtains a smaller multiplier, and
-#' terms with a variance of zero obtain the same one. The multipliers have a
-#' geometric mean of 1 and are then multiplied by those given in the terms, so
-#' that `multiplier = 0` still gives an unpenalized term. For binomial, Poisson
-#' and Cox models the likelihood is that of a quadratic approximation at the
-#' model with the unpenalized columns only. The estimates are shown by
-#' `summary()`.
+#' the path is computed. A Gaussian working model assigns one variance
+#' component to each penalized term. For Gaussian regression the components
+#' are estimated by restricted likelihood over a bounded range. For the
+#' other supported models the calculation uses a weighted least squares
+#' approximation at the fit with just the unpenalized columns.
 #'
-#' The default is `multipliers = "fixed"`. In simulations, the estimated
-#' multipliers reduced the prediction error when most of the signal was in one
-#' factor among many other predictors, and changed it little otherwise. In
-#' several data sets the errors were similar to those with fixed multipliers or
-#' slightly larger. The two choices can be compared by the cross-validation
-#' error with the same `foldid`. The multipliers are computed once from all
-#' observations and are the same in each fold, so the cross-validation error with
-#' estimated multipliers is slightly too small. In [infer()] they are estimated
-#' again from the part of the data that is used for the selection.
+#' A separate calculation converts the estimated variances into penalty
+#' multipliers using each term's rank and the sizes of its blocks. These
+#' factors are divided by their geometric mean before multiplication by
+#' the user supplied values. A term with `multiplier = 0` remains free.
+#' See `summary()` for the estimates.
+#'
+#' The default is `multipliers = "fixed"`. With estimated multipliers, all
+#' observations contribute to their estimation before the folds are fit.
+#' Thus the cross-validation error can be optimistic. To assess prediction
+#' for the entire procedure, estimate the multipliers within each training
+#' sample of an outer validation loop. For supported models, [infer()] repeats
+#' estimation on the selection response.
 #'
 #' Estimated multipliers require at least two penalized terms without common
 #' columns, `standardize = TRUE`, and a Gaussian, binomial (logit), Poisson (log)
 #' or Cox model.
 #' @return an object of class `sparsenal_term`.
 #' @references
+#' Gertheiss, J. and Tutz, G. (2010). Sparse modeling of categorial
+#' explanatory variables. \doi{10.1214/10-AOAS355}
+#'
 #' Chiquet, J., Grandvalet, Y. and Charbonnier, C. (2012). Sparsity with
 #' sign-coherent groups of variables via the cooperative-Lasso. *The Annals of
 #' Applied Statistics*, 6(2), 795-830. \doi{10.1214/11-AOAS520}
@@ -321,6 +325,8 @@ print.sparsenal_term <- function(x, ...) {
       up <- if (term$order > 1L) as.numeric(M %*% (term$positions %||% seq_len(k))^2) else M[cbind(seq_len(nrow(M)), E[, 2L])]
       M <- Matrix::Diagonal(x = sign(up) * if (direction %in% c("increasing", "convex")) 1 else -1) %*% M
     }
+    chain <- !ref && term$order == 1L && nrow(E) == k - 1L &&
+      all(pmin(E[, 1L], E[, 2L]) == seq_len(k - 1L)) && all(abs(E[, 1L] - E[, 2L]) == 1L)
     if (ref) M <- M[, -1L, drop = FALSE]
     M <- methods::as(methods::as(M, "generalMatrix"), "TsparseMatrix")
     r <- nrow(M)
@@ -331,7 +337,7 @@ print.sparsenal_term <- function(x, ...) {
     id <- if (term$joint) rep(seq_len(r), q) else seq_len(r * q)
     return(list(i = i, j = j, v = rep(M@x, q), id = id, w = rep(if (term$joint) sqrt(q) else 1, max(id)),
                 cols = sort(unique(as.integer(all))), scaled = FALSE, M = methods::as(M, "CsparseMatrix"),
-                all = all, joint = term$joint, smooth = term$order > 1L, dir = rep(direction != "none", max(id))))
+                all = all, chain = chain, joint = term$joint, smooth = term$order > 1L, dir = rep(direction != "none", max(id))))
   }
   sets <- if (term$type == "lasso") as.list(set(term$columns)) else lapply(term$columns, set)
   j <- unlist(sets)
@@ -391,6 +397,58 @@ print.sparsenal_term <- function(x, ...) {
   W <- if (is.null(w)) count else as.numeric(rowsum(w, level))
   if (any(W <= 0)) return(NULL)
   list(cols = cols, first = first, level = level, W = W, count = count)
+}
+
+# A varying slope has one column per stratum. With adjacent differences
+# its free direction is the sum of those columns, and the regressor for
+# difference j is the sum over strata after j. When columns within each
+# slope have disjoint supports, the squared norms of these sums are
+# cumulative sums too. Project off the intercept and ALL common slopes.
+.chain_noise <- function(b, raw, w) {
+  k <- ncol(b$all); q <- nrow(b$all); n <- nrow(raw)
+  if (k < 8L || n < 4 * k || q > 16L) return(NULL)
+  parts <- vector("list", q)
+  sw <- if (is.null(w)) rep(1, n) else sqrt(w)
+  A <- matrix(sw, n, q + 1L)
+  for (l in seq_len(q)) {
+    Z <- raw[, b$all[l, ], drop = FALSE]
+    at <- which(Z != 0)
+    if (length(at) > n || !length(at)) return(NULL)
+    i <- (at - 1) %% n + 1L
+    if (anyDuplicated(i)) return(NULL)
+    j <- (at - 1) %/% n + 1L
+    # An unobserved stratum can have several optimal slopes. Keep the
+    # original projection in that case, including in training folds.
+    if (any(tabulate(j[sw[i] > 0], nbins = k) == 0L)) return(NULL)
+    x <- sw[i] * Z[at]
+    A[, l + 1L] <- 0
+    A[i, l + 1L] <- x
+    parts[[l]] <- list(i = i, j = j, x = x)
+  }
+  size <- sqrt(colSums(A^2))
+  if (any(!is.finite(size)) || min(size) <= 1e-8 * max(size)) return(NULL)
+  f <- qr(.sweep_cols(A, size, "/"))
+  if (f$rank < ncol(A) || rcond(qr.R(f), triangular = TRUE) < 1e-4) return(NULL)
+  Q <- qr.Q(f)
+  v <- matrix(0, k - 1L, q)
+  for (l in seq_len(q)) {
+    z <- parts[[l]]
+    # Partition the squared norm and the coordinates in the QR basis.
+    # Both sides of each cut give the same residual up to sign. Use the
+    # smaller side to limit cancellation near either end of the chain.
+    g <- rowsum(z$x * cbind(z$x, Q[z$i, , drop = FALSE]), z$j)
+    tab <- matrix(0, k, ncol(g))
+    tab[as.integer(rownames(g)), ] <- g
+    left <- apply(tab, 2L, cumsum)[-k, , drop = FALSE]
+    right <- apply(tab[k:1L, , drop = FALSE], 2L, cumsum)[(k - 1L):1L, , drop = FALSE]
+    use <- right[, 1L] < left[, 1L]
+    left[use, ] <- right[use, , drop = FALSE]
+    r <- left[, 1L] - rowSums(left[, -1L, drop = FALSE]^2)
+    if (any(!is.finite(r)) || any(r < 1e-5 * left[, 1L])) return(NULL)
+    v[, l] <- r / n
+  }
+  v <- if (b$joint) rowSums(v) else as.numeric(v)
+  sqrt(pmax(v, max(v) / n))
 }
 
 # Noise levels of the blocks of a fuse() term, from the centered columns X with
@@ -496,7 +554,12 @@ print.sparsenal_term <- function(x, ...) {
     idx <- if (!is.null(raw) && term$type == "fuse" && !isFALSE(term$reference))
       .terms_indicator(raw, as.integer(b$all), w_obs)
     if (!is.null(idx) && !length(copied)) indicators[[length(indicators) + 1L]] <- idx
-    noise <- if (!b$scaled && (mcp || (standardize && is.null(term$weights)))) .fuse_noise(b, X, w_obs, idx, n)
+    noise <- NULL
+    if (!b$scaled && (mcp || (standardize && is.null(term$weights)))) {
+      if (!is.null(raw) && isTRUE(b$chain) && !nzchar(Sys.getenv("SSNAL_NO_TERMS_BASIS")))
+        noise <- .chain_noise(b, raw, w_obs)
+      if (is.null(noise)) noise <- .fuse_noise(b, X, w_obs, idx, n)
+    }
     if (!is.null(noise) && !all(is.finite(noise) & noise > 0))
       stop(sprintf("%s(): the columns of the term are constant", term$type), call. = FALSE)
     wt <- term$weights %||% (if (standardize && !b$scaled) noise else b$w)

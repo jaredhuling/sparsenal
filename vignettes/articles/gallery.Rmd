@@ -13,13 +13,13 @@ Each study answers one question with one of the penalties, and gives the data, t
 
 :::: {.card .mb-4}
 ::: {.card-body}
-**[Uninsured rates by state](stratified.html)**
+**[County uninsured rates and state-specific regression slopes](stratified.html#slopes)**
 
 `r if (file.exists("figures/stratified-thumb.png")) '<img src="figures/stratified-thumb.png" alt="Figure from the study: Uninsured rates by state" class="img-fluid">'`
 
-In a regression for 3,121 U.S. counties, most states share the coefficient of each predictor. Texas and Kentucky differ from them in each of 20 random samples.
+In a regression of the county uninsured rate on the percentage of adults without a high school diploma, Texas and Tennessee have the same fitted slope and different intercepts. Kentucky has a smaller fitted slope.
 
-Penalty: slopes that differ by state, with a penalty on the differences between states.
+Use `fuse(education, by = state)` to penalize differences between slopes. [Compare the formula and matrix calls](stratified.html#interfaces) for 3,121 counties.
 :::
 ::::
 

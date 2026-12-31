@@ -520,7 +520,7 @@ The errors differ by less than 3 percent, and the direct groups have the smalles
 
 ## Trees {#trees}
 
-When predictors form a tree, the group for each node can contain the node and all of its descendants. These groups are nested. With the direct penalty, a node can be nonzero only if its parent is nonzero, so the selected nodes form a tree that begins at the root. In a regression model the groups are given by `hierarchy(tree = branches)`, where `branches` is a list with the columns of each group.
+When predictors form a tree, the group for each node can contain the node and all of its descendants. Each pair of groups is disjoint or one contains the other. When a group is set to zero, its entire subtree is removed. A nonzero descendant therefore requires a nonzero group at each ancestor. The coefficient of an ancestor can itself be zero. For the direct penalty with Euclidean group norms, the proximal update visits the groups from the leaves to the root ([Jenatton et al., 2011, Corollary 1](https://jmlr.org/papers/v12/jenatton11a.html)). In a regression model the groups are given by `hierarchy(tree = branches)`, where `branches` is a list with the columns of each group.
 
 An image is a useful illustration. A square can be divided into four smaller squares, each of these into four again, and so on down to the pixels. In the Haar wavelet basis, each square has three coefficients, which describe contrasts among its four parts. If the image is nearly constant within a square, all coefficients of the square and of the squares inside it are close to zero. A tree-structured penalty removes them together. [Jenatton et al. (2011)](https://www.jmlr.org/papers/v12/jenatton11a.html) use such penalties to denoise natural images.
 

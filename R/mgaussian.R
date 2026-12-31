@@ -4,7 +4,9 @@
 # p x K coefficient matrix, and the penalty is the sum over predictors of the
 # 2-norm of that predictor's row of B (glmnet's family = "mgaussian"):
 #
-#   (1 / 2n) ||Y - 1 a0' - X B||_F^2 + lambda sum_j w_j ||B_j.||_2 .
+#   (1 / 2n) ||Q^(1/2)(Y - 1 a0' - X B)||_F^2 + lambda sum_j w_j ||B_j.||_2 .
+# Q is diagonal with observation weights scaled to sum to n. In the
+# reference construction each weight is repeated K times.
 #
 # Two routes solve it, both on centered (and optionally scaled) X and Y:
 #  * native (default): exact block coordinate descent on the n x p design,
@@ -79,7 +81,7 @@
 
 .sparsenal_mgaussian <- function(x, y, lambda = NULL, nlambda = 100, lambda.min.ratio = NULL,
                                  standardize = TRUE, standardize.response = FALSE,
-                                 penalty = "lasso", penalty.factor = NULL, tol = 1e-6,
+                                 penalty = "lasso", penalty.factor = NULL, weights = NULL, tol = 1e-6,
                                  dfmax = NULL, pmax = NULL, fdev = NULL, devmax = NULL, call = NULL, ...) {
   if (!is.character(penalty) || length(penalty) != 1L || !penalty %in% c("lasso", "group", "sgl"))
     stop("family = 'mgaussian' supports the row-wise group lasso only (penalty = 'lasso', the default); ",
@@ -93,9 +95,9 @@
   if ("intercept" %in% names(dots))
     stop("family = 'mgaussian' always fits one intercept per response; intercept = FALSE is not ",
          "supported (sparsenal has no intercept argument for any family)", call. = FALSE)
-  bad <- intersect(names(dots), c("weights", "offset", "groups", "alpha", "group.weights", "D", "gamma", "tau"))
+  bad <- intersect(names(dots), c("offset", "groups", "alpha", "group.weights", "D", "gamma", "tau"))
   if (length(bad))
-    stop(sprintf("family = 'mgaussian' does not accept %s (observation weights and offsets are not yet supported)",
+    stop(sprintf("family = 'mgaussian' does not accept %s",
                  paste(bad, collapse = ", ")), call. = FALSE)
   v <- .mg_validate(x, y)
   x <- v$x; y <- v$y
@@ -109,21 +111,27 @@
     stop("penalty.factor must be finite for family = 'mgaussian'", call. = FALSE)
   # glmnet convention: rescaled to sum to p, as for the other penalties.
   pf <- .resolve_penalty_factor(penalty.factor, p) %||% rep(1, p)
-  if (!is.null(lambda) && (!is.numeric(lambda) || any(!is.finite(lambda)) || any(lambda < 0)))
+  if (!is.null(lambda) && (!is.numeric(lambda) || !length(lambda) || any(!is.finite(lambda)) || any(lambda < 0)))
     stop("lambda must be finite nonnegative values", call. = FALSE)
 
-  # Intercepts: centre every column; the standardized coordinates have unit
-  # population variance (1/n), as glmnet.
-  xbar <- colMeans(x); ybar <- colMeans(y)
-  xc <- sweep(x, 2L, xbar, "-")
-  sx <- if (standardize) sqrt(colMeans(xc^2)) else rep(1, p)
-  const <- sx <= 0 | !is.finite(sx)
-  sx[const] <- 1
-  xs <- sweep(xc, 2L, sx, "/")
-  yc <- sweep(y, 2L, ybar, "-")
-  sy <- if (standardize.response) sqrt(colMeans(yc^2)) else rep(1, K)
-  if (any(sy <= 0)) stop("standardize.response = TRUE requires every response column to vary", call. = FALSE)
-  ys <- sweep(yc, 2L, sy, "/")
+  # With Q = diag(n * weights / sum(weights)), the native solver takes
+  # sqrt(Q) times the centered columns. The reference solver fits its own
+  # intercept, so give it Q as observation weights to preserve centering.
+  weights <- .validate_observation_args(weights, NULL, n)$weights
+  rw <- NULL
+  if (!is.null(weights)) {
+    rw <- weights / max(weights)
+    rw <- rw * (n / sum(rw))
+  }
+  xst <- if (native) .gaussian_standardize(x, numeric(n), standardize, rw) else
+    standardize_inputs(x, numeric(n), standardize, rw)
+  xs <- xst$Xs; xbar <- xst$center; sx <- xst$scale
+  yst <- standardize_inputs(y, numeric(n), FALSE, rw)
+  ybar <- yst$center; yc <- yst$Xs
+  wy <- if (is.null(rw)) yc else sqrt(rw) * yc
+  sy <- if (standardize.response) sqrt(colMeans(wy^2)) else rep(1, K)
+  if (any(!is.finite(sy) | sy <= 0)) stop("standardize.response = TRUE requires every response column to vary", call. = FALSE)
+  ys <- sweep(if (native) wy else yc, 2L, sy, "/")
 
   if (native) {
     # Native exact block coordinate descent on the n x p design; the
@@ -137,14 +145,23 @@
     if (is.null(pmax) || !auto) pmax <- p
     # sparsenal.mgaussian_cov_mode is an internal A/B and test switch for the
     # update mode: 0 residual, 1 covariance, -1 (default) automatic.
+    .validate_path_controls(NULL, nlambda, ratio, tol, NULL, fdev, devmax)
     res <- mgaussian_bcd_path_cpp(xs, ys, lam_in, as.integer(nlambda), ratio, pf, tol,
                                   100000L, fdev, devmax, as.integer(dfmax), as.integer(pmax),
                                   as.integer(getOption("sparsenal.mgaussian_cov_mode", -1L)))
     lam <- res$lambda
-    Bs <- res$beta
     L <- length(lam)
+    # Check the reported diagnostics at the returned point. A free
+    # predictor or zero lambda requires dual equalities, so the scaled
+    # residual certificate is unavailable in those cases.
+    check_gap <- all(pf > 0) & lam > 0
+    converged <- is.finite(res$kkt) & res$kkt <= tol
+    certified <- converged & is.finite(res$objective) &
+      (!check_gap | (is.finite(res$gap) & res$gap <= tol))
+    res$gap[!check_gap] <- NA_real_
+    Bs <- res$beta
     engine <- list(npasses = res$npasses, kkt = res$kkt, gap = res$gap,
-                   certified = as.logical(res$converged), converged = as.logical(res$converged),
+                   certified = certified, converged = converged,
                    objective = res$objective, tol = tol)
     rssk <- res$rss_by_response
     route <- "native-bcd"
@@ -161,6 +178,7 @@
   args <- c(list(x = Z, y = as.numeric(t(ys)), family = "gaussian", penalty = "group",
                  groups = rep(seq_len(p), each = K), group.weights = pf,
                  standardize = FALSE, tol = tol),
+            if (!is.null(rw)) list(weights = rep(rw, each = K)),
             if (is.null(lambda)) list(nlambda = nlambda, lambda.min.ratio = lambda.min.ratio)
             else list(lambda = sort(as.numeric(lambda), decreasing = TRUE) / K),
             if (!is.null(dfmax)) list(dfmax = as.integer(dfmax) * K),
@@ -187,11 +205,14 @@
   names(beta) <- ynames
   dimnames(a0) <- list(ynames, NULL)
   df <- as.integer(vapply(seq_len(L), function(l) sum(rowSums(Bo[, , l, drop = FALSE]^2) > 0), numeric(1)))
-  nulldev <- sum(yc^2)
+  nulldev <- sum(wy^2)
   dev <- if (route == "native-bcd") as.numeric(rssk %*% sy^2) else   # exact, from the solver
-    vapply(seq_len(L), function(l) sum((yc - xc %*% matrix(Bo[, , l], p, K))^2), numeric(1))
+    vapply(seq_len(L), function(l) {
+      r <- yc - xs %*% (sx * matrix(Bo[, , l], p, K))
+      sum((rw %||% 1) * r^2)
+    }, numeric(1))
   structure(list(a0 = a0, beta = beta, lambda = lam, df = df, dim = c(p = p, K = K),
-                 dev.ratio = 1 - dev / nulldev, nulldev = nulldev, n = n,
+                 dev.ratio = 1 - dev / nulldev, nulldev = nulldev, n = n, weights = weights,
                  npasses = engine$npasses, kkt = engine$kkt, gap = engine$gap,
                  certified = engine$certified, converged = engine$converged,
                  objective = engine$objective, route = route,
@@ -356,41 +377,61 @@ plot.sparsenal_mgaussian <- function(x, type.coef = c("2norm", "coef"), ...) {
 # path.
 .cv_mgaussian <- function(x, y, lambda = NULL, nfolds = 10, foldid = NULL,
                           type.measure = "default", nlambda = 100, lambda.min.ratio = NULL,
-                          call = NULL, ...) {
+                          weights = NULL, call = NULL, ...) {
   type.measure <- match.arg(type.measure, c("default", "mse", "deviance", "mae"))
   measure <- if (type.measure == "mae") "mae" else "mse"
   v <- .mg_validate(x, y)
   x <- v$x; y <- v$y
-  n <- nrow(x); K <- ncol(y)
-  full <- .sparsenal_mgaussian(x, y, lambda = lambda, nlambda = nlambda,
+  n <- nrow(x)
+  full <- .sparsenal_mgaussian(x, y, lambda = lambda, nlambda = nlambda, weights = weights,
                                lambda.min.ratio = lambda.min.ratio, call = call, ...)
   lam <- full$lambda
+  weights <- full$weights
+  mass <- if (is.null(weights)) rep(1, n) else weights / max(weights)
   if (is.null(foldid)) {
-    if (!is.numeric(nfolds) || length(nfolds) != 1L || nfolds < 3 || nfolds > n)
+    if (!is.numeric(nfolds) || length(nfolds) != 1L || !is.finite(nfolds) ||
+        nfolds != floor(nfolds) || nfolds < 3 || nfolds > n)
       stop("nfolds must be between 3 and the number of observations", call. = FALSE)
-    foldid <- sample(rep(seq_len(nfolds), length.out = n))
+    if (sum(mass > 0) < nfolds)
+      stop("each fold needs positive total weight", call. = FALSE)
+    foldid <- integer(n)
+    foldid[mass > 0] <- sample(rep(seq_len(nfolds), length.out = sum(mass > 0)))
+    foldid[mass == 0] <- rep_len(seq_len(nfolds), sum(mass == 0))
   } else {
     if (length(foldid) != n) stop("foldid must have one entry per observation", call. = FALSE)
+    if (anyNA(foldid)) stop("foldid must not contain missing values", call. = FALSE)
     foldid <- as.integer(factor(foldid))
     nfolds <- max(foldid)
     if (nfolds < 3L) stop("foldid must define at least three folds", call. = FALSE)
   }
   L <- length(lam)
-  fm <- matrix(NA_real_, nfolds, L); fw <- numeric(nfolds)
+  fm <- matrix(NA_real_, nfolds, L)
+  fw <- as.numeric(rowsum(mass, foldid))
+  if (any(fw <= 0)) stop("each fold needs positive total weight", call. = FALSE)
+  passed <- matrix(FALSE, L, nfolds)
+  paths <- vector("list", nfolds)
   for (f in seq_len(nfolds)) {
     te <- which(foldid == f)
     if (!length(te) || length(te) == n) stop("every fold must be a proper nonempty subset", call. = FALSE)
-    fit <- .sparsenal_mgaussian(x[-te, , drop = FALSE], y[-te, , drop = FALSE], lambda = lam, ...)
+    fit <- .sparsenal_mgaussian(x[-te, , drop = FALSE], y[-te, , drop = FALSE], lambda = lam,
+                               weights = weights[-te], ...)
+    if (length(fit$lambda) != L || any(abs(fit$lambda - lam) > 8 * .Machine$double.eps * abs(lam)))
+      stop("incomplete multi-response fold path", call. = FALSE)
+    passed[, f] <- fit$certified
+    paths[[f]] <- .family_driver_diagnostics(fit)
     pr <- predict(fit, x[te, , drop = FALSE], s = lam)
     if (length(dim(pr)) == 2L) pr <- array(pr, c(dim(pr), 1L))
     for (l in seq_len(L)) {
       e <- y[te, , drop = FALSE] - pr[, , l]
-      fm[f, l] <- mean(rowSums(if (measure == "mae") abs(e) else e^2))
+      loss <- rowSums(if (measure == "mae") abs(e) else e^2)
+      fm[f, l] <- stats::weighted.mean(loss, mass[te])
     }
-    fw[f] <- length(te)
   }
   cvm <- colSums(fm * fw) / sum(fw)
   cvsd <- sqrt(colSums(sweep(sweep(fm, 2L, cvm, "-")^2, 1L, fw, "*")) / sum(fw) / (nfolds - 1))
+  eligible <- full$certified & apply(passed, 1L, all) & is.finite(cvm) & is.finite(cvsd)
+  if (!any(eligible)) stop("no lambda certified on the full data and every training fold", call. = FALSE)
+  cvm[!eligible] <- cvsd[!eligible] <- NA_real_
   imin <- which.min(cvm)
   within <- which(cvm <= cvm[imin] + cvsd[imin])
   i1se <- within[which.max(lam[within])]
@@ -400,6 +441,7 @@ plot.sparsenal_mgaussian <- function(x, type.coef = c("2norm", "coef"), ...) {
                  name = if (measure == "mae") "Mean absolute error summed over responses"
                         else "Mean squared error summed over responses",
                  type.measure = measure, method = "exact", foldid = foldid,
+                 eligible = eligible, fold_diagnostics = list(certified = passed, paths = paths),
                  sparsenal.fit = full, call = call),
             class = c("cv.sparsenal_mgaussian", "cv.sparsenal"))
 }

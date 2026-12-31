@@ -14,7 +14,7 @@ many <- read_results("penalties", "many")
 minima <- read_results("penalties", "minima")
 ```
 
-This article compares the lasso, the minimax concave penalty (MCP; Zhang, 2010) and TWIN (Dai and Huling, 2018) in simulated regressions with 200 predictors, of which 12 have nonzero coefficients. We consider five correlation patterns and sample sizes from 100 to 3,200, and we compare prediction error, true positives and false positives. The main results are as follows.
+We compare the [lasso](https://doi.org/10.1111/j.2517-6161.1996.tb02080.x), the minimax concave penalty ([MCP](https://doi.org/10.1214/09-AOS729)) and [TWIN-b](https://arxiv.org/abs/1806.01936v1) in simulated regressions with 200 predictors, of which 12 have nonzero coefficients. We consider five correlation patterns and sample sizes from 100 to 3,200, and we compare prediction error, true positives and false positives. The results describe the solutions reached on the fitted paths. For the nonconvex penalties, the optimality checks do not establish that these solutions are global minima.
 
 ```{r main-numbers, include=FALSE}
 f <- study$fits; at <- function(m, t) f[f$method == m & f$tuning == t, ]

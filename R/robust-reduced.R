@@ -39,6 +39,47 @@
   as.matrix(Matrix::crossprod(D, backsolve(R, backsolve(R, diag(m), transpose = TRUE))))
 }
 
+# For (D b)_j = b_{j+1} - b_j, B = D' (D D')^{-1} maps differences
+# to the unique coefficients with mean zero. Thus B v is the centered
+# cumulative sum starting at zero, and (B' g)_j = sum_{i<=j} (mean(g) - g_i).
+# A leading zero column of D leaves the intercept in the null space.
+.robust_chain_map <- function(D) {
+  m <- nrow(D)
+  p <- m + 1L
+  offset <- ncol(D) - p
+  if (m < 1L || !(offset %in% 0:1) || !inherits(D, "dgCMatrix")) return(NULL)
+  j <- seq_len(m)
+  if (!identical(diff(D@p), c(integer(offset), 1L, rep(2L, m - 1L), 1L)) ||
+      !identical(D@i, rep(j - 1L, each = 2L)) ||
+      !identical(D@x, rep(c(-1, 1), m))) return(NULL)
+  cols <- offset + seq_len(p)
+  beta <- function(v) {
+    b <- c(0, cumsum(v))
+    c(numeric(offset), b - mean(b))
+  }
+  dual <- function(g) {
+    v <- g[cols] - g[cols[1L]]
+    -cumsum(v - mean(v))[j]
+  }
+  design <- function(X, N) {
+    # Apply B' to each row. Subtract a common value before centering to
+    # retain accuracy when the predictors have a large common offset.
+    X <- as.matrix(X)
+    ref <- X[, cols[1L]]
+    avg <- rowMeans(X[, cols, drop = FALSE] - ref)
+    out <- matrix(0, nrow(X), m + ncol(N))
+    total <- numeric(nrow(X))
+    for (k in j) {
+      total <- total + (avg - (X[, offset + k] - ref))
+      out[, k] <- total
+    }
+    out[, m + seq_len(ncol(N))] <- X %*% N
+    out
+  }
+  list(beta = beta, dual = dual, design = design)
+}
+
+
 # Change of variables for a D of full row rank m (one-dimensional fusion and
 # trend filtering, for example). With B = D'(DD')^{-1} and N a basis of
 # null(D), theta = B a + N c is one-to-one, D theta = a, and the penalty on
@@ -50,10 +91,11 @@
   if (!is.environment(lazy)) return(NULL)
   if (!is.null(lazy$reduced_map)) return(if (is.list(lazy$reduced_map)) lazy$reduced_map else NULL)
   D <- aug$DF; m <- nrow(D); p <- ncol(D); map <- FALSE
-  B <- .robust_right_inverse(D)
-  if (!is.null(B)) {
+  chain <- if (p <= 2001L) .robust_chain_map(D)
+  B <- if (is.null(chain)) .robust_right_inverse(D)
+  if (!is.null(chain) || !is.null(B)) {
     N <- if (m < p) .sparse_null_basis(D) else matrix(0, p, 0L)
-    if (!is.null(N) && ncol(N) == p - m) map <- list(B = B, N = as.matrix(N))
+    if (!is.null(N) && ncol(N) == p - m) map <- list(B = B, N = as.matrix(N), chain = chain)
   }
   lazy$reduced_map <- map
   if (is.list(map)) map else NULL
@@ -66,7 +108,8 @@
     return(.robust_separable_dual(aug$X, aug$DF, y, beta, weights, delta))
   r <- y - .robust_xb(aug$X, beta)
   g <- .robust_xs(aug$X, as.numeric(weights) * pmax(-delta, pmin(delta, r)))
-  as.numeric(crossprod(.robust_reduced_map(aug)$B, g))
+  map <- .robust_reduced_map(aug)
+  if (!is.null(map$chain)) map$chain$dual(g) else as.numeric(crossprod(map$B, g))
 }
 
 # Dense rows of the design with positive weights, scaled by the square roots
@@ -77,7 +120,8 @@
   X <- .robust_keep_rows(aug$X, aug$keep)
   selection <- !is.null(.robust_selection_D(aug$DF))
   X <- if (!selection) {
-    map <- .robust_reduced_map(aug); as.matrix(X %*% cbind(map$B, map$N))
+    map <- .robust_reduced_map(aug)
+    if (!is.null(map$chain)) map$chain$design(X, map$N) else as.matrix(X %*% cbind(map$B, map$N))
   } else as.matrix(X)
   if (any(sw != 1)) X <- X * sw else if (selection && all(aug$keep) &&
     !is.null(.robust_memo$path) && identical(aug$X, .robust_memo$path$X)) .robust_memo$path$dense <- X
@@ -106,13 +150,14 @@
   theta0 <- if (!is.null(start) && length(start) >= p && all(is.finite(start[seq_len(p)])))
     as.numeric(start[seq_len(p)]) else c(if (intercept) stats::median(y[aug$keep]), numeric(p - intercept))
   if (!is.null(map)) {
+    apply_B <- if (!is.null(map$chain)) map$chain$beta else function(v) as.numeric(map$B %*% v)
     a0 <- as.numeric(aug$DF %*% theta0)
-    theta0 <- c(a0, if (length(free)) qr.coef(qr(map$N), theta0 - as.numeric(map$B %*% a0)))
+    theta0 <- c(a0, if (length(free)) qr.coef(qr(map$N), theta0 - apply_B(a0)))
   }
   list(X = X, y = yk, delta = delta * sw, gid = as.integer(gid - 1L), q = c(q, numeric(length(free))), start = theta0,
     size = .subset2(aug, "lazy")$reduced_size %||% sqrt(mean(X^2)),
     beta = function(theta) if (is.null(map)) theta else
-      as.numeric(map$B %*% theta[sel]) + if (length(free)) as.numeric(map$N %*% theta[free]) else 0)
+      apply_B(theta[sel]) + if (length(free)) as.numeric(map$N %*% theta[free]) else 0)
 }
 
 # beta and the outliers of the rows with positive weights.

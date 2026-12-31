@@ -141,6 +141,16 @@
 #' for the group fused lasso with a Gaussian response. [sparsenal_capabilities()]
 #' lists the combinations.
 #' @references
+#' Yuan, M. and Lin, Y. (2006). Model selection and estimation in regression
+#' with grouped variables. \doi{10.1111/j.1467-9868.2005.00532.x}
+#'
+#' Simon, N., Friedman, J., Hastie, T. and Tibshirani, R. (2013).
+#' A sparse-group lasso. \doi{10.1080/10618600.2012.681250}
+#'
+#' Breheny, P. and Huang, J. Group descent algorithms for nonconvex
+#' penalized linear and logistic regression models with grouped predictors.
+#' \url{https://arxiv.org/abs/1209.2160v2}
+#'
 #' Jacob, L., Obozinski, G. and Vert, J.-P. (2009). Group lasso with overlap and
 #' graph lasso. *Proceedings of the 26th International Conference on Machine
 #' Learning*, 433-440.
@@ -201,9 +211,12 @@ NULL
 #' For `family = "mgaussian"`, `y` is a matrix with one column per response. The
 #' penalty is the sum over the predictors of the norm of their coefficients for all
 #' responses, so a predictor is selected for all responses or for none. The
-#' objective is that of \pkg{glmnet}. Only `penalty = "lasso"` is available, without
-#' `weights` and `offset`. With `standardize.response = TRUE` each response is
-#' divided by its standard deviation first. `coef()` returns a list with one matrix
+#' objective is that of \pkg{glmnet}. The names `"lasso"`, `"group"` and `"sgl"`
+#' refer to the same penalty. Each observation has one weight shared by all
+#' responses. The weights sum to the sample size after normalization.
+#' Centering and scaling use these weights. With `standardize.response = TRUE`
+#' the fit divides each centered response by its weighted root mean square.
+#' This family does not support offsets. `coef()` returns a list with one matrix
 #' per response, and `predict()` an array.
 #'
 #' @section Negative binomial with estimated dispersion:
@@ -336,6 +349,14 @@ NULL
 #' * `theta`: a number in (0, 1), or `NULL` (default) to estimate it under a
 #'   `Beta(2, 2)` prior. The values are returned as `fit$theta`.
 #' @references
+#' Zhang, C. H. (2010). Nearly unbiased variable selection under minimax
+#' concave penalty. \doi{10.1214/09-AOS729}
+#'
+#' Dai, X. and Huling, J. D. (2018). Selection and estimation optimality in
+#' high dimensions with the TWIN penalty. \url{https://arxiv.org/abs/1806.01936}
+#' The scalar threshold calculations draw on J. D. Huling's `twin` package.
+#' See `system.file("twin-attribution.txt", package = "sparsenal")`.
+#'
 #' Rockova, V. and George, E. I. (2018). The spike-and-slab LASSO. *Journal of the
 #' American Statistical Association*, 113(521), 431-444.
 #' \doi{10.1080/01621459.2016.1260469}

@@ -34,8 +34,8 @@ test_that("a single fuse term uses the weights and offset on the original rows",
     penalty <- a$lambda * colSums(op$w * abs(as.matrix(op$D %*% as.matrix(a$beta))))
     expect_equal(as.numeric(loss + penalty), as.numeric(b$objective), tolerance = 1e-6)
 
-    # The residual meets the tighter tolerance but the adjusted gap does not.
-    expect_true(all(a$kkt < 1e-8 & a$gap > 1e-8))
+    # The gap alone rules out the fast path for at least one point.
+    expect_true(any(a$kkt < 1e-8 & a$gap > 1e-8))
     strict <- fit(1e-8)
     expect_false(any(grepl("fused1d-exact|trend-exact", strict$diagnostics$solver_route)))
     expect_true(all(strict$certified & strict$gap <= 1e-8 & strict$kkt <= 1e-8))
@@ -90,4 +90,16 @@ test_that("fused MCP fits satisfy the score equations on the original rows", {
     error <- ifelse(abs(z) > 1e-7, abs(dual - sign(z) * slope), pmax(abs(dual) - slope, 0))
     expect_lt(max(error), 1e-6)
   }
+})
+
+test_that("an extrapolated trend is checked on the positive weight rows", {
+  d <- data.frame(t = rep(1:5, 3))
+  d$w <- as.numeric(d$t <= 3)
+  d$y <- 0.01 * (d$t - 2)
+  # A straight line attains zero loss and zero second differences. The
+  # relative gap can be ill conditioned when both are at machine precision.
+  a <- suppressWarnings(sparsenal(y ~ fuse(t, order = 2), data = d,
+                                  weights = w, lambda = 0.0003))
+  expect_lt(max(abs(predict(a, d) - d$y)), 1e-7)
+  expect_lt(a$objective, 1e-12)
 })

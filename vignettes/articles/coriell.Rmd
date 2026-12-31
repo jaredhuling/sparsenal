@@ -57,7 +57,7 @@ The strain has a gain on chromosome 10 and a loss on chromosome 11, and the fuse
 
 Let $y_i$ be the log ratio at location $i$, in the order along the genome. Values far from those of all neighboring locations are first moved toward them by the function `smooth.CNA()` of the package DNAcopy, for all methods in this article. We minimize
 $$\frac12\sum_i (y_i-\beta_i)^2 + \lambda\sum_{i}\lvert\beta_{i+1}-\beta_i\rvert ,$$
-where the second sum is over neighboring locations on the same chromosome. The absolute value sets most of the differences to zero, so that $\beta$ is constant within regions. A matrix $D$ with one row for each difference defines the penalty, and leaving out the rows between chromosomes separates them.
+where the second sum is over neighboring locations on the same chromosome. [Tibshirani and Wang (2008)](https://doi.org/10.1093/biostatistics/kxm013) used the fused lasso for copy number data. Here we penalize the jumps alone and leave the level of each chromosome free. The absolute value sets most of the differences to zero, so that $\beta$ is constant within regions. A matrix $D$ with one row for each difference defines the penalty, and leaving out the rows between chromosomes separates them.
 
 ```{r fit, eval=FALSE}
 # y: log ratios of one strain; chromosome: chromosome of each location, both in genome order
