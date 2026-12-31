@@ -132,3 +132,4 @@ SPARSENAL_HEADERS = \
 $(OBJECTS): $(SPARSENAL_HEADERS)
 
 ssnal_groupfused.o: groupfused_nested.h groupfused_partition.h
+utilities.o: trend_level.h

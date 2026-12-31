@@ -39,6 +39,7 @@ class Solver {
          const std::vector<int>& gid, const VectorXd& mu)
     : X_(X), G_(G), y_(y), delta_(delta), D_(D), mu_(mu), n_(X.rows()), p_(X.cols()), m_(D.rows()) {
     members_.resize(mu.size()); for (int j = 0; j < m_; ++j) members_[gid[j]].push_back(j);
+    scalar_ = std::all_of(members_.begin(), members_.end(), [](const std::vector<int>& g) { return g.size() == 1; });
     H_ = MatrixXd::Zero(p_, p_);
   }
 
@@ -50,6 +51,8 @@ class Solver {
     R.b = b; R.z = z; R.kkt = kkt(b, z);
     const double mumax = mu_.maxCoeff();
     for (int k = 0; k < max_outer && R.kkt > tol; ++k) {
+      // A change of any proximal parameter invalidates the reference.
+      factor_.resize(0, 0);
       R.outer = k + 1; bn = b; rn = y_ - X_ * bn; w = D_ * bn; double low = R_PosInf; int flat = 0;
       for (int it = 0; it < max_inner; ++it) {
         if (it == 0) state(rn, w, o, z, so, sz, on, un, zn);
@@ -114,23 +117,89 @@ class Solver {
     for (int j = 0; j < p_; ++j) { const double* c = X_.col(j).data(); for (size_t i = 0; i < rows.size(); ++i) B(j, i) = c[rows[i]]; }
     sparsenal::add_gram(H_, B, sign);
   }
+  // K = L L' + A' diag(signs) A on changing a few inliers or
+  // scalar contrasts. Keep the reference factor fixed until a fresh
+  // factorization. Recompute the changes relative to that reference.
+  bool corrected(const MatrixXd& K, const VectorXd& grad, const std::vector<int>& S,
+                 const std::vector<int>& J, double w1, double sz, VectorXd& d) const {
+    if (factor_.rows() != p_) return false;
+    std::vector<int> plus, minus, join, leave;
+    auto changes = [](const std::vector<int>& a, const std::vector<int>& b, std::vector<int>& out) {
+      std::set_difference(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(out));
+    };
+    changes(S, inliers_, plus);
+    changes(inliers_, S, minus);
+    changes(J, edges_, join);
+    changes(edges_, J, leave);
+    const int rank = plus.size() + minus.size() + join.size() + leave.size();
+    if (rank > 8) return false;
+    const auto L = factor_.triangularView<Eigen::Lower>();
+    d = -grad;
+    L.solveInPlace(d);
+    if (rank) {
+      MatrixXd V = MatrixXd::Zero(p_, rank);
+      VectorXd signs(rank);
+      int k = 0;
+      auto observations = [&](const std::vector<int>& indices, double sign) {
+        for (int i : indices) {
+          V.col(k) = std::sqrt(w1) * X_.row(i).transpose();
+          signs(k++) = sign;
+        }
+      };
+      auto contrasts = [&](const std::vector<int>& indices, double sign) {
+        for (int j : indices) {
+          for (RowMat::InnerIterator it(D_, j); it; ++it)
+            V(it.col(), k) = std::sqrt(sz) * it.value();
+          signs(k++) = sign;
+        }
+      };
+      observations(plus, 1);
+      observations(minus, -1);
+      contrasts(join, 1);
+      contrasts(leave, -1);
+      L.solveInPlace(V);
+      MatrixXd small = V.transpose() * V;
+      small.diagonal() += signs;
+      Eigen::LDLT<MatrixXd> F(small);
+      if (F.info() != Eigen::Success) return false;
+      const VectorXd y = F.solve(V.transpose() * d);
+      d.noalias() -= V * y;
+    }
+    L.transpose().solveInPlace(d);
+    if (!d.allFinite() || !(grad.dot(d) < 0)) return false;
+    const VectorXd residual = K.selfadjointView<Eigen::Lower>() * d + grad;
+    return residual.allFinite() && residual.cwiseAbs().maxCoeff() <= 1e-10 * (1 + grad.cwiseAbs().maxCoeff());
+  }
+
   bool newton(const VectorXd& grad, const VectorXd& on, const VectorXd& w, const VectorXd& z0, double sb, double so, double sz, VectorXd& d) {
     std::vector<int> S; for (int i = 0; i < n_; ++i) if (on(i) == 0) S.push_back(i);
     inlier_gram(S);
     MatrixXd K(p_, p_); const double w0 = 1 / (1 + so), w1 = so / (1 + so);
     for (int j = 0; j < p_; ++j) K.col(j).tail(p_ - j) = w0 * G_.col(j).tail(p_ - j) + w1 * H_.col(j).tail(p_ - j);
     K.diagonal().array() += 1 / sb;
+    std::vector<int> J;
     for (size_t k = 0; k < members_.size(); ++k) { const auto& m = members_[k]; if (mu_(k) == 0) continue;
       double s = 0; for (int j : m) { const double v = z0(j) + sz * w(j); s += v * v; } s = std::sqrt(s);
       const bool zero = s <= mu_(k); if (!zero && m.size() == 1) continue;
+      if (scalar_) J.push_back(m.front());
       const double c = zero ? sz : sz * mu_(k) / s;
       for (int j : m) outer(K, j, c);
       if (!zero) { VectorXd q = VectorXd::Zero(p_); std::vector<int> nz;
         for (int j : m) for (RowMat::InnerIterator it(D_, j); it; ++it) { q(it.col()) += it.value() * (z0(j) + sz * w(j)) / s; nz.push_back(it.col()); }
         std::sort(nz.begin(), nz.end()); nz.erase(std::unique(nz.begin(), nz.end()), nz.end());
         for (int a : nz) for (int e : nz) if (e >= a) K(e, a) -= c * q(a) * q(e); } }
+    if (scalar_) {
+      std::sort(J.begin(), J.end());
+      if (corrected(K, grad, S, J, w1, sz, d)) return true;
+    }
     Eigen::LLT<Eigen::Ref<MatrixXd>, Eigen::Lower> F(K); if (F.info() != Eigen::Success) return false;
-    d = -F.solve(grad); return d.allFinite();
+    d = -F.solve(grad);
+    if (scalar_) {
+      factor_.swap(K);
+      inliers_.swap(S);
+      edges_.swap(J);
+    }
+    return d.allFinite();
   }
   void outer(MatrixXd& K, int row, double c) const {
     for (RowMat::InnerIterator a(D_, row); a; ++a) for (RowMat::InnerIterator e(D_, row); e; ++e) if (e.col() >= a.col()) K(e.col(), a.col()) += c * a.value() * e.value();
@@ -150,6 +219,9 @@ class Solver {
     return a;
   }
 
+  MatrixXd factor_;
+  std::vector<int> inliers_, edges_;
+  bool scalar_ = false;
   const ConstMap& X_; const ConstMap& G_; const VectorXd& y_; const VectorXd& delta_; const RowMat& D_; const VectorXd& mu_;
   int n_, p_, m_; std::vector<std::vector<int>> members_; std::vector<int> rows_; MatrixXd H_; int updates_ = 0;
 };

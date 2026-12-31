@@ -116,3 +116,18 @@ test_that("nonconvex fits with the Newton steps are certified in fewer stages", 
     expect_lte(fit$nonconvex$stationarity, 1e-6)
   }
 })
+
+test_that("weighted Huber grid paths agree under row permutations and sign changes", {
+  args <- .analysis_case("genlasso", 64L, 9L, 20261231, weighted = TRUE)
+  args$x <- args$x * .45 + args$x[, 1L]
+  args$delta <- 1.2
+  args$lambda <- c(24, 12, 6, 3)
+  run <- function(a) do.call(fit_robust, exported_args(a, robust = TRUE))
+  a <- run(args)
+  args$D <- -args$D[rev(seq_len(nrow(args$D))), , drop = FALSE]
+  b <- run(args)
+  expect_true(all(a$status == "validated_numerically"))
+  expect_true(all(b$status == "validated_numerically"))
+  expect_equal(a$objective, b$objective, tolerance = 1e-6)
+  expect_equal(predict(a, args$x), predict(b, args$x), tolerance = 1e-5)
+})

@@ -640,19 +640,20 @@
   head_cache <- new.env(parent = emptyenv()); head_cache$N <- N
   # With D of full row rank, D'z = g has at most one solution, z = B'g, and the
   # dual norm is a maximum over its rows or groups.
-  B <- if (identity || startsWith(Sys.getenv("SSNAL_ROBUST_REDUCED", ""), "0")) NULL else
-    .robust_right_inverse(Dp)
+  reduce <- !identity && !startsWith(Sys.getenv("SSNAL_ROBUST_REDUCED", ""), "0")
+  chain <- if (reduce && ncol(Dp) <= 2001L) .robust_chain_map(Dp)
+  B <- if (reduce && is.null(chain)) .robust_right_inverse(Dp)
+  full_rank <- !is.null(chain) || !is.null(B)
   # Differences over the edges of a graph: the dual norm is a maximum over cuts,
   # computed exactly by maximum flows (src/utilities.cpp).
-  graph <- if (is.null(B) && !identity && is.null(group_spec) &&
-    !startsWith(Sys.getenv("SSNAL_ROBUST_REDUCED", ""), "0")) .graph_incidence(.robust_as_csc(Dp))
+  graph <- if (reduce && !full_rank && is.null(group_spec)) .graph_incidence(.robust_as_csc(Dp))
   dual <- function(g) {
     if (!is.null(graph)) {
       v <- graph_head_lambda_max_cpp(graph$from, graph$to, graph$w, g)
       if (is.finite(v)) return(v)
     }
-    if (!is.null(B)) {
-      z <- as.numeric(crossprod(B, g))
+    if (full_rank) {
+      z <- if (!is.null(chain)) chain$dual(g) else as.numeric(crossprod(B, g))
       if (is.null(group_spec)) max(abs(z)) else
         max(sqrt(rowsum(z^2, ids)[, 1L]) / w[ugroups])
     } else if (is.null(group_spec)) {
@@ -672,7 +673,7 @@
   # on the dual norm show which draws cannot be among them (their entries stay
   # at zero), and the others are computed as before.
   todo <- seq_len(draws)
-  comp <- if (is.null(B) && !identity && !startsWith(Sys.getenv("SSNAL_ROBUST_REDUCED", ""), "0"))
+  comp <- if (reduce && !full_rank)
     .robust_incidence_components(Dp, seq_len(nrow(Dp)))
   if (!is.null(comp)) {
     top <- draws - floor(0.9 * (draws - 1))

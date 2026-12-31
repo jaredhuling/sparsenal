@@ -65,3 +65,14 @@ test_that("the LAD pilot handles groups and a rank-deficient D", {
   expect_identical(f$scale_contract$scale_pilot, "lad")
   expect_true(is.finite(f$scale_contract$scale) && f$scale_contract$scale > 0)
 })
+
+test_that("the scale pilot level is invariant to reversal of chain contrasts", {
+  x <- .robust_lad_case(n = 90, p = 32, seed = 20261230)$x
+  D <- fusion_matrix_1d(ncol(x))
+  id <- ceiling(seq_len(nrow(D)) / 3)
+  groups <- list(id = id, group.weights = sqrt(tabulate(id)))
+  for (group in list(NULL, groups)) for (intercept in c(FALSE, TRUE)) {
+    level <- function(A) .robust_lad_pivotal_level(x, A, intercept, group, 20261230, draws = 40L)
+    expect_equal(level(D), level(-D), tolerance = 1e-9)
+  }
+})

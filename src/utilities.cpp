@@ -6,6 +6,7 @@
 #include "ssnal_engine_groupfused.h"
 #include "fused1d_exact.h"
 #include "trend_exact.h"
+#include "trend_level.h"
 #include "trend_order_exact.h"
 #include "graph_exact.h"
 #include "graph_flow.h"
@@ -354,7 +355,7 @@ using namespace Rcpp;
 
 // Exact Gaussian 1-D fused lasso path (inst/include/fused1d_exact.h), with the
 // return shape of ssnal_genlasso_path_cpp. `recognized` is FALSE, and nothing
-// is solved, when D has none of the forms below or when gamma > 0 with unequal
+// is solved, when D has none of the forms below or for a graph with gamma > 0 and unequal
 // observation weights; the caller then takes the general engine. A chain is a
 // disjoint union of paths with weighted edges. gamma > 0 with equal weights c soft-thresholds
 // each gamma = 0 solution at gamma lambda / c (fused1d_path), which is exact
@@ -388,17 +389,25 @@ List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y,
   for (int i = 0; i < ow.size(); ++i) unit = unit && ow(i) == 1.0;
   const Eigen::VectorXd* owp = (ow.size() && !unit) ? &ow : nullptr;
   if (ow.size() && !unit && !(ow.minCoeff() > 0.0)) return List::create(_["recognized"] = false);
-  // gamma > 0 needs equal weights (fused1d_path); all-equal non-unit weights
+  // On graphs gamma > 0 needs equal weights (fused1d_path); all-equal non-unit weights
   // (for example weights = rep(0.3, n), which normalize to values that need
   // not be exactly 1) are kept as a common weight c.
   const bool equal_w = !owp || ow.maxCoeff() == ow.minCoeff();
-  if (!(gamma >= 0.0) || (gamma > 0.0 && !equal_w)) return List::create(_["recognized"] = false);
+  if (!(gamma >= 0.0)) return List::create(_["recognized"] = false);
   sparsenal::Fused1dChain ch;
   if (chain) ch = sparsenal::fused1d_detect_chain(Dc);
   sparsenal::TrendRows tr;
-  if (!ch.ok && trend && gamma == 0.0) tr = sparsenal::trend_detect(Dc);
+  if (!ch.ok && trend) tr = sparsenal::trend_detect(Dc);
   sparsenal::TrendOrderRows to;
-  if (!ch.ok && !tr.ok && trend && gamma == 0.0) to = sparsenal::trend_order_detect(Dc);
+  if (!ch.ok && !tr.ok && trend) to = sparsenal::trend_order_detect(Dc);
+  // For positive gamma the level and difference subgradients must
+  // be solved jointly on trends. See trend_level.h.
+  const bool joint = gamma > 0 && (tr.ok || to.ok);
+  // Tiny nonzero levels can affect support-based stopping. Preserve the
+  // general engine when a support limit can bind.
+  if (joint && ((dfmax >= 0 && dfmax < p) || (pmax >= 0 && pmax < p)))
+    return List::create(_["recognized"] = false);
+  if (gamma > 0 && !equal_w && !joint) return List::create(_["recognized"] = false);
   sparsenal::GraphRows gr;
   if (!ch.ok && !tr.ok && !to.ok && graph) gr = sparsenal::graph_exact_detect(Dc);
   if (!ch.ok && !tr.ok && !to.ok && !gr.valid) return List::create(_["recognized"] = false);
@@ -410,10 +419,12 @@ List fused1d_path_cpp(const Eigen::Map<Eigen::VectorXd> y,
   const Eigen::VectorXd yv = y;
   std::vector<sparsenal::Fused1dAudit> audits;
   const std::vector<sparsenal::GenlassoResult> res =
-      ch.ok ? sparsenal::fused1d_path(ch, yv, Dc, lambda, tol, stop, owp, gamma, audits)
+      joint ? sparsenal::trend_level_path(Dc, yv, lambda, tol, stop, owp, gamma, audits)
+      : ch.ok ? sparsenal::fused1d_path(ch, yv, Dc, lambda, tol, stop, owp, gamma, audits)
       : tr.ok ? sparsenal::trend_path(tr, yv, lambda, tol, stop, owp, audits)
       : to.ok ? sparsenal::trend_order_path(to, yv, lambda, tol, stop, owp, audits)
               : sparsenal::graph_path(gr, yv, lambda, tol, stop, owp, gamma, audits);
+  if (joint && res.empty()) return List::create(_["recognized"] = false);
   const int nl = (int)res.size();
   Eigen::MatrixXd Beta(p, nl);
   Eigen::VectorXd kkt(nl), dev(nl), gap(nl); Eigen::VectorXi iters(nl);

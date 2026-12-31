@@ -51,7 +51,7 @@ test_that("weights, irregular positions, row weights and several series are solv
   tr_expect(tr_fit(y, Ds, nlambda = 15), y, Ds)
 })
 
-test_that("a lasso term on the coefficients is left to the general route", {
+test_that("a lasso term on the coefficients bypasses the pure knot solver", {
   y <- tr_signal(80, 20270101L)
   fg <- tr_fit(y, trendfilter_matrix(80, 2), gamma = 0.1, nlambda = 5)
   expect_false(any(grepl("trend-exact", fg$diagnostics$solver_route)))
@@ -94,4 +94,35 @@ test_that("a cycle and overlapping rows are not taken for a trend", {
   star <- Matrix::sparseMatrix(i = rep(1:3, 3), j = c(1, 2, 3, 10, 10, 10, 4, 5, 6), x = rep(c(1, -2, 1), each = 3), dims = c(3, n))
   for (M in list(cycle, star)) expect_false(any(grepl("trend-exact", tr_fit(y, M, nlambda = 4)$diagnostics$solver_route)))
   tr_expect(tr_fit(y, skip, nlambda = 8), y, skip)       # two series, odd and even positions
+})
+
+test_that("sparse trends satisfy both dual boxes and the weighted objective bound", {
+  set.seed(2015)
+  n <- 55
+  w <- runif(n, 0.6, 1.4)
+  y <- round(sin((1:n) / 8) + rnorm(n, sd = 0.3), 1)
+  for (k in 2:4) for (irregular in c(FALSE, TRUE)) {
+    D <- if (irregular) trendfilter_matrix_irregular(cumsum(runif(n, 0.8, 1.2)), k) else
+      trendfilter_matrix(n, k)
+    lam <- 0.3
+    a <- sparsenal:::fused1d_path_cpp(y, D, lam, 0.2, 1e-6, obs_weights = w, return_dual = TRUE)
+    expect_true(a$recognized)
+    z <- a$dual_last
+    z1 <- z[seq_len(n)]
+    z2 <- z[-seq_len(n)]
+    expect_lte(max(abs(z1)), 0.2 * lam)
+    expect_lte(max(abs(z2)), lam)
+    v <- z1 + as.numeric(Matrix::crossprod(D, z2))
+    b <- a$beta[, 1]
+    F <- function(b) 0.5 * sum(w * (b - y)^2) + lam * (0.2 * sum(abs(b)) + sum(abs(D %*% b)))
+    G <- sum(v * y) - 0.5 * sum(v^2 / w)
+    expect_lt(abs((F(b) - G) / F(b) - a$gap[1]), 1e-11)
+    expect_lt(a$gap[1], 1e-6)
+    f <- tr_fit(y, D, weights = w, gamma = 0.2, lambda = lam)
+    old <- tr_fit(y, D, on = FALSE, weights = w, gamma = 0.2, lambda = lam)
+    expect_true(all(f$certified))
+    expect_true(all(f$solver_route == "active-set-newton"))
+    expect_lt(abs(F(f$beta[, 1]) - F(old$beta[, 1])) / F(b), 2e-6)
+    expect_false(sparsenal:::fused1d_path_cpp(y, D, lam, 0.2, 1e-6, dfmax = 7L)$recognized)
+  }
 })

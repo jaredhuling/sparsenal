@@ -90,6 +90,28 @@
   .selection_columns(D, distinct_unit = TRUE)
 }
 
+# Only the right hand side of the projection changes along a path with
+# fixed design rows and positive penalty rows. A change in either matrix
+# requires a new operator and factor. Retain one pair for this path.
+.robust_projection_factor <- function(H) {
+  tryCatch(suppressWarnings(chol(H, pivot = TRUE)), error = function(e) NULL)
+}
+
+.robust_projection_system <- function(X, DA) {
+  path <- .robust_memo$path
+  cached <- path$projection
+  if (!is.null(cached) && identical(X, cached$X) && identical(DA, cached$DA))
+    return(cached)
+  # Use dense products for a mostly nonzero design stored in sparse form.
+  XX <- if (methods::is(X, "sparseMatrix") && Matrix::nnzero(X) > 0.25 * prod(dim(X)))
+    crossprod(as.matrix(X)) else as.matrix(Matrix::crossprod(X))
+  H <- XX + as.matrix(Matrix::crossprod(DA))
+  system <- list(X = X, DA = DA, H = H, ch = .robust_projection_factor(H),
+    diagonal = as.numeric(Matrix::colSums(.robust_square(X)) + Matrix::colSums(.robust_square(DA))))
+  if (!is.null(path)) path$projection <- system
+  system
+}
+
 # Solves H v = rhs for a dense positive semidefinite H with rhs in range(H), the
 # system .robust_cg_projection solves, by a pivoted Cholesky factor
 # H[piv, piv] = R'R of numerical rank k: v[piv[1:k]] solves the leading k x k
@@ -99,9 +121,9 @@
 # when X'X is singular (p > n), where this costs one O(p^3) factorization; at
 # 100 x 300 it was 80 percent of a Huber genmcp fit. Two refinement steps reuse
 # the factor; if the residual still misses the CG target, CG runs as before.
-.robust_dense_psd_solve <- function(H, rhs, diagonal, tol = 1e-12, max_iter = 1000L) {
+.robust_dense_psd_solve <- function(H, rhs, diagonal, tol = 1e-12, max_iter = 1000L,
+                                    ch = .robust_projection_factor(H)) {
   target <- tol * (1 + sqrt(sum(rhs^2)))
-  ch <- tryCatch(suppressWarnings(chol(H, pivot = TRUE)), error = function(e) NULL)
   if (!is.null(ch)) {
     piv <- attr(ch, "pivot"); k <- attr(ch, "rank")
     R <- ch[seq_len(k), seq_len(k), drop = FALSE]; lead <- piv[seq_len(k)]
@@ -158,14 +180,11 @@
   # in small LLA stages: 50 to 80 percent of a 200 x 100 or 100 x 300 Huber MCP
   # fit). Wider problems keep the products, as X'X can be dense and large.
   # With the dense operator the system is solved directly (.robust_dense_psd_solve).
-  diag <- as.numeric(Matrix::colSums(.robust_square(X)) + Matrix::colSums(.robust_square(DA)))
   cg <- if (ncol(X) <= .robust_dense_projection_max) {
-    # A sparse crossproduct of a mostly nonzero X is slow; use BLAS then.
-    XX <- if (methods::is(X, "sparseMatrix") && Matrix::nnzero(X) > 0.25 * prod(dim(X)))
-      crossprod(as.matrix(X)) else as.matrix(Matrix::crossprod(X))
-    .robust_dense_psd_solve(XX + as.matrix(Matrix::crossprod(DA)), eq, diag,
-      max_iter = max_iter)
+    system <- .robust_projection_system(X, DA)
+    .robust_dense_psd_solve(system$H, eq, system$diagonal, max_iter = max_iter, ch = system$ch)
   } else {
+    diag <- as.numeric(Matrix::colSums(.robust_square(X)) + Matrix::colSums(.robust_square(DA)))
     # Wider problems keep the operator implicit. A mostly nonzero X stored as a
     # sparse matrix is copied to dense storage once (up to
     # .robust_dense_projection_cells entries), so each CG product is a BLAS call
