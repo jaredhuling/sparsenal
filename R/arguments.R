@@ -494,7 +494,7 @@ sparsenal.control <- function(fdev = NULL, devmax = NULL, engine = NULL, solver 
   args <- args[!names(args) %in% c("control", budgets)]
   if (length(control)) args[["control"]] <- control
   if (is.numeric(args[["ridge"]]) && isTRUE(args[["ridge"]][1L] == 0) && length(args[["ridge"]]) == 1L) args[["ridge"]] <- NULL
-  known <- setdiff(names(formals(.sparsenal_fit)), c("...", "data"))
+  known <- setdiff(names(formals(.sparsenal_fit)), c("...", "data", ".free_checked"))
   known <- c(known, "weights", "offset", "strata", "ties", if (named_family == "mgaussian") "standardize.response",
              if (cv) setdiff(names(formals(.cv_sparsenal_fit)), "..."))
   unknown <- setdiff(names(args), known)

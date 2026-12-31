@@ -383,9 +383,10 @@
 .ncg_kkt_mcp_single <- function(par, beta, grad, xi, lam, igrad = 0, rw = NULL)
   genmcp_certificate_cpp(as.double(beta), as.double(grad), par$D, as.double(xi), lam, par$gamma,
                          par$c, igrad, rw)
-.ncg_kkt_mcp_group <- function(par, beta, grad, z, lam) {
+.ncg_kkt_mcp_group <- function(par, beta, grad, z, lam, u = NULL, igrad = 0) {
   # groupfused_mcp.h, certificate()
-  D <- par$D; u <- as.numeric(D %*% beta); g <- par$gamma; cc <- par$c
+  D <- par$D; if (is.null(u)) u <- as.numeric(D %*% beta)
+  g <- par$gamma; cc <- par$c
   tau <- min(1, 0.5 * g / cc)
   mu <- lam * par$gw
   zn <- .ncg_gnorm(z, par$gid, par$G, FALSE); vv <- u + tau * z
@@ -396,7 +397,7 @@
   d <- (u - sc[par$gid] * vv) / tau
   st <- grad + as.numeric(Matrix::crossprod(D, z))
   den <- 1 + sqrt(sum(beta^2)) + sqrt(sum(grad^2))
-  r <- max(feas, max(sqrt(sum(st^2)), sqrt(sum(d^2))) / den)
+  r <- max(feas, max(sqrt(sum(st^2) + igrad^2), sqrt(sum(d^2))) / den)
   if (is.finite(r)) r else Inf
 }
 .ncg_kkt_twin <- function(par, y, beta, z, lam) {

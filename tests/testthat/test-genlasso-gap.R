@@ -209,3 +209,35 @@ test_that("row-space solver: stacked operators above p = 3000 and expander graph
   rg <- as.numeric(Matrix::crossprod(Dg, rnorm(nrow(Dg))))
   expect_lt(max(abs(as.numeric(Matrix::crossprod(Dg, sg$solve(rg))) - rg)) / max(abs(rg)), 1e-12)
 })
+
+test_that("a small raw score along nearly dependent free directions is insufficient", {
+  # Two sums of adjacent columns differ by only 1e-11 times a predictor.
+  # The penalty is constant along their contrast. A feasible line search
+  # bounds the objective error independently of the dual calculation.
+  for (family in c("gaussian", "binomial", "poisson")) {
+    set.seed(20261230L + match(family, c("gaussian", "binomial", "poisson")))
+    n <- 180L; p <- 24L
+    x <- matrix(rnorm(n * p), n)
+    x[, 3] <- x[, 1] + x[, 2] - x[, 4] + 1e-11 * x[, 3]
+    D <- Matrix::bdiag(replicate(12, fusion_matrix_1d(2), simplify = FALSE))
+    y <- switch(family, gaussian = rnorm(n), binomial = rbinom(n, 1, 0.45), poisson = rpois(n, 2))
+    off <- rnorm(n, sd = 0.2)
+    w <- sample(1:3, n, replace = TRUE)
+    f <- suppressWarnings(sparsenal(x, y, D = D, penalty = "genlasso", family = family,
+                                   weights = w, offset = off, nlambda = 5))
+    v <- c(1, 1, -1, -1, rep(0, p - 4)) * 1e11
+    for (j in seq_along(f$lambda)) {
+      loss <- function(t) {
+        b <- f$beta[, j] + t * v
+        eta <- off + as.numeric(x %*% b) + f$a0[j]
+        L <- switch(family, gaussian = 0.5 * (y - eta)^2,
+                    binomial = log1p(exp(eta)) - y * eta, poisson = exp(eta) - y * eta)
+        sum(w * L) + f$lambda[j] * sum(abs(D %*% b))
+      }
+      gain <- loss(0) - stats::optimize(loss, c(-0.5, 0.5))$objective
+      # Allow for cancellation in the original design and the GLM
+      # deviance constant in the denominator of the relative gap.
+      expect_true(!f$certified[j] || gain <= 1e-5 * (1 + abs(loss(0)) + sum(w * y^2)))
+    }
+  }
+})

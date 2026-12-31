@@ -235,6 +235,20 @@
   op$indicators <- NULL
   X <- op$inner$X %||% X
   D <- op$inner$D
+  # A change of basis on the original, distinct columns can rescue a
+  # near dependence that the QR below would otherwise treat as exact.
+  # Keep the rank rule for exact aliases and for models with other maps.
+  if (identical(other, "unpenalized") && length(op$rest) && is.null(moments) &&
+      is.null(op$levels) && is.null(op$inner$T) && is.null(op$dir) &&
+      identical(op$from, seq_len(ncol(x)))) {
+    op$mapping <- .free_design(x, "groupfused", D, 0, NULL, NULL, NULL,
+                               op$inner$w, 0, TRUE, w, NULL, op$id)
+    if (!is.null(op$mapping)) {
+      s <- standardize_inputs(op$mapping$x, numeric(n), FALSE, w)
+      X <- unname(s$Xs)
+      idx <- NULL
+    }
+  }
   # With a mean squared column norm of 1 (per observation), the concavity of
   # the inner fits is 1 / gamma in the units of the rows of D.
   if (!is.null(op$inner$X)) idx <- NULL
@@ -488,8 +502,14 @@
     fit$fit_spec$resolved$observation_weights <- w %||% rep(1, n)
     fit$fit_spec$moment_rows <- nrow(x)
   }
+  if (!is.null(op$mapping)) {
+    fit <- .free_outer(fit, op$mapping, x, args[["y"]], op$inner$D,
+      op$k, op$center, w, obs$offset, gamma / curvature, ybar)
+    op$k <- 1
+    op$center[] <- 0
+  }
   fit <- .terms_result(fit, 1 / n, op, colnames(x))
-  if (gaussian) fit$a0 <- ybar + fit$a0
+  if (gaussian && is.null(op$mapping)) fit$a0 <- ybar + fit$a0
   fit$standardize <- standardize; fit$other <- other; fit$call <- call
   if (mcp) { fit$gamma <- gamma; if (!gaussian) fit$gamma_effective <- gamma / curvature }
   fs <- fit$fit_spec
@@ -519,6 +539,12 @@
   fit <- withCallingHandlers(.cox_structured(op$X, inp, penalty, if (!is.null(lambda)) total * lambda, nlambda, ratio, gamma,
     op$inner$D / op$k, NULL, op$id, .terms_weights(op), tol, dfmax, pmax, fdev, devmax, max_irls, NULL, call), warning = function(e)
       if (grepl("did not pass the certificate", conditionMessage(e), fixed = TRUE)) invokeRestart("muffleWarning"))
+  if (!is.null(op$mapping)) {
+    fit <- .free_outer(fit, op$mapping, x, NULL, op$inner$D,
+      op$k, op$center, inp$weights, inp$offset, gamma, inp = inp)
+    op$k <- 1
+    op$center[] <- 0
+  }
   fit <- .terms_result(fit, 1 / total, op, colnames(x), cox = TRUE)
   fit$standardize <- standardize; fit$other <- other
   fit$gamma <- if (mcp) gamma

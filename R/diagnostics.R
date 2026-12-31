@@ -30,7 +30,7 @@
   if (is.finite(c0) && c0 > 0) c0 else 1
 }
 
-.fit_objectives <- function(fields,spec,data,native=NULL) {
+.fit_objectives <- function(fields,spec,data,native=NULL,linear_predictor=NULL,contrasts=NULL) {
   nl <- length(fields$lambda); n <- length(data$y)
   loss <- penalty <- dev <- numeric(nl)
   joint <- theta_residual <- rep(NA_real_,nl)
@@ -84,11 +84,11 @@
   if (inherits(data$x, "sparsenal_fold_rows") &&
       (need_eta || spec$penalty %in% c("genmcp","groupfusedmcp")))
     data$x <- .cv_fold_rows_x(data$x)
-  ETA <- if (need_eta) .fit_xbeta(data$x, fields$beta) else NULL
+  ETA <- if (need_eta && is.null(linear_predictor)) .fit_xbeta(data$x, fields$beta) else NULL
   # Generalized and group fused MCP: the penalty c MCP(t; lambda / c, gamma)
   # with c the mean curvature per coefficient (.mcp_mean_curvature).
   curvature <- if (spec$penalty %in% c("genmcp","groupfusedmcp"))
-    .mcp_mean_curvature(data$x, weights, intercept = !(fam$family=="gaussian" && fam$link=="identity"),
+    spec$curvature %||% .mcp_mean_curvature(data$x, weights, intercept = !(fam$family=="gaussian" && fam$link=="identity"),
                         p = nrow(fields$beta))
   ridge <- spec$ridge %||% 0
   ridge_unit <- if (ridge > 0 && fam$family=="gaussian") {
@@ -99,8 +99,9 @@
     b <- fields$beta[,j]
     if (reuse_rss) dev[j] <- native$deviance[j] else
     if (reuse_glm_dev) dev[j] <- native$dev[j] else {
-      eta <- if (is.null(data$x)) b else ETA[,j]
-      eta <- eta + fields$a0[j] + offset
+      eta <- if (!is.null(linear_predictor)) linear_predictor[, j] else
+        (if (is.null(data$x)) b else ETA[, j]) + fields$a0[j]
+      eta <- eta + offset
       mu <- fam$linkinv(eta)
       keep <- weights>0
       dj <- suppressWarnings(fam$dev.resids(data$y[keep],mu[keep],weights[keep]))
@@ -116,10 +117,10 @@
         pf <- fields$penalty.factor %||% rep(1,length(bs))
         if (any(bs[is.infinite(pf)]!=0)) Inf else lam*sum(pf[is.finite(pf)]*abs(bs[is.finite(pf)]))
       },
-      genlasso=lam*(fields$gamma*sum(abs(b))+sum(abs(as.numeric(fields$D%*%b)))),
+      genlasso=lam*(fields$gamma*sum(abs(b))+sum(abs((if (is.null(contrasts)) as.numeric(fields$D %*% b) else contrasts[, j])))),
       genmcp={
         mass <- curvature
-        u <- abs(as.numeric(fields$D%*%b)); ll <- lam*(fields$d.weights %||% 1)/mass
+        u <- abs((if (is.null(contrasts)) as.numeric(fields$D %*% b) else contrasts[, j])); ll <- lam*(fields$d.weights %||% 1)/mass
         mass*sum(ifelse(u<=spec$gamma*ll,ll*u-u^2/(2*spec$gamma),spec$gamma*ll^2/2))
       },
       sgl={
@@ -127,7 +128,7 @@
         lam*(fields$alpha*sum(abs(bs))+(1-fields$alpha)*sum(fields$group.weights*norms))
       },
       groupfused={
-        u <- as.numeric(fields$D%*%b)
+        u <- (if (is.null(contrasts)) as.numeric(fields$D %*% b) else contrasts[, j])
         norms <- .group_norms(u, fields$d.groups, length(fields$group.weights))
         lam*sum(fields$group.weights*norms)
       },
@@ -138,7 +139,7 @@
       },
       groupfusedmcp={
         mass <- curvature
-        t <- .group_norms(as.numeric(fields$D%*%b), fields$d.groups, length(fields$group.weights))
+        t <- .group_norms((if (is.null(contrasts)) as.numeric(fields$D %*% b) else contrasts[, j]), fields$d.groups, length(fields$group.weights))
         mu <- lam*fields$group.weights
         sum(ifelse(t<=spec$gamma*mu/mass,mu*t-mass*t^2/(2*spec$gamma),spec$gamma*mu^2/(2*mass)))
       },
@@ -176,7 +177,7 @@
         if (is.null(spec$theta)) joint[j]-loss[j] else conditional
       },
       gentwin.a=,gentwin.b=,groupfusedtwin.a=,groupfusedtwin.b={
-        t <- .group_norms(as.numeric(fields$D%*%b), fields$d.groups, length(fields$group.weights)); tt <- spec$tau
+        t <- .group_norms((if (is.null(contrasts)) as.numeric(fields$D %*% b) else contrasts[, j]), fields$d.groups, length(fields$group.weights)); tt <- spec$tau
         r <- if (spec$penalty %in% c("gentwin.a","groupfusedtwin.a")) ifelse(t<=0,0,ifelse(t<=4*tt/3,1-((t-tt)/tt)^2,(32*tt/27)/t)) else
           ifelse(t<=0,0,ifelse(t<1.5*tt,1-((t-tt)/tt)^2,ifelse(t<=2*tt,((t-2*tt)/tt)^2+.5,.5)))
         lam*sum(fields$group.weights*r)

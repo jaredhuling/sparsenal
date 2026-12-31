@@ -135,6 +135,58 @@
   st
 }
 
+# The score along a nearly dependent unpenalized column can be tiny
+# while the score along its normalized residual is large. Check the
+# latter as well before treating the dual as feasible. Compute a basis
+# once, before any columns are dropped for the refit.
+.gl_score_basis <- function(M, q) {
+  k <- min(dim(M))
+  if (!k || (q$rank == k && min(abs(diag(q$qr))) >
+      sqrt(.Machine$double.eps) * max(abs(diag(q$qr))))) return(NULL)
+  # Keep the full orthogonal basis, including numerically ambiguous
+  # directions. Removing an extra direction can loosen the bound. A
+  # rank threshold can instead discard a direction with a large score.
+  # Ignore only columns that are identically zero or exact copies.
+  keep <- which(colSums(abs(M)) > 0)
+  if (!length(keep)) return(NULL)
+  B <- M[, keep, drop = FALSE]
+  if (q$rank < k) B <- B[, !duplicated(B, MARGIN = 2L), drop = FALSE]
+  # On disconnected graphs, k free columns can involve only r <= k
+  # observations. A QR of all k columns can insert arbitrary directions
+  # outside those r rows. Projecting off the entire coordinate subspace
+  # for those rows is conservative for any rank of the block. Remove
+  # these rows from the remaining columns and repeat for nested supports.
+  fixed <- integer()
+  active <- seq_len(nrow(B))
+  repeat {
+    if (!length(active) || !ncol(B)) break
+    size <- colSums(B != 0)
+    small <- which(size <= min(32L, ncol(B)))
+    if (!length(small)) break
+    keys <- vapply(small, function(j) paste(which(B[, j] != 0), collapse = ","), "")
+    id <- match(keys, unique(keys))
+    subset <- small[tabulate(id)[id] >= size[small]]
+    if (!length(subset)) break
+    rows <- which(rowSums(B[, subset, drop = FALSE] != 0) > 0)
+    fixed <- c(fixed, active[rows])
+    keep <- setdiff(seq_along(active), rows)
+    active <- active[keep]
+    B <- B[keep, -subset, drop = FALSE]
+  }
+  if (!length(fixed)) return(qr.Q(qr(B, LAPACK = TRUE)))
+  r <- length(fixed)
+  k <- min(dim(B))
+  Q <- matrix(0, nrow(M), r + k)
+  Q[cbind(fixed, seq_len(r))] <- 1
+  if (k) Q[active, r + seq_len(k)] <- qr.Q(qr(B, LAPACK = TRUE))
+  Q
+}
+
+.gl_score_ok <- function(Q, u) {
+  max(abs(crossprod(Q, u))) <=
+    64 * .Machine$double.eps * length(u) * max(1, sqrt(sum(u^2)))
+}
+
 # The products of a basis N of null(D) with the design that the bounds use.
 .gl_null_products <- function(st, N) {
   out <- list(N = N)
@@ -175,6 +227,7 @@
     } else {
       out$AN <- if (is.null(x)) st$A(out$Nmat) else .dense_mult(x, out$Nmat)
       out$qrAN <- qr(out$AN)
+      out$score_basis <- .gl_score_basis(out$AN, out$qrAN)
       out$AtAN <- if (is.null(x)) st$At(out$AN) else .dense_crossprod(x, out$AN)   # A'A N
     }
     if (is.null(out$component_N)) out$qrN <- qr(out$Nmat)
@@ -235,14 +288,13 @@
   if (is.null(x)) return(NULL)
   n <- nrow(x); p <- st$p
   if (as.double(n) * p > 2e7) return(NULL)
-  fac <- .gl_build_factor(x, st$b, p, n)
+  fac <- .gl_build_factor(x, st$b, p, n, fc$qx)
   fc$fac <- fac
   fac
 }
-.gl_build_factor <- function(x, b, p, n) {
-  xd <- as.matrix(x)   # base matrix: a Matrix-class x would dispatch to Matrix::qr
-  q <- tryCatch(qr(xd, LAPACK = TRUE), error = function(e) NULL)
-  rm(xd)
+.gl_build_factor <- function(x, b, p, n, q = NULL) {
+  # The tall Gaussian majorant already holds the pivoted QR of this design.
+  if (is.null(q)) q <- tryCatch(qr(as.matrix(x), LAPACK = TRUE), error = function(e) NULL)
   if (is.null(q)) return(NULL)
   R <- qr.R(q); piv <- q$pivot; rm(q)
   d <- abs(diag(R)); r <- sum(d > 1e-10 * max(d, 0))
@@ -394,6 +446,7 @@
 .gl_bound_q <- function(st, lam, beta, r, Db, q, z2start, F, vh = NULL) {
   gam <- st$gamma; p <- st$p
   th <- if (is.null(q)) r else r - q
+  if (!is.null(st$score_basis) && !.gl_score_ok(st$score_basis, th)) return(Inf)
   if (is.null(vh)) vh <- st$At(th)
   if (gam > 0) {
     z2 <- .gl_proj2(st, z2start, lam)
@@ -487,6 +540,10 @@
       # AN delta = P_{AN}(r - q) for the same normal equations below.
       q <- q + st$component_AN(r - q)
       vq <- st$At(r - q)
+    } else if (gam == 0 && !is.null(st$score_basis)) {
+      Q <- st$score_basis
+      q <- q + as.numeric(Q %*% crossprod(Q, r - q))
+      vq <- st$At(r - q)
     } else if (gam == 0 && !is.null(st$qrAN)) {
       # make A'(r - q) orthogonal to null(D): add A N delta
       rN <- as.numeric(Matrix::crossprod(st$Nmat, vq))
@@ -523,6 +580,10 @@
   qA <- NULL; vA <- v
   if (gam == 0 && !is.null(st$component_AN)) {
     qA <- st$component_AN(r)
+    vA <- st$At(r - qA)
+  } else if (gam == 0 && !is.null(st$score_basis)) {
+    Q <- st$score_basis
+    qA <- as.numeric(Q %*% crossprod(Q, r))
     vA <- st$At(r - qA)
   } else if (gam == 0 && !is.null(st$qrAN)) {
     if (isTRUE(st$stable_A)) {
@@ -634,7 +695,7 @@
   } else {
     if (is.matrix(x) && is.double(x)) { rs <- path_residual_score_cpp(x, st$b, B); R <- rs$r; V <- rs$v }
     else { R <- st$b - as.matrix(x %*% B); V <- as.matrix(Matrix::crossprod(x, R)) }
-    if (isTRUE(st$gamma == 0) && is.null(st$component_AN) && !is.null(st$qrAN) && !isTRUE(st$stable_A))
+    if (isTRUE(st$gamma == 0) && is.null(st$component_AN) && !is.null(st$qrAN) && is.null(st$score_basis) && !isTRUE(st$stable_A))
       CA <- as.matrix(qr.coef(st$qrAN, R))
   }
   rss[ok] <- colSums(R^2)
@@ -856,13 +917,32 @@
   # Directions of the refit: the intercept (not for denoising, whose gauge
   # holds it fixed) and A N; dependent columns are dropped.
   icol <- !denoise
+  qMc <- score_basis <- NULL
   if (ncol(Mc)) {
-    qm <- qr(Mc, tol = 1e-10); keep <- sort(qm$pivot[seq_len(qm$rank)])
-    icol <- icol && 1L %in% keep
-    Mc <- Mc[, keep, drop = FALSE]
-    Nd <- Nd[, keep[keep > (!denoise)] - (!denoise), drop = FALSE]
+    # The projection uses the default QR tolerance. A full rank result
+    # there also keeps every column at the tighter 1e-10 rank check.
+    qMc <- qr(Mc)
+    # With an explicit identity design and differences annihilating
+    # constants, the intercept belongs to the free space by construction.
+    # The null basis can represent it only up to rounding.
+    redundant_intercept <- !denoise && qMc$rank < ncol(Mc) &&
+      n == p && !is.null(x) && all(Matrix::rowSums(D) == 0) &&
+      all(Matrix::diag(x) == 1) && Matrix::nnzero(x) == n
+    if (!redundant_intercept) score_basis <- .gl_score_basis(Mc, qMc)
+    if (is.null(score_basis) && qMc$rank < ncol(Mc)) {
+      qm <- qr(Mc, tol = 1e-10)
+      keep <- sort(qm$pivot[seq_len(qm$rank)])
+      if (length(keep) < ncol(Mc)) {
+        Mc <- Mc[, keep, drop = FALSE]
+        qMc <- if (ncol(Mc)) qr(Mc)
+      }
+      icol <- icol && 1L %in% keep
+      Nd <- Nd[, keep[keep > (!denoise)] - (!denoise), drop = FALSE]
+    }
   }
-  qMc <- if (ncol(Mc)) qr(Mc) else NULL
+  # An orthonormal basis avoids squaring the condition number in
+  # the refit's weighted normal equations.
+  if (!is.null(score_basis)) Mc <- score_basis
   # Design of the Lagrangian dual point (B): the intercept and A, dense, when
   # one Fisher iteration (forming M'WM, n (p + 1)^2 flops) costs at most 1e8,
   # with at most 50 iterations. Denoising needs no design:
@@ -894,9 +974,15 @@
     if (!isTRUE(rf$valid) || !is.finite(rf$loss0)) return(bad)
     F <- rf$loss0 + pen; bad$objective <- F
     if (!isTRUE(rf$score_ok)) return(bad)
+    if (!is.null(score_basis) && !.gl_score_ok(score_basis, rf$u)) return(bad)
     gain <- max(0, rf$loss0 - rf$loss)
     br <- b; a0r <- a0j
-    if (ncol(Mc)) {
+    if (!is.null(score_basis)) {
+      # Use the original coefficients. The identity for (B) below adds
+      # the term -s u'(eta0 - eta_refit), avoiding an unstable recovery
+      # of the coefficients of the refit in the original coordinates.
+      gain <- gain + abs(sum(rf$u * (eta0 - rf$eta)))
+    } else if (ncol(Mc)) {
       delta <- qr.coef(qMc, rf$eta - eta0); delta[!is.finite(delta)] <- 0
       if (icol) a0r <- a0j + delta[1]
       if (ncol(Nd)) br <- b + as.numeric(Nd %*% delta[(icol + 1L):length(delta)])
@@ -950,6 +1036,7 @@
       if (!ncol(Mc)) return(Inf)
       rs <- glm_gap_refit_cpp(Mc, rb$eta, y, weights, offB, code, spec$theta, spec$var_power)
       if (!isTRUE(rs$valid) || !isTRUE(rs$score_ok)) return(Inf)
+      if (!is.null(score_basis) && !.gl_score_ok(score_basis, rs$u)) return(Inf)
       rb$eta <- rs$eta; rb$u <- rs$u; rb$loss <- rs$loss; rb$uscale <- rs$uscale
       u <- rb$u; v2 <- -Atf(u)
       if (gamma > 0) { z2b <- z2c; z1b <- v2 - Dt(z2c); mz <- max(abs(z1b), 0)

@@ -143,7 +143,7 @@
                            glm_method = NULL, control = list(), call = NULL, .rows = NULL,
                            groups = NULL, alpha = 0, group.weights = NULL, tau = 0.15, .act_gate = -1L,
                            .x_start = NULL, D = NULL, d.weights = NULL, d.groups = NULL, overlap = "latent",
-                           terms = NULL, other = NULL, ties = NULL) {
+                           terms = NULL, other = NULL, ties = NULL, .free_checked = FALSE) {
   # .rows (internal, cross-validation): fit on x[.rows, ] without copying
   # those rows; y, weights, offset and strata then refer to the rows used.
   # .x_start (internal, multi-start checks of the nonconvex penalties): a
@@ -217,6 +217,18 @@
       if (is.null(dfmax) || !is.null(lambda)) -1L else as.integer(dfmax), if (is.null(pmax)) -1L else as.integer(pmax),
       fdev %||% (if (is.null(lambda) && penalty == "lasso") 1e-5 else 0), devmax %||% (if (is.null(lambda)) 0.999 else 2),
       as.integer(control$max_irls %||% 100L), call))
+  if (!.free_checked && !direct && is.null(.x_start) && !is.list(groups) &&
+      (is_structured || isTRUE(any(penalty.factor == 0)) || isTRUE(any(group.weights == 0)))) {
+    original <- if (is.null(.rows)) x else x[.rows, , drop = FALSE]
+    m <- .free_design(original, penalty, D, gamma, d.weights, penalty.factor, groups, group.weights,
+                      if (is_gmcp) 0 else alpha, TRUE, inp$weights, NULL, d.groups)
+    if (!is.null(m)) {
+      supplied <- setdiff(names(match.call())[-1L], c("", "x", ".rows"))
+      args <- mget(supplied, envir = environment(), inherits = FALSE)
+      result <- .free_cox_fit(m, args, original, inp, gamma, penalty)
+      if (!is.null(result)) return(result)
+    }
+  }
   if (is_structured) {
     auto <- is.null(lambda)
     if (!auto && (!is.numeric(lambda) || !length(lambda) || any(!is.finite(lambda)) || any(lambda <= 0)))
@@ -498,7 +510,8 @@ predict.sparsenal_cox <- function(object, newx, s = NULL,
                  nrow(object$beta)), call. = FALSE)
   if (isTRUE(object$offset) && is.null(newoffset))
     stop("the fit used an offset; supply newoffset", call. = FALSE)
-  eta <- newx %*% object$beta[, cols, drop = FALSE]
+  eta <- if (isTRUE(object$free_recovery)) .free_predict(newx, object$beta[, cols, drop = FALSE], numeric()) else
+    newx %*% object$beta[, cols, drop = FALSE]
   if (!is.null(newoffset)) {
     if (length(newoffset) != nrow(newx)) stop("newoffset must have one entry per row of newx", call. = FALSE)
     eta <- eta + as.numeric(newoffset)
@@ -682,14 +695,16 @@ plot.sparsenal_cox <- function(x, term = NULL, s = NULL, map = NULL, by = NULL, 
     if (type.measure == "deviance") {
       # Verweij and van Houwelingen: full-data deviance minus training deviance
       # at the training coefficients, raw weights (glmnet's grouped measure)
-      eta <- .xbeta(inp$x, fit$beta) + inp$offset
+      eta <- (if (isTRUE(fit$free_recovery)) .free_predict(inp$x, fit$beta, numeric()) else
+        .xbeta(inp$x, fit$beta)) + inp$offset
       dfull <- cox_deviance_cpp(eta, inp$time, inp$status, w, inp$strata, inp$efron)
       dtr <- cox_deviance_cpp(eta[tr, , drop = FALSE], inp$time[tr], inp$status[tr], w[tr],
                               inp$strata[tr], inp$efron)
       raw[f, seq_len(Lf)] <- (dfull - dtr) / sum(w[te])
     } else {
       # Both remaining measures need only the held-out linear predictors.
-      xb <- if (.cv_overhead_native() && identical(getOption("matprod"), "default") &&
+      xb <- if (isTRUE(fit$free_recovery)) .free_predict(inp$x[te, , drop = FALSE], fit$beta, numeric()) else
+      if (.cv_overhead_native() && identical(getOption("matprod"), "default") &&
                 all(is.finite(fit$beta))) .cv_dense_product(inp$x, te, fit$beta)
       if (is.null(xb)) xb <- .xbeta(inp$x[te, , drop = FALSE], fit$beta)
       eta <- xb + inp$offset[te]
@@ -822,4 +837,116 @@ plot.cv.sparsenal_cox <- function(x, term = NULL, s = c("lambda.1se", "lambda.mi
     ggplot2::geom_vline(xintercept = log(x$lambda.min), linetype = "solid", linewidth = 0.3) +
     ggplot2::geom_vline(xintercept = log(x$lambda.1se), linetype = "dashed", linewidth = 0.3) +
     .sn_plot_labs(options) + .sn_plot_limits(options) + .sn_plot_theme()
+}
+
+# For a Cox risk set let p be its probabilities at the returned point.
+# A perturbation v with range at most one produces probabilities
+# q_i = p_i (1 + v_i - sum_j p_j v_j). This holds for each Efron substep
+# as well, including zero weights. The perturbation of the total score
+# is exactly the loss Hessian times v. Since log(t) <= t - 1, each
+# KL(q,p) is at most Var_p(v). Their weighted sum is v' Hessian v.
+# No risk set probabilities or n by n matrices need to be stored.
+.free_cox_step <- function(H, error, probe, pos, mult) {
+  if (ncol(H) > nrow(H)) return(NULL)
+  K <- vapply(seq_len(ncol(H)), function(j) {
+    column <- numeric(length(mult$weights))
+    column[pos] <- H[, j]
+    probe(column)$hvp[pos] * mult$scale
+  }, numeric(nrow(H)))
+  M <- crossprod(H, K)
+  r <- tryCatch(chol((M + t(M)) * 0.5), error = function(e) NULL)
+  if (is.null(r) || rcond(r) < 1e-9) return(NULL)
+  b <- backsolve(r, backsolve(r, error, transpose = TRUE))
+  v <- as.numeric(H %*% b)
+  if (any(!is.finite(v)) || diff(range(v)) > 1) return(NULL)
+  change <- as.numeric(K %*% b)
+  list(delta = change, fy = abs(sum(v * change)))
+}
+
+.free_cox_fit <- function(m, args, original, inp, gamma, penalty) {
+  n <- inp$n; p <- ncol(original); raw <- m$raw
+  mc <- penalty %in% c("genmcp", "groupfusedmcp")
+  args$x <- m$x
+  args$.rows <- NULL
+  args$.free_checked <- TRUE
+  w <- if (raw) inp$weights else inp$weights * n / sum(inp$weights)
+  curvature <- if (mc) .mcp_mean_curvature(original, w, TRUE, p) else 1
+  if (mc) {
+    args$gamma <- gamma * .mcp_mean_curvature(m$x, w, TRUE, p) / curvature
+    if (!is.finite(args$gamma) || args$gamma <= 1) return(NULL)
+  }
+  f <- .call_by_name(".sparsenal_cox", args)
+  if (mc) f$gamma <- gamma
+  # The Cox likelihood is invariant to a common additive constant.
+  # Keep the centered predictor for the numerical work and return
+  # the uncentered linear predictor for new data.
+  .free_cox_recover(m, f, original, inp, gamma, penalty, w, curvature)
+}
+
+.free_cox_recover <- function(m, f, original, inp, gamma, penalty, w, curvature) {
+  raw <- m$raw
+  n <- inp$n
+  p <- ncol(original)
+  rec <- .free_back(m, f$beta, rep(0, length(f$lambda)))
+  B <- f$beta <- rec$beta
+  f$free_recovery <- TRUE
+  f$df <- if (penalty == "groupfused") .groupfused_df(f$D, B, TRUE) else
+    as.integer(colSums(abs(B) > if (raw) 1e-10 else 0))
+  scale <- if (!raw && f$standardize) standardize_inputs(original, numeric(n), TRUE, w)$scale else rep(1, p)
+  V <- if (raw) .free_contrasts(f$D, B) else B * scale
+  gid <- if (raw) f$d.groups else if (!is.null(f$groups)) as.integer(factor(f$groups)) - 1L
+  gw <- f$group.weights %||% f$d.weights %||% f$penalty.factor %||% rep(1, nrow(V))
+  pen <- vapply(seq_along(f$lambda), function(j) {
+    v <- V[, j]
+    size <- if (is.null(gid)) abs(v) else .group_norms(v, gid, length(gw))
+    a <- f$lambda[j] * gw
+    if (grepl("mcp", penalty, fixed = TRUE))
+      return(sum(ifelse(size <= gamma * a / curvature, a * size - curvature * size^2 / (2 * gamma),
+                        gamma * a^2 / (2 * curvature))))
+    if (penalty == "twin.b") return(sum(a * .ncg_twin_rho(size, f$tau, 1L)))
+    if (any(is.infinite(gw) & size > 0)) return(Inf)
+    sum((a * size)[is.finite(gw)])
+  }, numeric(1))
+  eta <- .free_predict(original, B, rec$a0)
+  E <- eta + inp$offset
+  mult <- if (raw) n else 1
+  probe <- function(j, u) cox_probe_cpp(E[, j], inp$time, inp$status, w, inp$strata, u, inp$efron)
+  value <- rep(Inf, ncol(B))
+  U <- matrix(NA_real_, n, ncol(B))
+  for (j in seq_len(ncol(B))) {
+    at <- tryCatch(probe(j, numeric(n)), error = function(e) NULL)
+    if (is.null(at)) next
+    U[, j] <- mult * at$grad
+    value[j] <- mult * at$value
+  }
+  f$objective <- value + pen
+  f$penalty_value <- pen
+  f$deviance <- if (raw) 2 * value else 2 * sum(inp$weights) * value
+  f$dev.ratio <- 1 - f$deviance / f$nulldev
+  # The final column is the additive constant. All risk set scores and
+  # Hessian products sum to zero within each stratum.
+  m$design <- m$design[, -ncol(m$design), drop = FALSE]
+  m$intercept <- FALSE
+  m$fac <- NULL
+  s <- list(penalty = penalty, family = list(family = "cox"), gamma = gamma,
+            tau = f$tau, center = numeric(p), scale = scale, curvature = curvature,
+            resolved = list(observation_weights = w, offset = inp$offset))
+  tmp <- f
+  tmp$fit_spec <- s
+  if (!raw) tmp$groups <- gid
+  loss <- list(score = U[m$ok, , drop = FALSE], step = function(j, H, error)
+    .free_cox_step(H, error, function(v) probe(j, v), m$ok,
+                   list(weights = w, scale = mult / n)))
+  check <- .free_check(m, tmp, original, inp$status, eta, f, loss, if (raw) V)
+  if (is.null(check)) check <- list(kkt = Inf, gap = Inf)
+  name <- if (is.null(f$gap)) "local_gap" else "gap"
+  f$kkt <- pmax(f$kkt, check$kkt)
+  f[[name]] <- pmax(f[[name]], check$gap)
+  f$converged <- f$converged & is.finite(f$kkt) & f$kkt <= f$tol & is.finite(f$objective)
+  pass <- f$converged & is.finite(f[[name]]) & f[[name]] <= f$tol
+  if (any(f$certified & !pass)) warning(sprintf(
+    "The Cox certificate in the original coordinates failed at %d of %d penalty values. Inspect fit$certified.",
+    sum(f$certified & !pass), length(pass)), call. = FALSE)
+  f$certified <- f$certified & pass
+  f
 }

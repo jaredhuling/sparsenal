@@ -31,6 +31,21 @@
   # a constant column has a standard deviation at rounding level
   scale[!(scale > 1e-10 * (abs(center) + sqrt(as.numeric(Matrix::crossprod(x^2, w)))))] <- 1
   if (!dense) center[] <- 0
+  # Rounding two nearly equal free columns separately can change
+  # their difference. These columns carry no penalty. Keep their raw
+  # values until the change of basis, including for the calibration fit.
+  gw <- args[["group.weights"]]
+  if (startsWith(penalty, "group") && is.numeric(gw) && isTRUE(any(gw == 0))) {
+    sp <- tryCatch(.robust_penalty_spec(x, "group", NULL, args[["groups"]], NULL, gw),
+                   error = function(e) NULL)
+    if (!is.null(sp)) {
+      A <- which(sp$group.weights[sp$id] == 0)
+      if (length(.free_screen(x, NULL, A, w, intercept, n, ncol(x)))) {
+        center[A] <- 0
+        scale[A] <- 1
+      }
+    }
+  }
   z <- if (dense) .sweep_cols(.sweep_cols(x, center, "-"), scale, "/") else x %*% Matrix::Diagonal(x = 1 / scale)
   dimnames(z) <- list(rownames(x), input$x_names)
   list(x = z, center = center, scale = scale)

@@ -89,7 +89,13 @@
   if (!is.logical(standardize) || length(standardize) != 1L || is.na(standardize))
     stop("standardize must be TRUE or FALSE", call. = FALSE)
   op <- .direct_overlap_operator(args[["groups"]], p, args[["group.weights"]], args[["alpha"]] %||% 0, penalty)
-  s <- standardize_inputs(x, if (gaussian) y - (obs$offset %||% 0) else y, standardize, w)
+  # Direct groups may leave some coefficients entirely unpenalized.
+  # Test their dependence on the original columns, before centering.
+  mapping <- if (op$alpha == 0 && (length(unique(op$D@p)) != ncol(op$D) + 1L ||
+                                  any(op$v == 0)))
+    .free_design(x, "groupfused", op$D, 0, NULL, NULL, NULL, op$v, 0,
+                 TRUE, w, NULL, op$id)
+  s <- standardize_inputs(mapping$x %||% x, if (gaussian) y - (obs$offset %||% 0) else y, standardize, w)
   Xs <- unname(s$Xs)
   gamma <- args[["gamma"]] %||% 3
   curvature <- if (!gaussian && penalty == "groupmcp") {
@@ -109,8 +115,20 @@
   # The messages of the inner fit name its penalty; the one below replaces them.
   fit <- withCallingHandlers(do.call(.sparsenal_fit, inner, quote = TRUE), warning = function(e)
     if (grepl("did not reach", conditionMessage(e), fixed = TRUE)) invokeRestart("muffleWarning"))
-  fit <- .direct_overlap_result(fit, 1 / n, s, if (is.null(colnames(x))) NULL else colnames(x))
-  if (gaussian) fit$a0 <- s$ybar + fit$a0
+  if (!is.null(mapping)) {
+    # A row of D selects one standardized coefficient. Its scale
+    # belongs in the original-coordinate contrast.
+    D <- op$D %*% Matrix::Diagonal(x = s$scale)
+    fit <- .free_outer(fit, mapping, x, y, D, s$scale, s$center, w, obs$offset,
+                       gamma / (curvature %||% 1), if (gaussian) s$ybar else 0)
+    fit <- .direct_overlap_result(fit, 1 / n, list(scale = 1, center = numeric(p)), colnames(x))
+    orig <- standardize_inputs(x, y, standardize, w)
+    s$center <- orig$center
+    s$scale <- orig$scale
+  } else {
+    fit <- .direct_overlap_result(fit, 1 / n, s, colnames(x))
+    if (gaussian) fit$a0 <- s$ybar + fit$a0
+  }
   fit$penalty <- penalty; fit$groups <- args[["groups"]]; fit$group.weights <- op$w; fit$overlap <- "direct"
   fit$standardize <- standardize; fit$call <- call
   if (penalty == "sgl") fit$alpha <- op$alpha else fit$gamma <- gamma
@@ -167,12 +185,26 @@
                                 standardize, tol, dfmax, pmax, fdev, devmax, max_irls, call) {
   n <- inp$n; total <- sum(inp$weights)
   op <- .direct_overlap_operator(groups, ncol(x), group.weights, alpha, penalty)
-  s <- standardize_inputs(x, numeric(n), standardize, inp$weights * n / total)
+  w <- inp$weights
+  # Direct groups may leave some coefficients entirely unpenalized.
+  # Test their dependence on the original columns, before centering.
+  mapping <- if (op$alpha == 0 && (length(unique(op$D@p)) != ncol(op$D) + 1L ||
+                                  any(op$v == 0)))
+    .free_design(x, "groupfused", op$D, 0, NULL, NULL, NULL, op$v, 0,
+                 TRUE, w, NULL, op$id)
+  s <- standardize_inputs(mapping$x %||% x, numeric(n), standardize, inp$weights * n / total)
   Xs <- unname(s$Xs)
   mcp <- penalty == "groupmcp"
   fit <- .cox_structured(Xs, inp, if (mcp) "groupfusedmcp" else "groupfused", if (!is.null(lambda)) total * lambda,
     nlambda, ratio, if (mcp) .direct_overlap_gamma(gamma, Xs, inp$weights * n / total) else gamma,
     op$D, NULL, op$id, op$v, tol, dfmax, pmax, fdev, devmax, max_irls, NULL, call)
+  if (!is.null(mapping)) {
+    # A row of D selects one standardized coefficient. Its scale
+    # belongs in the original-coordinate contrast.
+    D <- op$D %*% Matrix::Diagonal(x = s$scale)
+    fit <- .free_outer(fit, mapping, x, NULL, D, s$scale, s$center, w, inp$offset, gamma, inp = inp)
+    s <- list(scale = 1, center = numeric(ncol(x)))
+  }
   fit <- .direct_overlap_result(fit, 1 / total, s, colnames(x))
   fit$penalty <- penalty; fit$groups <- groups; fit$group.weights <- op$w; fit$overlap <- "direct"
   fit$standardize <- standardize

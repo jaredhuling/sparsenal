@@ -7,8 +7,8 @@
 genlasso_dual_gap(fit, x, y)
 }
 \arguments{
-\item{fit}{a Gaussian \code{sparsenal} fit with \code{penalty = "genlasso"} and
-\code{gamma = 0}. Fits with \code{gamma > 0} and GLM families are not yet supported.}
+\item{fit}{a Gaussian \code{sparsenal} fit with the identity link, no intercept,
+\code{penalty = "genlasso"} and \code{gamma = 0}.}
 
 \item{x, y}{the design (\code{NULL} for the signal approximator \code{X = I}) and
 response used for the fit. Weights and offsets are not supported.}
@@ -20,8 +20,9 @@ needed none) and \code{residual} (relative equality residual of the dual point,
 which should be at rounding level).
 }
 \description{
-Computes, at every lambda of a \code{penalty = "genlasso"} Gaussian fit, the
-primal objective, a feasible dual objective and their difference. The gap
+For Gaussian regression with the identity link and \code{penalty = "genlasso"},
+computes the primal objective, a feasible dual objective and their
+difference at each value of lambda. The gap
 bounds the objective error from above, \verb{P(beta) - P* <= gap}, which the
 relative KKT certificate does not do when \code{D} is badly conditioned (for
 example second differences, where \verb{cond(D D')} grows like \code{p^4}). Fits
@@ -35,8 +36,14 @@ intercept). Its Fenchel dual is \verb{max -y'u - 1/2 ||u||^2} subject to
 \verb{-X'u = D'z}, \verb{|z| <= lambda}. The dual point starts from \verb{u = X beta - y},
 is projected so that \verb{X'u} is orthogonal to the null space of \code{D}, \code{z} then
 solves \verb{D'z = -X'u}, and \verb{(u, z)} is scaled into the box. Scaling keeps the
-point feasible because the feasible set is convex and contains zero, so the
-bound is valid for any fit.
+point feasible because the feasible set is convex and contains zero. The
+projection uses the full QR basis for the unpenalized directions. When
+nearly dependent columns cancel, small rounding errors can change this
+space appreciably. For selections and pairwise differences the function
+can reconstruct the directions by compensated summation on the original
+design. It uses the conservative dual value zero if it cannot resolve a
+suspect projection or if the number of directions reaches the sample size.
+As with the primal objective, the reported bound is subject to rounding.
 
 The bound is tight when the objective error is large relative to the
 tolerance. It can be loose by orders of magnitude when \verb{D D'} is badly

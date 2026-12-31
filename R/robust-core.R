@@ -690,7 +690,7 @@
   level
 }
 
-.robust_lad_pilot <- function(x, y, D, split, intercept, group_spec) {
+.robust_lad_pilot <- function(x, y, D, split, intercept, group_spec, recover = NULL) {
   P <- split$pilot; C <- split$calibration
   level <- .robust_lad_pivotal_level(x[P, , drop = FALSE], D, intercept, group_spec,
     split$seed + 7919L)
@@ -725,7 +725,11 @@
     if (inherits(f, "error") || !identical(f$status, "validated_numerically"))
       return(list(mad = NA_real_, beta = NULL))
     b <- c(if (intercept) f$intercept, as.numeric(f$beta))
-    r <- y[C] - (if (intercept) f$intercept else 0) - as.numeric(x[C, , drop = FALSE] %*% f$beta)
+    if (!is.null(recover)) {
+      ans <- recover(b)
+      b <- ans$beta
+      r <- ans$residual
+    } else r <- y[C] - (if (intercept) f$intercept else 0) - as.numeric(x[C, , drop = FALSE] %*% f$beta)
     list(mad = stats::mad(r, constant = 1 / stats::qnorm(0.75)), beta = b, residual = r)
   })
   mads <- vapply(path, `[[`, numeric(1), "mad")
@@ -747,8 +751,26 @@
       !setequal(c(split$pilot, split$calibration), training))
     stop("pilot and calibration rows must partition training and meet minimum sizes", call. = FALSE)
   pilot <- match.arg(pilot, c("lad", "gaussian"))
+  # Estimate the change of basis from the pilot subset alone. Each
+  # candidate is mapped back before computing its calibration residuals.
+  recover <- NULL
+  if (!is.null(group_spec) || !.robust_identity_D(D)) {
+    pp <- split$pilot
+    m <- .robust_free_map(x[pp, , drop = FALSE], D, group_spec, intercept, NULL)
+    if (!is.null(m)) {
+      xc <- x[split$calibration, , drop = FALSE]
+      x <- .free_apply(m, x)
+      recover <- function(b) {
+        rec <- .free_back(m, matrix(if (intercept) b[-1L] else b, ncol = 1L),
+                          if (intercept) b[1L] else 0)
+        list(beta = c(if (intercept) rec$a0, as.numeric(rec$beta)),
+             residual = y[split$calibration] -
+               as.numeric(.free_predict(xc, rec$beta, rec$a0)))
+      }
+    }
+  }
   if (pilot == "lad") {
-    lad <- .robust_lad_pilot(x, y, D, split, intercept, group_spec)
+    lad <- .robust_lad_pilot(x, y, D, split, intercept, group_spec, recover)
     scale <- lad$scale
     y_reference <- max(abs(y[training] - stats::median(y[training])))
     if (!is.finite(scale) || scale <= 0 || scale <= relative_floor * y_reference)
@@ -794,7 +816,11 @@
   if (!isTRUE(pilot$certified[1L]))
     stop("Gaussian scale pilot failed its own numerical certificate", call. = FALSE)
   b <- as.numeric(pilot$beta[, 1L])
-  residual <- y[split$calibration] - as.numeric(XF[split$calibration, , drop = FALSE] %*% b)
+  if (!is.null(recover)) {
+    ans <- recover(b)
+    b <- ans$beta
+    residual <- ans$residual
+  } else residual <- y[split$calibration] - as.numeric(XF[split$calibration, , drop = FALSE] %*% b)
   scale <- stats::mad(residual, constant = 1 / stats::qnorm(0.75))
   y_reference <- max(abs(y[training] - stats::median(y[training])))
   if (!is.finite(scale) || scale <= 0 || scale <= relative_floor * y_reference)

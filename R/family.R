@@ -358,9 +358,9 @@ glm_family_spec <- function(family) {
 # starting means instead and can fail or diverge with bounded links, probit
 # and cloglog. It is used only when the score does not vanish, and the fit
 # with the smaller loss is returned.
-.glm_unpenalized_fit <- function(Z, y, spec, weights, offset) {
+.glm_unpenalized_fit <- function(Z, y, spec, weights, offset, full_rank = FALSE) {
   y <- as.double(y); weights <- as.double(weights); offset <- as.double(offset)
-  if (ncol(Z) > 1L) {
+  if (!full_rank && ncol(Z) > 1L) {
     # Dependent columns get the coefficient zero.
     qz <- qr(Z, tol = 1e-9)
     if (qz$rank < ncol(Z)) {
@@ -1104,6 +1104,7 @@ NULL
   Ds <- .as_dgC_matrix(Dm)
   one <- if (intercept) matrix(1.0, n, 1) else NULL
   N <- trend <- NULL
+  full_rank <- FALSE
   if (gamma > 0) {
     # gamma > 0: the head is beta = 0 exactly; base point = intercept-only fit
     # (or the empty fit when there is no intercept).
@@ -1129,6 +1130,7 @@ NULL
     # point depends only on span(Z), so keep a basis of it.
     if (!is.null(Z) && ncol(Z) > 1) {
       qz <- qr(Z, tol = 1e-9)
+      full_rank <- qz$rank == ncol(Z)
       if (qz$rank < ncol(Z)) {
         keep <- qz$pivot[seq_len(qz$rank)]
         Z <- Z[, keep, drop = FALSE]; zcol <- zcol[keep]
@@ -1145,7 +1147,7 @@ NULL
       hf <- suppressWarnings(glm.fit(Z, y, weights = weights, offset = offset, family = fam,
                                      control = glm.control(epsilon = 1e-12, maxit = 100L)))
     } else {
-      hf <- .glm_unpenalized_fit(Z, y, spec, weights, offset)
+      hf <- .glm_unpenalized_fit(Z, y, spec, weights, offset, full_rank = full_rank)
     }
     eta <- as.numeric(Z %*% hf$coefficients) + offset
     # The head solution as (beta, a0): eta - offset = a0 + x beta with

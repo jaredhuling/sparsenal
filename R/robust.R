@@ -330,6 +330,14 @@ fit_robust <- function(x, y, penalty = "lasso", D = NULL, lambda = NULL, delta =
     }
     lambda <- scale_contract$lambda; delta <- scale_contract$delta
   }
+  original <- x
+  mapping <- if (base %in% c("genlasso", "groupfused") ||
+                 (base == "group" && any(group_spec$group.weights == 0)))
+    .robust_free_map(x, D, group_spec, intercept, weights)
+  if (!is.null(mapping)) x <- mapping$x
+  recover <- function(f, lam) if (is.null(mapping)) f else
+    .robust_recover(f, mapping, original, y, group_spec, penalty, lam, delta, weights,
+                    intercept, gamma, tau, audit_tol)
   controls <- list(solver_tol = solver_tol, audit_tol = audit_tol,
     max_outer = max_outer, max_inner = max_inner, dual_maxit = dual_maxit,
     projection_maxit = projection_maxit)
@@ -364,7 +372,7 @@ fit_robust <- function(x, y, penalty = "lasso", D = NULL, lambda = NULL, delta =
     t0 <- proc.time()[3]
     fits <- if (nonconvex) {
       x <- xs()
-      setup <- .robust_nonconvex_setup(penalty, x, weights, intercept, group_spec, gamma, tau)
+      setup <- .robust_nonconvex_setup(penalty, original, weights, intercept, group_spec, gamma, tau)
       .robust_nonconvex_lambda_path(x, y, D, lambda,
         if (explicit) c(100, 30, 10, 3, 1) else .robust_mcp_path_alphas(alpha[1L]) / alpha[1L],
         delta, weights, intercept, controls, setup$solver, setup$args)
@@ -380,7 +388,7 @@ fit_robust <- function(x, y, penalty = "lasso", D = NULL, lambda = NULL, delta =
       if (inherits(f, "error")) f <- solver_error(f, lambda[k])
       sc <- scale_contract
       if (!is.null(sc)) { sc$alpha <- alpha[k]; sc$lambda <- lambda[k] }
-      fit_object(f, lambda[k], alpha[k], sc)
+      fit_object(recover(f, lambda[k]), lambda[k], alpha[k], sc)
     })
     labels <- .robust_path_names(lambda)
     beta <- matrix(vapply(fits, function(f) as.numeric(f$beta), numeric(ncol(x))),
@@ -392,6 +400,7 @@ fit_robust <- function(x, y, penalty = "lasso", D = NULL, lambda = NULL, delta =
       lambda = lambda, alpha = if (explicit) NULL else alpha, delta = delta,
       kappa = if (explicit) NULL else kappa, status = status, audit = audit,
       objective = vapply(fits, function(f) f$nonconvex$objective %||% f$audit$objective %||% NA_real_, numeric(1)),
+      free_recovery = !is.null(mapping),
       outlier = do.call(cbind, lapply(fits, function(f)
         if (is.null(f$outlier)) rep(NA_real_, length(y)) else f$outlier)),
       seconds = vapply(fits, function(f) as.numeric(f$solver_seconds %||% NA_real_), numeric(1)),
@@ -411,7 +420,7 @@ fit_robust <- function(x, y, penalty = "lasso", D = NULL, lambda = NULL, delta =
   }
   solved <- if (nonconvex) {
     x <- xs()
-    setup <- .robust_nonconvex_setup(penalty, x, weights, intercept, group_spec, gamma, tau)
+    setup <- .robust_nonconvex_setup(penalty, original, weights, intercept, group_spec, gamma, tau)
     ratios <- if (explicit) c(100, 30, 10, 3, 1) else .robust_mcp_path_alphas(alpha) / alpha
     .robust_nonconvex_path(x, y, D, lambda * ratios, format(lambda * ratios, digits = 15), delta,
       weights, intercept, list(solver_tol = solver_tol, audit_tol = audit_tol,
@@ -430,6 +439,7 @@ fit_robust <- function(x, y, penalty = "lasso", D = NULL, lambda = NULL, delta =
       configuration = list(lambda = lambda, delta = delta, intercept = intercept,
         solver_tol = solver_tol, audit_tol = audit_tol), error = conditionMessage(solved))
   }
+  solved <- recover(solved, lambda)
   names(solved$beta) <- x_names %||% paste0("V", seq_len(ncol(x)))
   structure(c(solved, list(call = match.call(), penalty = penalty, D = D,
     groups = group_spec$groups, d.groups = group_spec$d.groups,
@@ -702,12 +712,14 @@ cv_robust <- function(x, y, penalty = "lasso", D = NULL, level = NULL,
   if (nfolds > n) stop("nfolds cannot exceed the number of observations", call. = FALSE)
   # MCP fits follow the fixed alpha path in each fold (R/robust-nonconvex.R),
   # sharing that fold's solved path points across the alpha grid.
+  check_free <- base %in% c("genlasso", "groupfused") ||
+                (base == "group" && any(group_spec$group.weights == 0))
   mcp_caches <- list()
-  mcp_fit <- function(rows, alpha_target, lambda_scale, delta, cache) {
+  mcp_fit <- function(rows, alpha_target, lambda_scale, delta, cache, work) {
     setup <- .robust_nonconvex_setup(penalty, x[rows, , drop = FALSE], rep(1, length(rows)),
       intercept, group_spec, gamma, tau)
     path <- .robust_mcp_path_alphas(alpha_target)
-    .robust_nonconvex_path(x[rows, , drop = FALSE], y[rows], D, lambda_scale * path,
+    .robust_nonconvex_path(work, y[rows], D, lambda_scale * path,
       format(path, digits = 15), delta, rep(1, length(rows)), intercept,
       list(solver_tol = solver_tol, audit_tol = audit_tol, max_outer = max_outer,
         max_inner = max_inner, dual_maxit = dual_maxit, projection_maxit = projection_maxit),
@@ -762,7 +774,13 @@ cv_robust <- function(x, y, penalty = "lasso", D = NULL, level = NULL,
     scale_contracts[[k]] <- sc
     if (is.null(fold_fits[[k]])) fold_fits[[k]] <- vector("list", length(alpha)) else
       length(fold_fits[[k]]) <- length(alpha)
-    workspace <- if (reuse && !nonconvex) .robust_cv_workspace(x[an, , drop = FALSE], y[an],
+    fold_x <- x[an, , drop = FALSE]
+    mapping <- if (check_free) .robust_free_map(fold_x, D, group_spec, intercept, NULL)
+    work <- if (is.null(mapping)) fold_x else mapping$x
+    if (!is.null(mapping)) {
+      work <- .robust_as_csc(work)
+    }
+    workspace <- if (reuse && !nonconvex) .robust_cv_workspace(work, y[an],
       D, sc$delta, intercept) else NULL
     if (nonconvex && (length(mcp_caches) < k || is.null(mcp_caches[[k]])))
       mcp_caches[[k]] <- new.env(parent = emptyenv())
@@ -778,15 +796,18 @@ cv_robust <- function(x, y, penalty = "lasso", D = NULL, level = NULL,
         alpha[done] > alpha[order_j[1L]]]
       previous <- if (length(done)) fold_fits[[k]][[done[which.min(alpha[done])]]] else NULL
       path_fits <- vector("list", length(alpha))
-      path_fits[order_j] <- .robust_convex_path(solve, x[an, , drop = FALSE], y[an], D,
+      path_fits[order_j] <- .robust_convex_path(solve, work, y[an], D,
         sc$lambda_by_alpha[order_j], sc$delta, rep(1, length(an)), intercept,
         list(solver_tol, audit_tol, max_outer, max_inner, dual_maxit, projection_maxit),
-        workspace, if (is.null(workspace)) NULL else previous)
+        workspace, if (is.null(workspace) || !is.null(mapping)) NULL else previous)
     }
     for (j in pending) {
       lambda_j <- sc$lambda_by_alpha[j]
       fit <- if (nonconvex) mcp_fit(an, alpha[j], length(an) * sc$scale, sc$delta,
-        mcp_caches[[k]]) else path_fits[[j]]
+        mcp_caches[[k]], work) else path_fits[[j]]
+      if (!is.null(mapping))
+        fit <- .robust_recover(fit, mapping, fold_x, y[an], group_spec, penalty, lambda_j, sc$delta,
+                               rep(1, length(an)), intercept, gamma, tau, audit_tol)
       if (inherits(fit, "error")) {
         fold_fits[[k]][[j]] <- list(alpha = alpha[j], status = "solver_error",
           beta = NULL, intercept = NA_real_, audit = NULL, error = conditionMessage(fit))
@@ -798,7 +819,7 @@ cv_robust <- function(x, y, penalty = "lasso", D = NULL, level = NULL,
         status <- fit$status; passed <- identical(status, "validated_numerically")
         error_text <- if (passed) "" else "original-Huber audit did not pass"
         if (passed) {
-          pred <- as.numeric(fit$intercept + x[va, , drop = FALSE] %*% fit$beta)
+          pred <- .robust_predict_values(fit, x[va, , drop = FALSE])
           predictions[va, j] <- pred
           score <- mean(.robust_huber_loss((y[va] - pred) / sc$scale, kappa))
           absolute <- mean(abs(y[va] - pred))
@@ -867,27 +888,34 @@ cv_robust <- function(x, y, penalty = "lasso", D = NULL, level = NULL,
     if (inherits(final_scale, "error")) {
       final_error <- conditionMessage(final_scale); final_scale <- NULL
     } else {
+      mapping <- if (check_free) .robust_free_map(x, D, group_spec, intercept, NULL)
+      work <- if (is.null(mapping)) x else .robust_as_csc(mapping$x)
       if (nonconvex) {
         attempt <- mcp_fit(seq_len(n), selected_alpha, n * final_scale$scale,
-          final_scale$delta, new.env(parent = emptyenv()))
+          final_scale$delta, new.env(parent = emptyenv()), work)
       } else if (reuse && any(alpha > selected_alpha)) {
         # Start a full-training path before a cold selected-alpha solve can
         # consume the shared budget. The helper represents this as an actual
         # unstarted state (`initial = NULL`), not fabricated solver telemetry.
-        final_recovery <- .robust_final_recover(NULL, solve, x, y, D,
+        final_recovery <- .robust_final_recover(NULL, solve, work, y, D,
           alpha, selected_alpha, final_scale, intercept, solver_tol, audit_tol,
           max_outer, max_inner, dual_maxit, projection_maxit)
         attempt <- final_recovery$fit
       } else {
-        attempt <- tryCatch(solve(x, y, D, final_scale$lambda,
+        attempt <- tryCatch(solve(work, y, D, final_scale$lambda,
           final_scale$delta, rep(1, n), intercept, solver_tol, audit_tol,
           max_outer, max_inner, dual_maxit, projection_maxit), error = function(e) e)
         if (reuse && !inherits(attempt, "error") && !isTRUE(attempt$audit$valid)) {
-          final_recovery <- .robust_final_recover(attempt, solve, x, y, D,
+          final_recovery <- .robust_final_recover(attempt, solve, work, y, D,
             alpha, selected_alpha, final_scale, intercept, solver_tol, audit_tol,
             max_outer, max_inner, dual_maxit, projection_maxit)
           attempt <- final_recovery$fit
         }
+      }
+      if (!is.null(mapping) && !is.null(attempt)) {
+        attempt <- .robust_recover(attempt, mapping, x, y, group_spec, penalty, final_scale$lambda,
+           final_scale$delta, rep(1, n), intercept, gamma, tau, audit_tol)
+        if (!is.null(final_recovery)) final_recovery$fit <- attempt
       }
       if (inherits(attempt, "error")) final_error <- conditionMessage(attempt) else {
         if (is.null(attempt)) {
@@ -981,7 +1009,7 @@ predict.sparsenal_robust_fit <- function(object, newx, ...) {
   if (!identical(object$status, "validated_numerically"))
     stop("prediction is blocked because the original-Huber audit did not pass", call. = FALSE)
   newx <- .robust_newx(object, newx)
-  as.numeric(object$intercept + newx %*% object$beta)
+  .robust_predict_values(object, newx)
 }
 
 #' @export

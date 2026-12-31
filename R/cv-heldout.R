@@ -141,6 +141,7 @@
 # itself. The pointwise loss is native and the weighted mean is cv_measure's.
 .cv_fold_loss_native <- function(fit, x, test, y, offset, weights, family, type.measure) {
   if (!.cv_overhead_native() || !identical(getOption("matprod"), "default")) return(NULL)
+  if (isTRUE(fit$fit_spec$free_recovery)) return(NULL)  # use compensated predictions
   codes <- .cv_heldout_codes(fit, family, type.measure)
   if (is.null(codes)) return(NULL)
   sparse <- methods::is(x, "sparseMatrix")

@@ -69,6 +69,18 @@ cv_heldout_pointwise_cpp <- function(xb, a0, offset, y, link, measure) {
     .Call(`_sparsenal_cv_heldout_pointwise_cpp`, xb, a0, offset, y, link, measure)
 }
 
+.domain_coef <- function(A, y, w, off, code, lambda, beta, a0, kkt, kind, gid, gw, pf, alpha, gamma, lambda1, theta, adaptive, tol, direct) {
+    .Call(`_sparsenal_domain_coef`, A, y, w, off, code, lambda, beta, a0, kkt, kind, gid, gw, pf, alpha, gamma, lambda1, theta, adaptive, tol, direct)
+}
+
+.compensated_product <- function(X, B, a) {
+    .Call(`_sparsenal_compensated_product`, X, B, a)
+}
+
+.free_screen <- function(x, D, free_cols, weights, intercept, n, p) {
+    .Call(`_sparsenal_free_screen`, x, D, free_cols, weights, intercept, n, p)
+}
+
 genlasso_polish_dense_cpp <- function(A, y, weights, offset, code, theta, var_power, D, lambda, gamma, beta, a0, tol, kkt0, identity = FALSE, hints = NULL, accept_any = FALSE) {
     .Call(`_sparsenal_genlasso_polish_dense_cpp`, A, y, weights, offset, code, theta, var_power, D, lambda, gamma, beta, a0, tol, kkt0, identity, hints, accept_any)
 }

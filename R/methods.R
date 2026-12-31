@@ -90,8 +90,9 @@ predict.sparsenal <- function(object, newx, s = NULL, newoffset = NULL,
                  ncol(newx), nrow(object$beta)), call. = FALSE)
   # Materialize only the n_new x selected-lambda result, never a dense n_new x p
   # copy of the input. Keep the public prediction return type a base matrix.
-  eta <- .sweep_cols(.xbeta(newx, object$beta[, cols, drop = FALSE]),
-                     object$a0[cols], "+")
+  eta <- if (isTRUE(object$fit_spec$free_recovery))
+    .free_predict(newx, object$beta[, cols, drop = FALSE], object$a0[cols]) else
+    .sweep_cols(.xbeta(newx, object$beta[, cols, drop = FALSE]), object$a0[cols], "+")
   if (!is.null(newoffset)) {
     newoffset <- as.numeric(newoffset)
     if (length(newoffset) != nrow(newx))

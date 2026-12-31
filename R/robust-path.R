@@ -157,7 +157,8 @@ predict.sparsenal_robust_path <- function(object, newx, s = NULL, ...) {
   ok <- .robust_path_blocked(object, cols, s)
   newx <- .robust_newx(list(beta = object$beta[, 1L], x_names = object$x_names), newx)
   beta <- object$beta[, cols, drop = FALSE]; beta[, !ok] <- 0
-  out <- sweep(as.matrix(newx %*% beta), 2L, object$intercept[cols], "+")
+  out <- if (isTRUE(object$free_recovery)) .free_predict(newx, beta, object$intercept[cols]) else
+    sweep(as.matrix(newx %*% beta), 2L, object$intercept[cols], "+")
   out[, !ok] <- NA_real_
   colnames(out) <- colnames(object$beta)[cols]
   out

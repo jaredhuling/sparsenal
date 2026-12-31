@@ -81,11 +81,30 @@
 }
 
 .coef_certify_glm <- function(A, s, y, weights, offset, spec, lambda, beta, a0, kkt, dev,
-                              cargs, tol, polish = TRUE) {
+                              cargs, tol, polish = TRUE, direct = FALSE) {
   # The bound needs a loss convex in the linear predictor; the Gaussian log
   # and inverse and the Gamma identity links keep the stationarity residual
   # alone (as for the lasso, residual_type "stationarity").
   if (!.family_eta_convex(spec)) return(NULL)
+  # A finite endpoint can have a nonzero normal multiplier. The
+  # working least squares residual alone is unreliable there. SGL,
+  # MCP and SSL use the graph projection check in domain_coef.cpp.
+  if (spec$code %in% c(6L, 8L, 9L) && cargs$kind %in% 0:3) {
+    k <- length(lambda)
+    out <- .domain_coef(A, y, weights, offset, spec$code, lambda, as.matrix(beta),
+      a0, kkt, cargs$kind, cargs$group_id, cargs$group_weights, cargs$pf %||% numeric(),
+      cargs$alpha, cargs$gamma, cargs$lambda1, cargs$theta %||% numeric(),
+      cargs$ssl_adaptive, tol, direct)
+    # The domain certificate, like the lasso's, is a KKT test only.
+    out$gap <- rep(NA_real_, k)
+    out$dev <- dev
+    for (i in if (direct) seq_len(k) else which(out$polished)) {
+      e <- as.numeric(A %*% out$beta[, i]) + out$a0[i] + offset
+      keep <- weights > 0
+      out$dev[i] <- sum(spec$family$dev.resids(y[keep], spec$family$linkinv(e[keep]), weights[keep]))
+    }
+    return(out)
+  }
   # Saturation threshold of the refinement (fraction of deviance explained
   # above 0.999, the package's devmax default): see coef_glm_certify_point.
   sat_dev <- 1e-3 * .compute_nulldev(y, spec$family, weights, offset)
@@ -206,6 +225,11 @@
   path$beta <- cert$beta; path$kkt <- cert$kkt
   path$local_gap <- as.numeric(cert$gap); path$polished <- as.logical(cert$polished)
   if (!is.null(spec)) { path$a0 <- cert$a0; if (length(path$dev) >= k) path$dev <- cert$dev }
+  if (!is.null(cert$iterations) && !is.null(path$diagnostics)) {
+    path$diagnostics$domain_iterations <- cert$iterations
+    use <- cert$iterations > 0L
+    path$diagnostics$algorithms[use] <- paste0(path$diagnostics$algorithms[use], "+domain-admm")
+  }
   if (!is.null(cargs$theta)) path$theta <- cert$theta
   if (any(path$polished) && !is.null(path$converged))
     path$converged[path$polished] <- path$kkt[path$polished] <= tol
@@ -247,6 +271,9 @@
   beta <- as.matrix(path$beta); k <- ncol(beta)
   if (!k) return(path)
   dev <- if (length(path$dev) >= k) path$dev[seq_len(k)] else rep(NA_real_, k)
+  # .coef_path_certify checks these points once. There is no
+  # preliminary duality gap for a closed domain.
+  if (spec$code %in% c(6L, 8L, 9L)) return(path)
   c0 <- .coef_certify_glm(A, s, y, weights, offset, spec, lambda[seq_len(k)], beta, path$a0[seq_len(k)],
                           path$kkt[seq_len(k)], dev, cargs, tol, polish = FALSE)
   if (is.null(c0)) return(path)
@@ -366,4 +393,27 @@
   path$.pre_gap <- as.numeric(c0$gap)   # read (and removed) by .coef_path_certify
   path$.pre_rss <- as.numeric(c0$rss)
   path
+}
+
+# With a closed likelihood domain, iteration on a Fisher quadratic can
+# stagnate at the boundary before producing a usable starting point.
+# Here we start from the null intercept, with the same penalty grid,
+# continue from the previous certified solution and check the
+# stationarity of each new point in the original loss.
+.domain_path <- function(A, s, y, weights, offset, spec, lambda, cargs, tol, a0) {
+  k <- length(lambda)
+  cert <- .coef_certify_glm(A, s, y, weights, offset, spec, lambda,
+      matrix(0, ncol(A), k), rep(a0, k), numeric(k), rep(NA_real_, k), cargs, tol, direct = TRUE)
+  cert$nfit <- k
+  cert$npasses <- cert$iter <- cert$iterations
+  cert$local_gap <- cert$gap
+  cert$diagnostics <- data.frame(algorithms = rep("domain-admm", k),
+                                 domain_iterations = cert$iterations)
+  attr(cert, "entry_point") <- ".domain_coef"
+  cert
+}
+
+.domain_direct <- function(code, control, A, warm = NULL) {
+  code %in% c(6L, 8L, 9L) && !length(control) && is.null(warm) &&
+    is.matrix(A) && min(dim(A)) <= 2048L && length(A) <= 5e6
 }

@@ -5,8 +5,11 @@
 collinear_design <- function(kind, seed, n = 120L, k = 10L) {
   set.seed(seed)
   z <- matrix(rnorm(n * k), n, k)
+  # Keep the sums and copies exact. The rounded analogues have their own
+  # tests for the objective in the small unpenalized direction.
+  if (kind == "sums") z <- round(z * 2^16) / 2^16
   x <- switch(kind,
-    duplicated = cbind(z, 3 * z / 3, z %*% diag(runif(k, 0.5, 2))),
+    duplicated = cbind(z, z, z %*% diag(runif(k, 0.5, 2))),
     sums = cbind(z, z + z[, c(2:k, 1)], z - 2 * z[, c(3:k, 1:2)]),
     indicators = do.call(cbind, lapply(seq_len(k), function(j) unname(outer(sample(1:4, n, TRUE), 1:4, "==")) * 1)))
   p <- ncol(x)

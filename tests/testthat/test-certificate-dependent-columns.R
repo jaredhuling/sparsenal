@@ -8,7 +8,11 @@ test_that("the lasso gap is correct with linearly dependent zero-penalty columns
   # six unpenalized columns of rank five (x6 = x1 + x2 - x3)
   set.seed(20261102L + 1800L + 100L + 1L)
   n <- 100; p <- 60
-  X <- matrix(rnorm(n * p), n, p); X[, 6] <- X[, 1] + X[, 2] - X[, 3]
+  X <- matrix(rnorm(n * p), n, p)
+  # Dyadic inputs make this an exact dependence in the stored matrix.
+  # The rounded sum of arbitrary doubles need not be a linear combination.
+  X[, 1:3] <- round(X[, 1:3] * 2^16) / 2^16
+  X[, 6] <- X[, 1] + X[, 2] - X[, 3]
   y <- drop(X[, c(1:3, 10:14)] %*% rnorm(8)) + rnorm(n)
   pf <- c(rep(0, 6), rep(1, p - 6))
   f <- sparsenal(X, y, penalty = "lasso", penalty.factor = pf, standardize = FALSE,

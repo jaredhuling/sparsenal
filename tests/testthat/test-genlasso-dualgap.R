@@ -63,3 +63,82 @@ test_that("genlasso_dual_gap handles the signal approximator and rejects unsuppo
   f_lasso <- sparsenal(x, yy, nlambda = 3)
   expect_error(genlasso_dual_gap(f_lasso, x, yy), "genlasso")
 })
+
+test_that("the dual projection retains nearly dependent unpenalized directions", {
+  set.seed(9)
+  X <- matrix(rnorm(120), 30)
+  h <- rnorm(30)
+  y <- rnorm(30)
+  D <- cbind(Matrix::Diagonal(2), -Matrix::Diagonal(2))
+  fit <- list(penalty = "genlasso", D = D, beta = matrix(0, 4, 2), lambda = c(100, 1))
+  for (eps in c(0, 1e-9, 1e-6)) {
+    X[, 4] <- X[, 1] + X[, 3] - X[, 2] + eps * h
+    g <- genlasso_dual_gap(fit, X, y)
+    # A least squares fit with D beta = 0 gives a primal upper bound.
+    Z <- X[, 1:2] + X[, 3:4]
+    upper <- 0.5 * sum(qr.resid(qr(Z, tol = 1e-13), y)^2)
+    expect_lt(max(g$residual), 1e-10)
+    expect_lte(max(g$dual), upper + 1e-5)
+  }
+  expect_equal(genlasso_dual_gap(fit, X[1:2, ], y[1:2])$dual, c(0, 0))
+})
+
+test_that("the thin left singular basis handles redundant contrast rows", {
+  D <- rbind(fusion_matrix_1d(8), fusion_matrix_1d(8))
+  fit <- list(penalty = "genlasso", D = D, beta = matrix(0, 8, 1), lambda = 100)
+  g <- genlasso_dual_gap(fit, NULL, 1:8)
+  expect_equal(g$dual, 0.5 * sum((1:8 - 4.5)^2), tolerance = 1e-10)
+  expect_lt(g$residual, 1e-10)
+})
+
+test_that("the dual projection and primal loss use the same small free directions", {
+  set.seed(319317)
+  X <- matrix(rnorm(320), 80)
+  X[, 2] <- X[, 1] + 1e-12 * X[, 2]
+  # The difference is exact here. The two nearly identical columns
+  # are unpenalized and the true minimum is attained at the given b.
+  b <- c(-1, 1, 0, 0) * 2^40
+  y <- (X[, 2] - X[, 1]) * 2^40
+  D <- cbind(Matrix::Matrix(0, 2, 2, sparse = TRUE), Matrix::Diagonal(2))
+  f <- list(penalty = "genlasso", D = D, beta = cbind(0, b, b / 2), lambda = rep(100, 3))
+  for (x in list(X, Matrix::Matrix(X, sparse = TRUE))) {
+    g <- genlasso_dual_gap(f, x, y)
+    expect_lte(max(g$dual), 1e-10)
+    expect_equal(g$primal, sum(y^2) * c(0.5, 0, 0.125), tolerance = 1e-11)
+    expect_lt(max(g$residual), 1e-10)
+  }
+  # A nonzero residual outside the free span yields a useful bound.
+  u <- qr.resid(qr(cbind(X[, 1], y, X[, 3:4])), rnorm(nrow(X)))
+  g <- genlasso_dual_gap(f, X, y + u)
+  expect_equal(g$dual, rep(sum(u^2) / 2, 3), tolerance = 1e-10)
+})
+
+test_that("an unresolved free projection falls back to a feasible dual value", {
+  set.seed(139091)
+  X <- matrix(rnorm(160), 40)
+  X[, 3] <- -(X[, 1] + 2 * X[, 2]) + 1e-12 * X[, 3]
+  D <- Matrix::Matrix(rbind(c(-2, 1, 0, 0), c(-1, 0, 1, 0), c(0, 0, 0, 1)),
+                      sparse = TRUE)
+  f <- list(penalty = "genlasso", D = D, beta = matrix(0, 4, 1), lambda = 100)
+  g <- genlasso_dual_gap(f, X, rnorm(40))
+  expect_equal(g$dual, 0, tolerance = 1e-12)
+  expect_equal(g$gap, g$primal, tolerance = 1e-12)
+})
+
+test_that("the Gaussian dual applies only to the identity link without an intercept", {
+  # Both Gaussian log and inverse fits report family = "gaussian".
+  # A fitted object may also record the link in its family or fit specification.
+  f <- list(penalty = "genlasso", family = "gaussian", beta = matrix(0, 4, 1),
+            D = fusion_matrix_1d(4), lambda = 1)
+  x <- diag(4)
+  for (link in c("log", "inverse")) {
+    expect_error(genlasso_dual_gap(c(f, list(link = link)), x, 1:4), "identity link")
+    g <- f
+    g$fit_spec <- list(family = gaussian(link))
+    expect_error(genlasso_dual_gap(g, x, 1:4), "identity link")
+    g$family <- g$fit_spec$family
+    expect_error(genlasso_dual_gap(g, x, 1:4), "identity link")
+  }
+  f$fit_spec <- list(family = gaussian(), intercept = TRUE)
+  expect_error(genlasso_dual_gap(f, x, 1:4), "no intercept")
+})

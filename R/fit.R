@@ -289,7 +289,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
                       lla_start = c("path", "convex"), warm_beta = NULL,
                       dfmax = NULL, pmax = NULL, fdev = 1e-5, devmax = 0.999, control = list(),
                       gamma_scale = c("curvature", "none"), overlap = c("latent", "direct"),
-                      terms = NULL, other = c("penalized", "unpenalized"), ...) {
+                      terms = NULL, other = c("penalized", "unpenalized"), .free_checked = FALSE, ...) {
   # Terms (R/terms-fit.R); the Cox driver has its own branch.
   if (!is.null(terms) && !identical(family, "cox")) {
     term_args <- lapply(as.list(match.call(expand.dots = TRUE))[-1L], eval, envir = parent.frame())
@@ -595,6 +595,22 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
                                 "gentwin.a", "gentwin.b", "groupfusedtwin.a", "groupfusedtwin.b")
   if (is_struct_twin && (!is.null(obs_validation$weights) || !is.null(obs_validation$offset)))
     stop(sprintf("penalty = '%s' does not yet support observation weights or offsets", penalty), call. = FALSE)
+  # Check free directions before weighting can round away a small
+  # difference of columns. Skip ordinary coefficient fits immediately.
+  if (!.free_checked && engine == "cpp" && input_design != "identity" &&
+      (raw_penalty || (!is.null(penalty.factor) && isTRUE(any(penalty.factor == 0))) ||
+       (!is.null(group.weights) && isTRUE(any(group.weights == 0)) && !is.list(groups)))) {
+    original_x <- if (gf_xsparse || gl_xsparse) x_sp else x
+    mapping <- .free_design(original_x, penalty, D, gamma, d.weights, penalty.factor,
+                            groups, group.weights, alpha, !(gaussian_identity && raw_penalty),
+                            obs_validation$weights, family, d.groups)
+    if (!is.null(mapping)) {
+      supplied <- setdiff(names(match.call(expand.dots = FALSE))[-1L], c("", "x", "..."))
+      args <- c(mget(supplied, envir = environment(), inherits = FALSE), dots_validation)
+      result <- .free_fit(mapping, args, original_x, y, gamma, penalty, obs_validation$weights, match.call())
+      if (!is.null(result)) return(result)
+    }
+  }
   # Gaussian identity observation weights and offsets reduce to problems that
   # the Gaussian engines solve directly; without them nothing below differs
   # from the unweighted path.
@@ -842,8 +858,8 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       x <- x[, map$colmap + 1L, drop = FALSE]; p <- map$P
       groups <- map$gid; group.weights <- map$w
     }
-    finish_group <- function(fields, spec, s, native) {
-      if (is.null(latent)) return(finish_fit(fields, spec, s, native = native))
+    finish_group <- function(fields, spec, s, native, stop_rule = NULL) {
+      if (is.null(latent)) return(finish_fit(fields, spec, s, native = native, stop_rule = stop_rule))
       map <- latent$map; col <- map$colmap + 1L
       x <<- latent$x; p <<- latent$p
       copies <- unname(as.matrix(fields$beta))
@@ -862,7 +878,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       center <- colMeans(x); scale <- rep(1, p)
       center[col] <- s$center; scale[col] <- s$scale
       s$center <- center; s$scale <- scale
-      finish_fit(fields, spec, s, native = native)
+      finish_fit(fields, spec, s, native = native, stop_rule = stop_rule)
     }
     if (length(alpha) != 1L || is.na(alpha) || alpha < 0 || alpha > 1)
       stop("alpha must be a single value in [0, 1]")
@@ -1108,6 +1124,17 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       # the SGL route; it is also the start of each cold restart.
       a0_init <- .glm_null_intercept(y, spec, weights, offset)
       nulldev <- .compute_nulldev(y, family, weights, offset)
+      if (.domain_direct(spec$code, control, s$Xs, warm_beta)) {
+        path <- .domain_path(s$Xs, s, y, weights, offset, spec, lambda,
+          .coef_args("groupmcp", p, gid, gw, gamma = gamma), tol, a0_init)
+        beta <- path$beta / s$scale
+        fields <- list(beta = beta, a0 = path$a0 - as.numeric(crossprod(s$center, beta)),
+          lambda = lambda, df = colSums(abs(path$beta) > 1e-10), npasses = path$iter,
+          kkt = path$kkt, family = spec$family$family, link = spec$family$link,
+          penalty = "groupmcp", groups = gid, local_gap = path$gap, polished = path$polished,
+          gamma = gamma_requested, gamma_effective = gamma, group.weights = gw, call = match.call())
+        return(finish_group(fields, fit_spec, s, path, stop_rule = stop_nonconvex))
+      }
       ord <- order(gid)
       cs_A <- s$Xs[, ord, drop = FALSE]
       cs_stop <- c(dfmax, pmax, fdev_nc, devmax, nulldev); cs_nulldev <- nulldev
@@ -2529,44 +2556,49 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       if (gamma <= 1 && mcp_glm_method != 2L)
         stop("penalty = 'mcp' with gamma <= 1 (after scaling by gamma_scale) requires the coordinate-descent route (binomial/logit, poisson/log or Gamma/log, glm_method not 'direct').", call. = FALSE)
       a0_init <- .glm_null_intercept(y, spec, weights, offset)
-      # With unpenalized coordinates the path starts at the head solution, so
-      # the continuation (and every cold restart) begins in its basin.
-      x_init <- NULL
-      if (!is.null(pfr) && any(pfr == 0)) {
-        hs <- .glm_head_start(A, y, spec, weights, offset, pfr == 0,
-                              if (coordinate_xsparse) s$center, if (coordinate_xsparse) s$scale)
-        a0_init <- hs$a0; x_init <- hs$x
+      if (!glm_method_user_set && !sigma_max_supplied && .domain_direct(spec$code, control, A, warm_beta)) {
+        path <- .domain_path(A, s, y, weights, offset, spec, lambda,
+          .coef_args("mcp", p, pf = pfr, gamma = gamma), tol, a0_init)
+      } else {
+        # With unpenalized coordinates the path starts at the head solution, so
+        # the continuation (and every cold restart) begins in its basin.
+        x_init <- NULL
+        if (!is.null(pfr) && any(pfr == 0)) {
+          hs <- .glm_head_start(A, y, spec, weights, offset, pfr == 0,
+                                if (coordinate_xsparse) s$center, if (coordinate_xsparse) s$scale)
+          a0_init <- hs$a0; x_init <- hs$x
+        }
+        path <- .design_solver_call(glm_mcp_path_cpp, control, A, s, y, weights, offset,
+                                 code = spec$code, theta = spec$theta,
+                                 var_power = spec$var_power, lambda = lambda,
+                                 gamma = gamma, sigma_init = 1,
+                                 solver_code = solver_code(solver), tol = tol,
+                                 # Non-convex outer budget: the GLM prox-Newton
+                                 # outer loop occasionally needs more than the
+                                 # lasso's 100 steps on a path transition lambda
+                                 # where the active set first grows (warm-started
+                                 # from a neighbour can land in a slow basin the
+                                 # cold solve clears in ~60). 500 is the analogue
+                                 # of the inner max_outer >= 5000 floor; it binds
+                                 # only on those few non-convex transitions.
+                                 max_irls = 500L, max_outer = 200L,
+                                 max_inner = 50L, sigma_scale = 1.5,
+                                 sigma_max = sigma_max, glm_method = mcp_glm_method,
+                                 a0_init = a0_init, pf = pfr, x_init = x_init)
+        mcp_cargs <- .coef_args("mcp", p, pf = pfr, gamma = gamma)
+        path <- .coef_glm_resolve(path, lambda, mcp_cargs, tol, A, s, y, weights, offset, spec,
+          function(j, tol2) .design_solver_call(glm_mcp_path_cpp, control, A, s, y, weights, offset,
+            code = spec$code, theta = spec$theta, var_power = spec$var_power, lambda = lambda[j],
+            gamma = gamma, sigma_init = 1, solver_code = solver_code(solver), tol = tol2,
+            max_irls = 500L, max_outer = 200L, max_inner = 50L, sigma_scale = 1.5,
+            sigma_max = sigma_max, glm_method = mcp_glm_method, a0_init = path$a0[j], pf = pfr,
+            x_init = as.numeric(path$beta[, j])),
+          # re-solve first; staged for the links whose native solver takes
+          # Fisher steps (probit, cloglog); see .coef_glm_resolve
+          refine_first = FALSE, staged = spec$code %in% c(4L, 5L))
+        path <- .coef_path_certify(path, lambda, mcp_cargs, tol,
+                                   A, s, y = y, weights = weights, offset = offset, spec = spec)
       }
-      path <- .design_solver_call(glm_mcp_path_cpp, control, A, s, y, weights, offset,
-                               code = spec$code, theta = spec$theta,
-                               var_power = spec$var_power, lambda = lambda,
-                               gamma = gamma, sigma_init = 1,
-                               solver_code = solver_code(solver), tol = tol,
-                               # Non-convex outer budget: the GLM prox-Newton
-                               # outer loop occasionally needs more than the
-                               # lasso's 100 steps on a path transition lambda
-                               # where the active set first grows (warm-started
-                               # from a neighbour can land in a slow basin the
-                               # cold solve clears in ~60). 500 is the analogue
-                               # of the inner max_outer >= 5000 floor; it binds
-                               # only on those few non-convex transitions.
-                               max_irls = 500L, max_outer = 200L,
-                               max_inner = 50L, sigma_scale = 1.5,
-                               sigma_max = sigma_max, glm_method = mcp_glm_method,
-                               a0_init = a0_init, pf = pfr, x_init = x_init)
-      mcp_cargs <- .coef_args("mcp", p, pf = pfr, gamma = gamma)
-      path <- .coef_glm_resolve(path, lambda, mcp_cargs, tol, A, s, y, weights, offset, spec,
-        function(j, tol2) .design_solver_call(glm_mcp_path_cpp, control, A, s, y, weights, offset,
-          code = spec$code, theta = spec$theta, var_power = spec$var_power, lambda = lambda[j],
-          gamma = gamma, sigma_init = 1, solver_code = solver_code(solver), tol = tol2,
-          max_irls = 500L, max_outer = 200L, max_inner = 50L, sigma_scale = 1.5,
-          sigma_max = sigma_max, glm_method = mcp_glm_method, a0_init = path$a0[j], pf = pfr,
-          x_init = as.numeric(path$beta[, j])),
-        # re-solve first; staged for the links whose native solver takes
-        # Fisher steps (probit, cloglog); see .coef_glm_resolve
-        refine_first = FALSE, staged = spec$code %in% c(4L, 5L))
-      path <- .coef_path_certify(path, lambda, mcp_cargs, tol,
-                                 A, s, y = y, weights = weights, offset = offset, spec = spec)
       beta_std <- path$beta
       beta <- beta_std / s$scale
       a0   <- path$a0 - as.numeric(crossprod(s$center, beta))
@@ -2621,49 +2653,55 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       theta_init  <- if (is.null(theta)) 0.5 else theta
       theta_fixed <- if (is.null(theta)) 0.0 else theta   # >0 signals FIXED to C++
       a0_init <- .glm_null_intercept(y, spec, weights, offset)
-      # First-rung warm start for the strong-signal / large-mu GLM regimes. The
-      # SSL ladder's weakest (first) rung is a near-unpenalized GLM solve whose
-      # IRLS line search stalls from a cold x = 0 (e.g. an extreme large-mu
-      # Poisson, mu ~ 1e4-1e7). The GLM lasso reaches the same basin reliably via
-      # lambda_max continuation, so we run a short lasso path and seed the SSL
-      # ladder's first rung with the lasso primal/intercept at the SSL ladder's
-      # smallest lambda0 (the rung that solver actually starts from). Cheap (a
-      # short warm path) and inert for the well-conditioned families (they
-      # converge from cold). beta_std = beta * scale (standardized-design coords).
-      x_warm <- NULL; a0_warm <- a0_init
-      initialization_error <- NULL
-      lw <- tryCatch(
-        .design_solver_call(glm_solve_path_cpp, control, A, s, y, weights, offset, code = spec$code,
-                           theta = spec$theta, var_power = spec$var_power,
-                           lambda = sort(c(lambda0[1], lambda0[1] * c(8, 4, 2)),
-                                         decreasing = TRUE),
-                           sigma_init = 1, solver_code = solver_code(solver),
-                           tol = max(tol, 1e-6), max_irls = 200L, max_outer = 200L,
-                           max_inner = 50L, sigma_scale = 1.5, sigma_max = sigma_max,
-                           glm_method = glm_method_code, a0_init = a0_init, pf = pfr),
-        error = function(e) { initialization_error <<- conditionMessage(e); NULL })
-      if (!is.null(lw) && !anyNA(lw$beta)) {
-        nlw <- ncol(lw$beta)
-        x_warm <- as.numeric(lw$beta[, nlw])
-        a0_warm <- lw$a0[nlw]
+      if (!glm_method_user_set && !sigma_max_supplied && .domain_direct(spec$code, control, A, warm_beta)) {
+        path <- .domain_path(A, s, y, weights, offset, spec, lambda0,
+          .coef_args("ssl", p, pf = pfr, lambda1 = lambda1, theta = rep(theta_init, length(lambda0)),
+                     ssl_scale = pen_scale, ssl_adaptive = is.null(theta)), tol, a0_init)
+      } else {
+        # First-rung warm start for the strong-signal / large-mu GLM regimes. The
+        # SSL ladder's weakest (first) rung is a near-unpenalized GLM solve whose
+        # IRLS line search stalls from a cold x = 0 (e.g. an extreme large-mu
+        # Poisson, mu ~ 1e4-1e7). The GLM lasso reaches the same basin reliably via
+        # lambda_max continuation, so we run a short lasso path and seed the SSL
+        # ladder's first rung with the lasso primal/intercept at the SSL ladder's
+        # smallest lambda0 (the rung that solver actually starts from). Cheap (a
+        # short warm path) and inert for the well-conditioned families (they
+        # converge from cold). beta_std = beta * scale (standardized-design coords).
+        x_warm <- NULL; a0_warm <- a0_init
+        initialization_error <- NULL
+        lw <- tryCatch(
+          .design_solver_call(glm_solve_path_cpp, control, A, s, y, weights, offset, code = spec$code,
+                             theta = spec$theta, var_power = spec$var_power,
+                             lambda = sort(c(lambda0[1], lambda0[1] * c(8, 4, 2)),
+                                           decreasing = TRUE),
+                             sigma_init = 1, solver_code = solver_code(solver),
+                             tol = max(tol, 1e-6), max_irls = 200L, max_outer = 200L,
+                             max_inner = 50L, sigma_scale = 1.5, sigma_max = sigma_max,
+                             glm_method = glm_method_code, a0_init = a0_init, pf = pfr),
+          error = function(e) { initialization_error <<- conditionMessage(e); NULL })
+        if (!is.null(lw) && !anyNA(lw$beta)) {
+          nlw <- ncol(lw$beta)
+          x_warm <- as.numeric(lw$beta[, nlw])
+          a0_warm <- lw$a0[nlw]
+        }
+        fit_spec$initialization <- list(entry_point=if(coordinate_xsparse) "sparse_glm_solve_path_cpp" else "glm_solve_path_cpp",
+          used=!is.null(x_warm),failure=initialization_error,
+          solver_controls=attr(lw,"solver_controls"),diagnostics=lw$diagnostics)
+        path <- .design_solver_call(glm_ssl_path_cpp, control, A, s, y, weights, offset,
+                                 code = spec$code, theta = spec$theta,
+                                 var_power = spec$var_power, lambda0 = lambda0,
+                                 lambda1 = lambda1, theta_init = theta_init,
+                                 theta_fixed = theta_fixed, pen_scale = pen_scale,
+                                 sigma_init = 1, solver_code = solver_code(solver),
+                                 tol = tol, max_irls = 500L, max_outer = 200L,
+                                 max_inner = 50L, sigma_scale = 1.5,
+                                 sigma_max = sigma_max,
+                                 glm_method = 1L, a0_init = a0_warm,
+                                 x_warm = x_warm, pf = pfr)
+        path <- .coef_path_certify(path, lambda0, .coef_args("ssl", p, pf = pfr, lambda1 = lambda1,
+                                     theta = path$theta, ssl_scale = pen_scale, ssl_adaptive = is.null(theta)),
+                                   tol, A, s, y = y, weights = weights, offset = offset, spec = spec)
       }
-      fit_spec$initialization <- list(entry_point=if(coordinate_xsparse) "sparse_glm_solve_path_cpp" else "glm_solve_path_cpp",
-        used=!is.null(x_warm),failure=initialization_error,
-        solver_controls=attr(lw,"solver_controls"),diagnostics=lw$diagnostics)
-      path <- .design_solver_call(glm_ssl_path_cpp, control, A, s, y, weights, offset,
-                               code = spec$code, theta = spec$theta,
-                               var_power = spec$var_power, lambda0 = lambda0,
-                               lambda1 = lambda1, theta_init = theta_init,
-                               theta_fixed = theta_fixed, pen_scale = pen_scale,
-                               sigma_init = 1, solver_code = solver_code(solver),
-                               tol = tol, max_irls = 500L, max_outer = 200L,
-                               max_inner = 50L, sigma_scale = 1.5,
-                               sigma_max = sigma_max,
-                               glm_method = 1L, a0_init = a0_warm,
-                               x_warm = x_warm, pf = pfr)
-      path <- .coef_path_certify(path, lambda0, .coef_args("ssl", p, pf = pfr, lambda1 = lambda1,
-                                   theta = path$theta, ssl_scale = pen_scale, ssl_adaptive = is.null(theta)),
-                                 tol, A, s, y = y, weights = weights, offset = offset, spec = spec)
       beta_std <- path$beta
       beta <- beta_std / s$scale
       a0   <- path$a0 - as.numeric(crossprod(s$center, beta))

@@ -422,6 +422,66 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// domain_coef
+Rcpp::List domain_coef(const Eigen::Map<Eigen::MatrixXd> A, Eigen::VectorXd y, Eigen::VectorXd w, Eigen::VectorXd off, int code, Eigen::VectorXd lambda, Eigen::MatrixXd beta, Eigen::VectorXd a0, Eigen::VectorXd kkt, int kind, Eigen::VectorXi gid, Eigen::VectorXd gw, Eigen::VectorXd pf, double alpha, double gamma, double lambda1, Eigen::VectorXd theta, bool adaptive, double tol, bool direct);
+RcppExport SEXP _sparsenal_domain_coef(SEXP ASEXP, SEXP ySEXP, SEXP wSEXP, SEXP offSEXP, SEXP codeSEXP, SEXP lambdaSEXP, SEXP betaSEXP, SEXP a0SEXP, SEXP kktSEXP, SEXP kindSEXP, SEXP gidSEXP, SEXP gwSEXP, SEXP pfSEXP, SEXP alphaSEXP, SEXP gammaSEXP, SEXP lambda1SEXP, SEXP thetaSEXP, SEXP adaptiveSEXP, SEXP tolSEXP, SEXP directSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::MatrixXd> >::type A(ASEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type y(ySEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type w(wSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type off(offSEXP);
+    Rcpp::traits::input_parameter< int >::type code(codeSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type lambda(lambdaSEXP);
+    Rcpp::traits::input_parameter< Eigen::MatrixXd >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type a0(a0SEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type kkt(kktSEXP);
+    Rcpp::traits::input_parameter< int >::type kind(kindSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXi >::type gid(gidSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type gw(gwSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type pf(pfSEXP);
+    Rcpp::traits::input_parameter< double >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< double >::type gamma(gammaSEXP);
+    Rcpp::traits::input_parameter< double >::type lambda1(lambda1SEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< bool >::type adaptive(adaptiveSEXP);
+    Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
+    Rcpp::traits::input_parameter< bool >::type direct(directSEXP);
+    rcpp_result_gen = Rcpp::wrap(domain_coef(A, y, w, off, code, lambda, beta, a0, kkt, kind, gid, gw, pf, alpha, gamma, lambda1, theta, adaptive, tol, direct));
+    return rcpp_result_gen;
+END_RCPP
+}
+// compensated_product
+Rcpp::NumericMatrix compensated_product(const Rcpp::NumericMatrix& X, const Rcpp::NumericMatrix& B, const Rcpp::NumericVector& a);
+RcppExport SEXP _sparsenal_compensated_product(SEXP XSEXP, SEXP BSEXP, SEXP aSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type B(BSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type a(aSEXP);
+    rcpp_result_gen = Rcpp::wrap(compensated_product(X, B, a));
+    return rcpp_result_gen;
+END_RCPP
+}
+// free_screen
+Rcpp::IntegerVector free_screen(SEXP x, SEXP D, Rcpp::IntegerVector free_cols, SEXP weights, bool intercept, int n, int p);
+RcppExport SEXP _sparsenal_free_screen(SEXP xSEXP, SEXP DSEXP, SEXP free_colsSEXP, SEXP weightsSEXP, SEXP interceptSEXP, SEXP nSEXP, SEXP pSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type x(xSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type D(DSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type free_cols(free_colsSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type weights(weightsSEXP);
+    Rcpp::traits::input_parameter< bool >::type intercept(interceptSEXP);
+    Rcpp::traits::input_parameter< int >::type n(nSEXP);
+    Rcpp::traits::input_parameter< int >::type p(pSEXP);
+    rcpp_result_gen = Rcpp::wrap(free_screen(x, D, free_cols, weights, intercept, n, p));
+    return rcpp_result_gen;
+END_RCPP
+}
 // genlasso_polish_dense_cpp
 Rcpp::List genlasso_polish_dense_cpp(const Eigen::Map<Eigen::MatrixXd> A, Eigen::VectorXd y, Eigen::VectorXd weights, Eigen::VectorXd offset, int code, double theta, double var_power, const Eigen::Map<Eigen::SparseMatrix<double>> D, Eigen::VectorXd lambda, double gamma, Eigen::MatrixXd beta, Eigen::VectorXd a0, double tol, Eigen::VectorXd kkt0, bool identity, Rcpp::Nullable<Rcpp::List> hints, bool accept_any);
 RcppExport SEXP _sparsenal_genlasso_polish_dense_cpp(SEXP ASEXP, SEXP ySEXP, SEXP weightsSEXP, SEXP offsetSEXP, SEXP codeSEXP, SEXP thetaSEXP, SEXP var_powerSEXP, SEXP DSEXP, SEXP lambdaSEXP, SEXP gammaSEXP, SEXP betaSEXP, SEXP a0SEXP, SEXP tolSEXP, SEXP kkt0SEXP, SEXP identitySEXP, SEXP hintsSEXP, SEXP accept_anySEXP) {
@@ -3679,6 +3739,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_sparsenal_directed_path_cpp", (DL_FUNC) &_sparsenal_directed_path_cpp, 21},
     {"_sparsenal_cv_heldout_xbeta_cpp", (DL_FUNC) &_sparsenal_cv_heldout_xbeta_cpp, 4},
     {"_sparsenal_cv_heldout_pointwise_cpp", (DL_FUNC) &_sparsenal_cv_heldout_pointwise_cpp, 6},
+    {"_sparsenal_domain_coef", (DL_FUNC) &_sparsenal_domain_coef, 20},
+    {"_sparsenal_compensated_product", (DL_FUNC) &_sparsenal_compensated_product, 3},
+    {"_sparsenal_free_screen", (DL_FUNC) &_sparsenal_free_screen, 7},
     {"_sparsenal_genlasso_polish_dense_cpp", (DL_FUNC) &_sparsenal_genlasso_polish_dense_cpp, 17},
     {"_sparsenal_genlasso_polish_sparse_cpp", (DL_FUNC) &_sparsenal_genlasso_polish_sparse_cpp, 16},
     {"_sparsenal_genlasso_dual_refine_cpp", (DL_FUNC) &_sparsenal_genlasso_dual_refine_cpp, 8},

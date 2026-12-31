@@ -123,6 +123,12 @@
     rw <- weights / max(weights)
     rw <- rw * (n / sum(rw))
   }
+  mapping <- if (any(pf == 0)) .free_design(x, "lasso", NULL, 0, NULL, pf, NULL,
+                                             NULL, 0, TRUE, rw, NULL)
+  if (!is.null(mapping)) {
+    original <- x
+    x <- mapping$x
+  }
   xst <- if (native) .gaussian_standardize(x, numeric(n), standardize, rw) else
     standardize_inputs(x, numeric(n), standardize, rw)
   xs <- xst$Xs; xbar <- xst$center; sx <- xst$scale
@@ -199,6 +205,11 @@
   for (k in seq_len(K)) Bo[, k, ] <- Bs[, k, ] * (sy[k] / sx)
   a0 <- matrix(0, K, L)
   for (k in seq_len(K)) a0[k, ] <- ybar[k] - as.numeric(crossprod(xbar, Bo[, k, ]))
+  if (!is.null(mapping)) {
+    recovered <- .mg_recover(mapping, original, y, Bo, Bs, a0,
+      if (native) xs else sqrt(rw %||% 1) * xs, sy, wy, rw, pf, lam, engine, standardize)
+    Bo <- recovered$Bo; a0 <- recovered$a0; engine <- recovered$engine
+  }
   beta <- lapply(seq_len(K), function(k) {
     m <- matrix(Bo[, k, ], p, L); dimnames(m) <- list(xnames, NULL); m
   })
@@ -206,7 +217,7 @@
   dimnames(a0) <- list(ynames, NULL)
   df <- as.integer(vapply(seq_len(L), function(l) sum(rowSums(Bo[, , l, drop = FALSE]^2) > 0), numeric(1)))
   nulldev <- sum(wy^2)
-  dev <- if (route == "native-bcd") as.numeric(rssk %*% sy^2) else   # exact, from the solver
+  dev <- if (!is.null(mapping)) recovered$dev else if (route == "native-bcd") as.numeric(rssk %*% sy^2) else   # exact, from the solver
     vapply(seq_len(L), function(l) {
       r <- yc - xs %*% (sx * matrix(Bo[, , l], p, K))
       sum((rw %||% 1) * r^2)
@@ -218,7 +229,7 @@
                  objective = engine$objective, route = route,
                  family = "mgaussian", penalty = penalty, standardize = standardize,
                  standardize.response = standardize.response, penalty.factor = pf,
-                 tol = engine$tol, call = call),
+                 tol = engine$tol, call = call, free_recovery = !is.null(mapping)),
             class = "sparsenal_mgaussian")
 }
 
@@ -287,6 +298,10 @@ predict.sparsenal_mgaussian <- function(object, newx, s = NULL,
   out <- array(0, c(nrow(newx), K, length(cols)),
                dimnames = list(rownames(newx), names(object$beta), NULL))
   for (k in seq_len(K)) {
+    if (isTRUE(object$free_recovery)) {
+      out[, k, ] <- .free_predict(newx, object$beta[[k]][, cols, drop = FALSE], object$a0[k, cols])
+      next
+    }
     # Keep the design sparse. Only the n by length(cols) result is dense.
     eta <- newx %*% object$beta[[k]][, cols, drop = FALSE]
     if (sparse) eta <- as.matrix(eta)
@@ -485,4 +500,79 @@ plot.cv.sparsenal_mgaussian <- function(x, ...) {
     ggplot2::geom_vline(xintercept = log(x$lambda.min), linetype = "solid", linewidth = 0.3) +
     ggplot2::geom_vline(xintercept = log(x$lambda.1se), linetype = "dashed", linewidth = 0.3) +
     .sn_plot_labs(options) + .sn_plot_limits(options) + .sn_plot_theme()
+}
+
+# The original coefficients and intercept are rounded separately. Compute
+# predictions with compensation, and certify the actual returned point.
+# In the weighted and response-scaled coordinates project the residual onto
+# the orthogonal complement of the free columns (including the intercept).
+# Scaling the projection enforces the row norm dual constraints. This gives
+# a feasible dual even when the full design is wide.
+.mg_recover <- function(m, x, y, Bo, Bs, a0, xs, sy, wy, rw, pf, lam, engine,
+                        standardize) {
+  n <- nrow(x); p <- ncol(x); K <- ncol(y)
+  L <- length(lam); A <- m$A; keep <- m$L
+  root <- sqrt(rw %||% rep(1, n))
+  s <- .gaussian_standardize(x[, A, drop = FALSE], numeric(n), standardize, rw)
+  original <- xs
+  original[, A] <- s$Xs
+  norm <- function(B) sqrt(rowSums(B^2))
+  gscale <- max(norm(crossprod(original, .sweep_cols(wy, sy, "/")) / n))
+  if (gscale <= 0) gscale <- 1
+  free <- xs[, A[m$keep], drop = FALSE]
+  if (m$limited) {
+    free[] <- 0
+    free[m$ok, ] <- root[m$ok] * m$design[, length(keep) + seq_along(m$keep), drop = FALSE]
+  }
+  Q <- qr(cbind(free, root), LAPACK = TRUE)
+  active <- seq_len(length(m$keep) + 1L)
+  Q <- qr.Q(Q)[, active, drop = FALSE]
+  obj <- gap <- dev <- stat <- rep(Inf, L)
+  for (l in seq_len(L)) {
+    b <- matrix(Bo[, , l], p, K)
+    v <- b[A, , drop = FALSE]
+    b[A, ] <- .compensated_product(m$T, v, numeric())
+    Bo[, , l] <- b
+    a <- as.numeric(.compensated_product(cbind(t(v), a0[, l]),
+                          matrix(c(m$shift, 1), ncol = 1L), numeric()))
+    pred <- .free_predict(x, b, a)
+    a0[, l] <- a + colSums(root^2 * (y - pred)) / n
+    r <- root * (y - .free_predict(x, b, a0[, l]))
+    dev[l] <- sum(r^2)
+    r <- .sweep_cols(r, sy, "/")
+    if (any(!is.finite(r))) next
+    B <- matrix(Bs[, , l], p, K)
+    size <- norm(B)
+    radius <- lam[l] * pf
+    obj[l] <- sum(r^2) / (2 * n) + sum(radius * size)
+    score <- crossprod(original, r) / n
+    err <- pmax(0, norm(score) - radius)
+    nonzero <- size > 0 & pf > 0
+    err[nonzero] <- norm(score[nonzero, , drop = FALSE] -
+         B[nonzero, , drop = FALSE] * (radius[nonzero] / size[nonzero]))
+    stat[l] <- max(err, abs(crossprod(root, r)) / n) / gscale
+    dual <- r - Q %*% crossprod(Q, r)
+    G <- crossprod(xs, dual) / n
+    ratio <- max(0, norm(G)[keep] / pf[keep])
+    factor <- if (ratio > lam[l]) lam[l] / ratio else 1
+    dual <- dual * factor
+    G <- G * factor
+    if (max(abs(crossprod(Q, dual))) > 16 * .Machine$double.eps * n *
+        max(1, max(abs(dual)))) next
+    # Charge the difference between the recovered predictor and the
+    # transformed penalized part directly, including arithmetic error.
+    fit <- .sweep_cols(wy, sy, "/") - r
+    ip <- rowSums(B * G)
+    charge <- abs(sum(fit * dual) / n - sum(ip[keep]))
+    gap[l] <- (sum((r - dual)^2) / (2 * n) + charge +
+      sum(pmax(0, radius[keep] * size[keep] - ip[keep]))) / max(1e-300, obj[l])
+  }
+  engine$kkt <- pmax(engine$kkt, stat)
+  engine$objective <- obj
+  engine$gap <- pmax(ifelse(is.na(engine$gap), 0, engine$gap), gap)
+  ok <- is.finite(obj) & is.finite(engine$kkt) & engine$kkt <= engine$tol &
+    is.finite(engine$gap) & engine$gap <= engine$tol
+  engine$certified <- engine$certified & ok
+  engine$converged <- engine$converged & ok
+  list(Bo = Bo, a0 = a0, dev = dev, engine = engine)
 }
