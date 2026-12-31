@@ -142,9 +142,9 @@ Rcpp::List genlasso_dual_refine_cpp(const Eigen::Map<Eigen::MatrixXd> R,
   // M = R^{-T} K', K = [I; D] or D: solve R' M = K'.
   MatrixXd Kt = MatrixXd::Zero(p, q);
   if (lasso_part) Kt.leftCols(p).setIdentity();
-  Kt.rightCols(m) = MatrixXd(Eigen::SparseMatrix<double>(D.transpose()));
+  if (m) Kt.rightCols(m) = MatrixXd(Eigen::SparseMatrix<double>(D.transpose()));
   MatrixXd M = Kt;
-  R.transpose().triangularView<Eigen::Lower>().solveInPlace(M);
+  if (q) R.transpose().triangularView<Eigen::Lower>().solveInPlace(M);
   if (max_iter <= 0) max_iter = 10 * q + 100;
   Eigen::MatrixXd beta(p, nl), U(q, nl);
   double flops_left = max_flops;    // total work budget over all points
@@ -155,6 +155,13 @@ Rcpp::List genlasso_dual_refine_cpp(const Eigen::Map<Eigen::MatrixXd> R,
     for (int k = 0; k < q; ++k) {
       const double w = (lasso_part && k < p) ? gamma * lam : lam;
       lo(k) = -w; hi(k) = w;
+    }
+    if (!q) {
+      // With no dual variables the primal is ordinary least squares.
+      VectorXd rb = c;
+      R.triangularView<Eigen::Upper>().solveInPlace(rb);
+      beta.col(j) = rb;
+      continue;
     }
     BvlsResult r = bvls_solve(M, c, lo, hi, U0.col(j), max_iter, &flops_left);
     VectorXd rb = c - M * r.u;                 // R beta = c - M u

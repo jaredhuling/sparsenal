@@ -519,6 +519,15 @@ sparsenal.control <- function(fdev = NULL, devmax = NULL, engine = NULL, solver 
     }
     if (check) .check_argument_use(args, .canonical_penalty(args[["penalty"]] %||% "lasso"), cv)
   } else if (is.character(args[["penalty"]])) args[["penalty"]] <- tolower(args[["penalty"]])
+  if (cv && identical(args[["penalty"]], "ssl") && "lambda0" %in% names(args)) {
+    if (!is.null(args[["lambda0"]])) {
+      if (!is.null(args[["lambda"]]))
+        stop("For SSL cross-validation supply one grid, either lambda or lambda0.", call. = FALSE)
+      args[["lambda"]] <- args[["lambda0"]]
+    }
+    args[["lambda0"]] <- NULL
+  }
+
   args
 }
 

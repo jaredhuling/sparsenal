@@ -836,7 +836,7 @@
       if (is.null(value)) default else value
     }
     out <- data.frame(sample = "full", status = object$status,
-      objective = get_a("objective"), huber_kkt = get_a("kkt"),
+      objective = object$nonconvex$objective %||% get_a("objective"), huber_kkt = get_a("kkt"),
       relative_dual_gap = get_a("relative_dual_gap"),
       augmentation_identity_gap = get_a("augmentation_identity_gap"),
       outlier_soft_threshold_residual = get_a("outlier_soft_threshold_residual"),
@@ -871,7 +871,7 @@
       f <- object$fold_fits[[k]][[j]]
       i <- which(out$fold == object$folds[k] & out$alpha == object$alpha[j])
       if (length(i) && !is.null(f$audit)) {
-        out$objective[i] <- f$audit$objective
+        out$objective[i] <- f$nonconvex$objective %||% f$audit$objective
         out$huber_kkt[i] <- f$audit$kkt
         out$relative_dual_gap[i] <- f$audit$relative_dual_gap
         out$augmentation_identity_gap[i] <- f$audit$augmentation_identity_gap

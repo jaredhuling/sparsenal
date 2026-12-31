@@ -391,7 +391,7 @@ fit_robust <- function(x, y, penalty = "lasso", D = NULL, lambda = NULL, delta =
       intercept = stats::setNames(vapply(fits, function(f) as.numeric(f$intercept), numeric(1)), labels),
       lambda = lambda, alpha = if (explicit) NULL else alpha, delta = delta,
       kappa = if (explicit) NULL else kappa, status = status, audit = audit,
-      objective = vapply(audit, function(a) if (is.null(a$objective)) NA_real_ else a$objective, numeric(1)),
+      objective = vapply(fits, function(f) f$nonconvex$objective %||% f$audit$objective %||% NA_real_, numeric(1)),
       outlier = do.call(cbind, lapply(fits, function(f)
         if (is.null(f$outlier)) rep(NA_real_, length(y)) else f$outlier)),
       seconds = vapply(fits, function(f) as.numeric(f$solver_seconds %||% NA_real_), numeric(1)),
@@ -995,7 +995,7 @@ predict.sparsenal_robust_cv <- function(object, newx, ...) {
 summary.sparsenal_robust_fit <- function(object, ...) {
   .robust_no_dots(...)
   structure(list(call = object$call, status = object$status, penalty = object$penalty,
-    loss = object$loss, objective = if (is.null(object$audit)) NA_real_ else object$audit$objective,
+    loss = object$loss, objective = object$nonconvex$objective %||% object$audit$objective %||% NA_real_,
     lambda = object$lambda, delta = object$delta, alpha = object$alpha,
     scale = if (is.null(object$scale_contract)) NA_real_ else object$scale_contract$scale,
     audit = if (is.null(object$audit)) NULL else object$audit,

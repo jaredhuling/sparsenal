@@ -129,3 +129,18 @@ test_that("SSL with factors: rates lambda0 pf_j and lambda1 pf_j, coordinate-wis
                   lambda0 = g0$lambda)
   expect_equal(g1$objective, g0$objective, tolerance = 1e-10)
 })
+
+test_that("GLM TWIN reports the penalty factors used for the fit", {
+  pf <- .pf_f * .pf_p / sum(.pf_f)
+  for (family in c("binomial", "poisson")) for (variant in 0:1) {
+    y <- if (family == "binomial") as.numeric(.pf_y > 0) else round(exp(.pf_y / 3))
+    fit <- sparsenal(.pf_x, y, family = family, penalty = c("twin.a", "twin.b")[variant + 1L],
+                     penalty.factor = .pf_f, lambda = c(0.25, 0.02), tau = 0.4)
+    expect_equal(fit$penalty.factor, pf)
+    expect_equal(fit$fit_spec$resolved$penalty.factor, pf)
+    B <- abs(as.matrix(fit$beta) * fit$fit_spec$scale)
+    pen <- fit$lambda * colSums(pf * .pf_rho(B, variant, fit$tau))
+    expect_equal(fit$penalty_value, pen, tolerance = 1e-11)
+    expect_equal(fit$objective, fit$loss + pen, tolerance = 1e-11)
+  }
+})

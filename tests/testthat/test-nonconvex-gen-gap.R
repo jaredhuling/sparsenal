@@ -166,3 +166,21 @@ test_that("genmcp with identity rows stacked under D (sparsity on beta) is certi
   expect_gt(sum(f$certified), 0)
   for (j in which(f$certified)) expect_lte(ncg_majorant_excess(f, d$x, d$y, j), 1e-6)
 })
+
+test_that("a local model with all MCP slopes zero has an empty dual", {
+  # In the last LLA stage all differences can be past the MCP knot.
+  # D then has zero rows. The primal solves R b = c at every lambda.
+  R <- matrix(c(3, 0, 0, 1, 2, 0, -1, 0.5, 4), 3L)
+  D <- Matrix::sparseMatrix(i = integer(), j = integer(), x = numeric(),
+                            dims = c(0L, 3L))
+  rhs <- c(1, -1, 2)
+  ans <- genlasso_dual_refine_cpp(R, rhs, D, c(3, 0.5), 0, matrix(numeric(), 0L, 2L))
+  expect_equal(dim(ans$dual), c(0L, 2L))
+  expect_equal(ans$beta, matrix(backsolve(R, rhs), 3L, 2L), tolerance = 1e-12)
+  empty <- ncg_bvls_cpp(matrix(numeric(), 3L, 0L), rhs, numeric(), numeric(), numeric())
+  expect_true(empty$converged)
+  expect_length(empty$u, 0L)
+  # An empty operator still leaves the lasso part when gamma is positive.
+  z <- genlasso_dual_refine_cpp(diag(3L), rhs, D, 1, 0.5, matrix(0, 3L, 1L))
+  expect_equal(as.numeric(z$beta), c(0.5, -0.5, 1.5), tolerance = 1e-12)
+})

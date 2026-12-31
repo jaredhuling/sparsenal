@@ -2797,7 +2797,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
                             kkt = path$kkt, family = fam_name,
                             link = spec$family$link, penalty = penalty,
                             local_gap = path$local_gap, polished = path$polished,
-                            tau = tau,
+                            tau = tau, penalty.factor = pfr,
                             nulldev = nulldev_tw,
                             call = match.call()), fit_spec, s, native = path,
                         # the deviance rules were applied above

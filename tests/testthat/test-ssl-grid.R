@@ -1,0 +1,15 @@
+test_that("SSL cross-validation accepts the name of the SSL ladder", {
+  set.seed(20261230L + 1600L)
+  X <- matrix(rnorm(96 * 8), 96)
+  y <- X[, 3] + rnorm(96)
+  fold <- rep(1:3, 32)
+  grid <- c(4, 12, 30)
+  fit <- function(...) cv.sparsenal(X, y, penalty = "ssl", theta = 0.35,
+                                   foldid = fold, ...)
+  a <- fit(lambda0 = grid)
+  b <- fit(lambda = grid)
+  expect_equal(a$lambda, grid)
+  expect_equal(a$cvm, b$cvm, tolerance = 1e-9)
+  expect_true(all(is.finite(a$cvm)))
+  expect_error(fit(lambda = grid, lambda0 = rev(grid)), "one grid")
+})

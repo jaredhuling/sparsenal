@@ -58,6 +58,9 @@ inline BvlsResult bvls_solve(const MatrixXd& M, const VectorXd& c, const VectorX
                              double* flops_left = nullptr) {
   const int q = (int)M.cols();
   BvlsResult out;
+  // All MCP slopes may vanish. The dual is then the unique empty
+  // vector and there is no gradient on which to take a maximum.
+  if (q == 0) { out.converged = true; return out; }
   VectorXd u = u0.size() == q ? u0 : VectorXd::Zero(q);
   for (int i = 0; i < q; ++i) u(i) = std::min(std::max(u(i), lo(i)), hi(i));
   // state: 0 free, -1 at lo, +1 at hi
