@@ -241,13 +241,20 @@ unstandardize_coefs <- function(beta_std, s) {
                                   colmap = NULL, lambda = NULL) {
   if (!is.null(lambda)) return(0) # an explicit grid does not need a head fit
   s <- .sparse_standardize_inputs(X, y, standardize, weights)
-  # Gaussian weighted gradient: X' W (y - ybar_w) / n on the weighted scale.
-  yw <- if (is.null(weights)) s$yc else weights * s$yc
-  g <- if (is.null(spec))
-    (as.numeric(crossprod(X, yw)) - s$center * sum(yw)) /
-      (s$scale * nrow(X)) else
-    .glm_head_gradient(X, y, spec, weights, offset,
-                       center = s$center, scale = s$scale)
+  free <- .sgl_free_columns(ncol(X), gid, w, alpha, colmap)
+  g <- if (is.null(spec)) {
+    # Only the unpenalized columns need to be centered explicitly.
+    if (is.null(free)) {
+      yw <- if (is.null(weights)) s$yc else weights * s$yc
+    } else {
+      root <- sqrt(weights %||% 1)
+      Z <- .sparse_standardized_columns(X, s, free)
+      yw <- root * qr.resid(qr(root * Z), root * s$yc)
+    }
+    (as.numeric(crossprod(X, yw)) - s$center * sum(yw)) / (s$scale * nrow(X))
+  } else {
+    .glm_head_gradient(X, y, spec, weights, offset, free, center = s$center, scale = s$scale)
+  }
   if (!is.null(colmap)) g <- g[colmap + 1L]
   .lambda_max_sgl_from_grad(g, gid, w, alpha)
 }

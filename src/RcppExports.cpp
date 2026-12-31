@@ -466,8 +466,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // free_screen
-Rcpp::IntegerVector free_screen(SEXP x, SEXP D, Rcpp::IntegerVector free_cols, SEXP weights, bool intercept, int n, int p);
-RcppExport SEXP _sparsenal_free_screen(SEXP xSEXP, SEXP DSEXP, SEXP free_colsSEXP, SEXP weightsSEXP, SEXP interceptSEXP, SEXP nSEXP, SEXP pSEXP) {
+Rcpp::IntegerVector free_screen(SEXP x, SEXP D, Rcpp::IntegerVector free_cols, SEXP weights, bool intercept, int n, int p, double ratio);
+RcppExport SEXP _sparsenal_free_screen(SEXP xSEXP, SEXP DSEXP, SEXP free_colsSEXP, SEXP weightsSEXP, SEXP interceptSEXP, SEXP nSEXP, SEXP pSEXP, SEXP ratioSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -478,7 +478,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< bool >::type intercept(interceptSEXP);
     Rcpp::traits::input_parameter< int >::type n(nSEXP);
     Rcpp::traits::input_parameter< int >::type p(pSEXP);
-    rcpp_result_gen = Rcpp::wrap(free_screen(x, D, free_cols, weights, intercept, n, p));
+    Rcpp::traits::input_parameter< double >::type ratio(ratioSEXP);
+    rcpp_result_gen = Rcpp::wrap(free_screen(x, D, free_cols, weights, intercept, n, p, ratio));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -3741,7 +3742,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_sparsenal_cv_heldout_pointwise_cpp", (DL_FUNC) &_sparsenal_cv_heldout_pointwise_cpp, 6},
     {"_sparsenal_domain_coef", (DL_FUNC) &_sparsenal_domain_coef, 20},
     {"_sparsenal_compensated_product", (DL_FUNC) &_sparsenal_compensated_product, 3},
-    {"_sparsenal_free_screen", (DL_FUNC) &_sparsenal_free_screen, 7},
+    {"_sparsenal_free_screen", (DL_FUNC) &_sparsenal_free_screen, 8},
     {"_sparsenal_genlasso_polish_dense_cpp", (DL_FUNC) &_sparsenal_genlasso_polish_dense_cpp, 17},
     {"_sparsenal_genlasso_polish_sparse_cpp", (DL_FUNC) &_sparsenal_genlasso_polish_sparse_cpp, 16},
     {"_sparsenal_genlasso_dual_refine_cpp", (DL_FUNC) &_sparsenal_genlasso_dual_refine_cpp, 8},

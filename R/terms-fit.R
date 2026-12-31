@@ -235,15 +235,17 @@
   op$indicators <- NULL
   X <- op$inner$X %||% X
   D <- op$inner$D
-  # A change of basis on the original, distinct columns can rescue a
-  # near dependence that the QR below would otherwise treat as exact.
-  # Keep the rank rule for exact aliases and for models with other maps.
+  # The operator acts on the expanded slopes in a latent model.
+  # A free direction and its check must use those same columns. Keep
+  # the original number of columns for the collapse in .terms_result.
   if (identical(other, "unpenalized") && length(op$rest) && is.null(moments) &&
       is.null(op$levels) && is.null(op$inner$T) && is.null(op$dir) &&
-      identical(op$from, seq_len(ncol(x)))) {
-    op$mapping <- .free_design(x, "groupfused", D, 0, NULL, NULL, NULL,
+      nrow(x) * as.double(length(op$from)) <= 2e6 && length(op$from) <= 2048L) {
+    original <- if (identical(op$from, seq_len(ncol(x)))) x else x[, op$from, drop = FALSE]
+    op$mapping <- .free_design(original, "groupfused", D, 0, NULL, NULL, NULL,
                                op$inner$w, 0, TRUE, w, NULL, op$id)
     if (!is.null(op$mapping)) {
+      op$mapping$original <- original
       s <- standardize_inputs(op$mapping$x, numeric(n), FALSE, w)
       X <- unname(s$Xs)
       idx <- NULL
@@ -503,10 +505,10 @@
     fit$fit_spec$moment_rows <- nrow(x)
   }
   if (!is.null(op$mapping)) {
-    fit <- .free_outer(fit, op$mapping, x, args[["y"]], op$inner$D,
+    fit <- .free_outer(fit, op$mapping, op$mapping$original, args[["y"]], op$inner$D,
       op$k, op$center, w, obs$offset, gamma / curvature, ybar)
     op$k <- 1
-    op$center[] <- 0
+    op$center <- numeric(ncol(x))
   }
   fit <- .terms_result(fit, 1 / n, op, colnames(x))
   if (gaussian && is.null(op$mapping)) fit$a0 <- ybar + fit$a0
@@ -540,10 +542,10 @@
     op$inner$D / op$k, NULL, op$id, .terms_weights(op), tol, dfmax, pmax, fdev, devmax, max_irls, NULL, call), warning = function(e)
       if (grepl("did not pass the certificate", conditionMessage(e), fixed = TRUE)) invokeRestart("muffleWarning"))
   if (!is.null(op$mapping)) {
-    fit <- .free_outer(fit, op$mapping, x, NULL, op$inner$D,
+    fit <- .free_outer(fit, op$mapping, op$mapping$original, NULL, op$inner$D,
       op$k, op$center, inp$weights, inp$offset, gamma, inp = inp)
     op$k <- 1
-    op$center[] <- 0
+    op$center <- numeric(ncol(x))
   }
   fit <- .terms_result(fit, 1 / total, op, colnames(x), cox = TRUE)
   fit$standardize <- standardize; fit$other <- other

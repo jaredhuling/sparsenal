@@ -2,7 +2,7 @@
 % Please edit documentation in R/family.R
 \name{glm_lambda_max_sgl}
 \alias{glm_lambda_max_sgl}
-\title{Largest lambda yielding the all-zero solution for the GLM sparse group lasso}
+\title{Starting value of lambda for the sparse group lasso in a GLM}
 \usage{
 glm_lambda_max_sgl(xs, y, spec, weights, offset, groups, w, alpha)
 }
@@ -24,14 +24,9 @@ glm_lambda_max_sgl(xs, y, spec, weights, offset, groups, w, alpha)
 \item{alpha}{mixing in \verb{[0, 1]}: lam1 = alpha*lambda, lam2 = (1-alpha)*lambda.}
 }
 \description{
-GLM analogue of \code{\link[=glm_lambda_max]{glm_lambda_max()}} for \code{penalty = "sgl"}: fits the
-intercept-only model under the GLM family (1-D IRLS), forms the head gradient
-\verb{g = X^T W (y - mu0) (mu_eta/var) / n} in the SAME standardized,
-1/n-scaled space the GLM-SGL engine works in, then applies the
-sparse-group-lasso path-head rule (the per-group \code{soft}/bisection logic from
-\code{\link[=lambda_max_sgl]{lambda_max_sgl()}}) to \code{g}. At \code{beta = 0} the SGL optimality condition is, for
-every group g, \verb{||soft(g_g, alpha*lambda)||_2 <= (1-alpha)*lambda*w_g}; the
-smallest lambda satisfying it for all groups is the path head. For \code{alpha = 1}
-this reduces to \verb{max|g| = glm_lambda_max}, matching the GLM-lasso head.
+Fit the intercept and any unpenalized groups with the supplied
+weights and offsets. Apply the block thresholds in \code{\link[=lambda_max_sgl]{lambda_max_sgl()}}
+to the score of this fit in the standardized coordinates. With a
+positive lasso component, only the intercept is unpenalized.
 }
 \keyword{internal}

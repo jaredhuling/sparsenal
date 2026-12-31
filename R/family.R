@@ -484,17 +484,12 @@ glm_lambda_max <- function(xs, y, spec, weights, offset, pf = NULL) {
   max(abs(g[keep]) / pf[keep])
 }
 
-#' Largest lambda yielding the all-zero solution for the GLM sparse group lasso
+#' Starting value of lambda for the sparse group lasso in a GLM
 #'
-#' GLM analogue of [glm_lambda_max()] for `penalty = "sgl"`: fits the
-#' intercept-only model under the GLM family (1-D IRLS), forms the head gradient
-#' `g = X^T W (y - mu0) (mu_eta/var) / n` in the SAME standardized,
-#' 1/n-scaled space the GLM-SGL engine works in, then applies the
-#' sparse-group-lasso path-head rule (the per-group `soft`/bisection logic from
-#' [lambda_max_sgl()]) to `g`. At `beta = 0` the SGL optimality condition is, for
-#' every group g, `||soft(g_g, alpha*lambda)||_2 <= (1-alpha)*lambda*w_g`; the
-#' smallest lambda satisfying it for all groups is the path head. For `alpha = 1`
-#' this reduces to `max|g| = glm_lambda_max`, matching the GLM-lasso head.
+#' Fit the intercept and any unpenalized groups with the supplied
+#' weights and offsets. Apply the block thresholds in [lambda_max_sgl()]
+#' to the score of this fit in the standardized coordinates. With a
+#' positive lasso component, only the intercept is unpenalized.
 #'
 #' @param xs already-standardized design (n x p), no intercept.
 #' @param y response of length n.
@@ -506,23 +501,16 @@ glm_lambda_max <- function(xs, y, spec, weights, offset, pf = NULL) {
 #' @param alpha mixing in `[0, 1]`: lam1 = alpha*lambda, lam2 = (1-alpha)*lambda.
 #' @keywords internal
 glm_lambda_max_sgl <- function(xs, y, spec, weights, offset, groups, w, alpha) {
-  # Shared intercept-only IRLS head gradient (physical, length p), then apply the
-  # SGL group/bisection head rule (operates directly on the gradient vector).
-  g <- .glm_head_gradient(xs, y, spec, weights, offset)
+  free <- .sgl_free_columns(ncol(xs), groups, w, alpha)
+  g <- .glm_head_gradient(xs, y, spec, weights, offset, free)
   .lambda_max_sgl_from_grad(g, groups, w, alpha)
 }
 
-#' Path-head lambda for the OVERLAPPING GLM sparse group lasso (latent reduction)
+#' Starting value of lambda for the latent group penalty in a GLM
 #'
-#' GLM analogue of [overlap_lambda_max()]: computes `lambda_max` for the
-#' overlapping group lasso under a GLM family using the SAME standardized GLM
-#' head gradient `g` as [glm_lambda_max_sgl()] (intercept-only IRLS, head
-#' gradient `X^T W (y - mu0) (mu_eta/var) / n`), then EXPANDS that physical
-#' length-`p` gradient to the latent length-`P` space via the column map (latent
-#' coord `c` reads `g[colmap[c] + 1]`, exactly the expanded design `X~ = X S` the
-#' GLM-SGL engine sees) and applies the shared latent-group SGL rule. This is
-#' identical to the non-overlap GLM-SGL head when the latent groups partition
-#' (disjoint), so a disjoint list reproduces the factor path's `lambda_max`.
+#' Fit each unpenalized predictor once, even if several unpenalized
+#' groups contain it. Expand the score to the latent groups before
+#' applying the block thresholds in [lambda_max_sgl()].
 #'
 #' @param xs already-standardized PHYSICAL design (n x p), no intercept.
 #' @param y response of length n.
@@ -534,9 +522,8 @@ glm_lambda_max_sgl <- function(xs, y, spec, weights, offset, groups, w, alpha) {
 #' @param alpha mixing in `[0, 1]`.
 #' @keywords internal
 glm_overlap_lambda_max_sgl <- function(xs, y, spec, weights, offset, m, alpha) {
-  # Shared intercept-only IRLS head gradient (physical, length p), then EXPAND to
-  # the latent length-P space via the column map and apply the latent-group SGL rule.
-  g <- .glm_head_gradient(xs, y, spec, weights, offset)
+  free <- .sgl_free_columns(ncol(xs), m$gid, m$w, alpha, m$colmap)
+  g <- .glm_head_gradient(xs, y, spec, weights, offset, free)
   g_lat <- g[m$colmap + 1L]   # expand to latent (length P)
   .lambda_max_sgl_from_grad(g_lat, m$gid, m$w, alpha)
 }

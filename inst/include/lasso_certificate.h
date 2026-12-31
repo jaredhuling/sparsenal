@@ -42,16 +42,41 @@ inline double lasso_weight(const VectorXd& pf, int j) { return pf.size() ? pf(j)
 template <typename Design>
 inline VectorXd lasso_design_col(const Design& A, int j) { return VectorXd(A.col(j)); }
 
-// Projection of r off range(A_U) with an explicit orthonormal basis Q1, the
-// first rank(A_U) columns of the pivoted QR factor already computed for A_U:
-// xi0 = r - Q1 Q1'r, applied twice. This is exact up to rounding whatever the
-// rank of A_U, whereas ColPivHouseholderQR::solve on a rank-deficient A_U
-// leaves a residual that is not orthogonal to its columns (November
-// 2026: violations max_j |(A_U'xi0)_j| of 1e-4 to 2e-2 on a spline design with
-// an exact null space). Returns that violation.
+// A pivoted QR can report full rank even for two identical columns.
+// On a failed projection, discard a trailing pivot only if an earlier
+// column is its exact copy up to sign. A small, nonzero difference
+// alone is never a reason to delete a pivot. The full matrix AU is
+// used to check orthogonality after projection.
+inline int projection_basis_rank(const Eigen::ColPivHouseholderQR<MatrixXd>& qr,
+                                 const MatrixXd& AU) {
+  int rank = qr.rank();
+  const auto& order = qr.colsPermutation().indices();
+  while (rank > 1) {
+    const auto u = AU.col(order(rank - 1));
+    bool copy = false;
+    for (int i = 0; i < rank - 1; ++i) {
+      const auto v = AU.col(order(i));
+      if ((u.array() == v.array()).all() || (u.array() == -v.array()).all()) {
+        copy = true;
+        break;
+      }
+    }
+    if (!copy) break;
+    --rank;
+  }
+  return rank;
+}
+
+// Apply the orthogonal projection twice. Form Q1 once even if another
+// evaluation at this point will use the same basis. Report the largest
+// absolute score among all unpenalized columns, including any copies.
 inline double project_off_qr_basis(const Eigen::ColPivHouseholderQR<MatrixXd>& qr, const MatrixXd& AU,
-                                   const VectorXd& r, VectorXd& xi0) {
-  const MatrixXd Q1 = qr.householderQ() * MatrixXd::Identity(AU.rows(), qr.rank());
+                                   const VectorXd& r, VectorXd& xi0, int rank = -1,
+                                   MatrixXd* cache = nullptr) {
+  if (rank < 0) rank = projection_basis_rank(qr, AU);
+  MatrixXd local;
+  MatrixXd& Q1 = cache ? *cache : local;
+  Q1 = qr.householderQ() * MatrixXd::Identity(AU.rows(), rank);
   xi0 = r;
   for (int ref = 0; ref < 2; ++ref) xi0 -= Q1 * VectorXd(Q1.transpose() * xi0);
   return (AU.transpose() * xi0).cwiseAbs().maxCoeff();
@@ -126,7 +151,8 @@ LassoGap lasso_duality_gap(const Design& A, const VectorXd& x, const VectorXd& r
     VectorXd hUv = AU.transpose() * xi0;
     double viol = hUv.cwiseAbs().maxCoeff();
     if (!(viol <= accept)) {
-      if (qr.rank() < (int)U.size()) viol = project_off_qr_basis(qr, AU, r, xi0);
+      const int rank = projection_basis_rank(qr, AU);
+      if (rank < (int)U.size()) viol = project_off_qr_basis(qr, AU, r, xi0, rank);
       else {
         for (int ref = 0; ref < 2; ++ref) xi0 -= AU * VectorXd(qr.solve(xi0));
         viol = (AU.transpose() * xi0).cwiseAbs().maxCoeff();

@@ -52,8 +52,11 @@ predictors (ncvreg's default); \code{strata}, \code{ties} and \code{fdev} pass t
 (\code{fdev} shapes the full-data path, whose lambda sequence every fold then
 solves whole; by default it applies to the lasso and the group penalties
 but not to MCP, group MCP or \code{twin.b}, as in \code{\link[=sparsenal]{sparsenal()}}); the result has
-class \code{cv.sparsenal_cox}, and its \code{fold_uncertified} counts the fold path
-points that did not pass the certificate.}
+class \code{cv.sparsenal_cox}. Both selection rules require a certificate
+on the full sample and every training fold, a finite score and a
+finite standard error. \code{eligible} identifies these values of lambda.
+\code{fold_diagnostics$certified} has one row per lambda and one column
+per fold. \code{fold_uncertified} gives the count of failures in each fold.}
 
 \item{penalty}{"lasso" (default), "genlasso", "genmcp", "sgl" ("group" is an alias
 defaulting \code{alpha = 0}) for the sparse group lasso, "groupfused" for the
@@ -166,7 +169,14 @@ an object of class \code{cv.sparsenal} with components \code{lambda}, \code{cvm}
 per-lambda maximum active-set leverage used by the reliability guard.
 With an MCP or TWIN penalty the path can jump from zero to a model with many
 coefficients. At each \code{lambda} where the fit to all the data is zero, \code{cvm}
-is the error of the zero model.
+is the error of the zero model. If a training fold retains penalized
+effects, the package refits at larger penalties and verifies that the
+penalized effects vanish and the auxiliary fits are certified. A zero
+model retains unpenalized effects. For instance, two slopes with a
+penalty on their difference must agree but may both be nonzero. If
+verification fails, these scores are \code{NA}. When refits are needed,
+\code{fold_diagnostics$zero_model} records the last penalty, the number
+of attempts and the verification result.
 }
 \description{
 Selects the penalty parameter \code{lambda} by K-fold cross-validation. A single

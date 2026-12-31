@@ -86,7 +86,13 @@
 #'   finite values are rescaled so that their sum is their number.
 #' @param group.weights weights of the groups in `groups` or `d.groups`. The
 #'   default is the square root of the number of coefficients or rows in the
-#'   group.
+#'   group. In the group lasso, a zero weight leaves the group unpenalized.
+#'   The automatic path starts from the fit of the unpenalized predictors.
+#'   With a positive `alpha` the lasso term still applies to every coefficient.
+#'   For convex group fusion with a logit or log link, a zero weight
+#'   omits that group of contrasts. At least one group must have a
+#'   positive weight. Group fused MCP with these links requires positive
+#'   observation and group weights.
 #' @param d.weights for `"genlasso"`, `"genmcp"` and `"gentwin"`, nonnegative
 #'   weights of the rows of `D`.
 #' @param standardize whether the columns of `x` are standardized before the
@@ -595,20 +601,45 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
                                 "gentwin.a", "gentwin.b", "groupfusedtwin.a", "groupfusedtwin.b")
   if (is_struct_twin && (!is.null(obs_validation$weights) || !is.null(obs_validation$offset)))
     stop(sprintf("penalty = '%s' does not yet support observation weights or offsets", penalty), call. = FALSE)
+  full_rows <- recovery <- NULL
   # Check free directions before weighting can round away a small
   # difference of columns. Skip ordinary coefficient fits immediately.
   if (!.free_checked && engine == "cpp" && input_design != "identity" &&
       (raw_penalty || (!is.null(penalty.factor) && isTRUE(any(penalty.factor == 0))) ||
        (!is.null(group.weights) && isTRUE(any(group.weights == 0)) && !is.list(groups)))) {
     original_x <- if (gf_xsparse || gl_xsparse) x_sp else x
+    # With a closed likelihood domain or Gaussian SSL, iterations in a
+    # nearly dependent free block can stall before rounding dominates.
+    # Ratios of 1/32 and 1/8 correspond to factors of 1024 and 64 in
+    # squared lengths. They trigger preconditioning only. Each path
+    # still has to pass the original checks at the requested tolerance.
+    cutoff <- if (capability$bounded) 1 / 32 else
+      if (gaussian_identity && penalty == "ssl") 1 / 8 else .Machine$double.eps^0.25
     mapping <- .free_design(original_x, penalty, D, gamma, d.weights, penalty.factor,
                             groups, group.weights, alpha, !(gaussian_identity && raw_penalty),
-                            obs_validation$weights, family, d.groups)
-    if (!is.null(mapping)) {
-      supplied <- setdiff(names(match.call(expand.dots = FALSE))[-1L], c("", "x", "..."))
-      args <- c(mget(supplied, envir = environment(), inherits = FALSE), dots_validation)
-      result <- .free_fit(mapping, args, original_x, y, gamma, penalty, obs_validation$weights, match.call())
-      if (!is.null(result)) return(result)
+                            obs_validation$weights, family, d.groups,
+                            cutoff = cutoff,
+                            trend_ok = !is_struct_twin && is.null(d.weights) &&
+                              capability$family_code %in% c(0L, 3L, 7L),
+                            full_rows = !is_struct_twin && capability$family_code %in% c(0L, 3L, 7L))
+    if (isTRUE(mapping$full)) {
+      full_rows <- mapping
+    } else if (!is.null(mapping)) {
+      input <- .free_inputs(mapping, original_x, y, warm_beta, gamma, penalty,
+                            obs_validation$weights)
+      if (!is.null(input)) {
+        recovery <- mapping
+        recovery$original <- original_x
+        recovery$response <- y
+        recovery$gamma <- gamma
+        gamma <- input$gamma
+        warm_beta <- input$warm_beta
+        # A training fold is already materialized by the rank check.
+        # Its transformed design must replace any lazy row index.
+        fold_rows <- NULL
+        x <- mapping$x
+        if (gf_xsparse || gl_xsparse) x_sp <- x
+      }
     }
   }
   # Gaussian identity observation weights and offsets reduce to problems that
@@ -794,6 +825,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
   stop_nonconvex <- list(fdev = fdev_supplied, devmax = devmax, dfmax = dfmax, pmax = pmax)
   stop_ladder <- list(fdev = fdev_supplied, devmax = 2, ladder = TRUE)
   finish_fit <- function(fields,spec,preprocessing=NULL,native=NULL,stop_rule=NULL) {
+    complete <- function(fit) if (is.null(recovery)) fit else .free_finish(recovery, fit)
     if (!is.null(x_names) && !is.null(dim(fields$beta)) &&
         nrow(fields$beta) == length(x_names) && is.null(rownames(fields$beta)))
       rownames(fields$beta) <- x_names
@@ -813,8 +845,23 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       }
       data <- list(x=if (gf_xsparse || gl_xsparse) gauss_xsp_obs else gauss_x_obs, y=gauss_y_obs)
     } else data <- list(x=if (gf_xsparse || gl_xsparse) x_sp else if (!is.null(fold_rows)) fold_rows else x,y=y)
+    if (!is.null(full_rows) && gaussian_identity) {
+      if (inherits(data$x, "sparsenal_fold_rows")) data$x <- .cv_fold_rows_x(data$x)
+      exact <- .free_interpolant(full_rows, fields, spec, data)
+      if (!is.null(exact)) {
+        fields <- exact
+        spec$free_recovery <- TRUE
+        spec$interpolated <- TRUE
+        if (is.null(native$diagnostics))
+          native$diagnostics <- data.frame(point = seq_along(fields$lambda))
+        if (is.null(native$diagnostics$algorithms)) native$diagnostics$algorithms <- ""
+        tag <- "null-space interpolation"
+        add <- !grepl(tag, native$diagnostics$algorithms[seq_along(fields$lambda)], fixed = TRUE)
+        native$diagnostics <- .gl_tag_refined(native$diagnostics, add, tag)
+      }
+    }
     if (is.null(stop_rule))
-      return(.new_sparsenal_result(fields,spec,preprocessing,data=data,native=native))
+      return(complete(.new_sparsenal_result(fields,spec,preprocessing,data=data,native=native)))
     # Warnings of the full path are held until the stop is known; a cut path
     # is built again and warns about the returned points only.
     held <- list()
@@ -825,12 +872,12 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
     k <- min(.returned_path_stop(out, stop_rule, data$y), stop_rule$last %||% nl_out)
     if (k >= nl_out) {
       for (w in held) warning(w)
-      return(out)
+      return(complete(out))
     }
     fields <- .trim_point_fields(fields, k, nl_out)
     native <- .trim_point_fields(native, k, nl_out)
     spec$path$returned_length <- k
-    .new_sparsenal_result(fields,spec,preprocessing,data=data,native=native)
+    complete(.new_sparsenal_result(fields,spec,preprocessing,data=data,native=native))
   }
 
   if (penalty %in% c("sgl", "groupmcp", "grouptwin.a", "grouptwin.b")) {
@@ -890,8 +937,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
     # engine over an IMPLICIT expanded design (colmap = expanded -> physical
     # column). beta = S gamma reconstructs the original coefficient. The expanded
     # design X~ = X S and its Gram are NEVER materialized: the engine reads
-    # physical columns through colmap. Only Gaussian is wired here (GLM overlap is
-    # a later task).
+    # physical columns through colmap for both Gaussian and GLM paths.
     if (is.list(groups)) {
       if (engine != "cpp")
         stop("overlapping groups (list) require engine = 'cpp'")
@@ -920,7 +966,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
         # head-gradient convention expanded to latent groups; colmap routes the
         # engine's column reads to the physical design (AS atom = latent group,
         # P > 2n rule). gamma is P x nlambda (latent, standardized-design coords).
-        lmax <- if (sgl_xsparse) .sparse_sgl_lambda_max(x, y, standardize, m$gid, m$w, alpha,
+        lmax <- if (!is.null(lambda)) NULL else if (sgl_xsparse) .sparse_sgl_lambda_max(x, y, standardize, m$gid, m$w, alpha,
                      spec, weights, offset, m$colmap, lambda) else
           glm_overlap_lambda_max_sgl(standardize_inputs(x, y, standardize, weights)$Xs, y, spec,
                                     weights, offset, m, alpha)
@@ -960,9 +1006,9 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       # coefficient (P x nlambda) in the STANDARDIZED expanded space. lmax uses
       # the Gaussian overlap convention; AS atom = latent group (P > 2n rule).
       # lambda_max is needed only to build the default grid.
-      lmax <- if (sgl_xsparse) .sparse_sgl_lambda_max(x, y, standardize, m$gid, m$w, alpha,
+      lmax <- if (!is.null(lambda)) NULL else if (sgl_xsparse) .sparse_sgl_lambda_max(x, y, standardize, m$gid, m$w, alpha,
                     weights = gauss_rw, colmap=m$colmap, lambda=lambda) else
-        if (!is.null(lambda)) NA_real_ else overlap_lambda_max(x, y, m, alpha, standardize, gauss_rw)
+        overlap_lambda_max(x, y, m, alpha, standardize, gauss_rw)
       fitp <- .fit_sgl_gaussian(x, y, gid = m$gid, gw = m$w, alpha = alpha,
                                 lambda = lambda, nlambda = nlambda,
                                 lambda_min_ratio = lambda_min_ratio,
@@ -1035,16 +1081,20 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       # norm tau), by exact block coordinate descent: each block update is the
       # global minimizer of its block problem (gaussian_group_bcd.h), and a
       # point is certified when every block is (the group form of the TWIN
-      # certificate). The path head is the smallest lambda at which zero is the
-      # global block minimizer of every group.
+      # certificate). At the path head, fit the unpenalized columns
+      # first. Holding them fixed, zero must minimize the objective
+      # over each penalized block separately.
       s <- .gaussian_standardize(x, y, standardize, gauss_rw, design = TRUE)
       A <- s$A; s$A <- NULL; b <- s$yc / sqrt(n)
       ord <- order(gid)
       Ao <- A[, ord, drop = FALSE]
       lmr <- if (is.null(lambda_min_ratio)) (if (n < p) 1e-2 else 1e-4) else lambda_min_ratio
-      lambda <- if (is.null(lambda))
-        make_lambda_path(group_twin_lambda_max_cpp(Ao, b, gid[ord], gw, group_twin_variant, tau), lmr, nlambda) else
-        sort(as.numeric(lambda), decreasing = TRUE)
+      if (is.null(lambda)) {
+        free <- .sgl_free_columns(p, gid, gw, 0)
+        r <- if (is.null(free)) b else qr.resid(qr(A[, free, drop = FALSE]), b)
+        lmax <- group_twin_lambda_max_cpp(Ao, r, gid[ord], gw, group_twin_variant, tau)
+        lambda <- make_lambda_path(.sgl_path_start(lmax), lmr, nlambda)
+      } else lambda <- sort(as.numeric(lambda), decreasing = TRUE)
       cs_A <- Ao; cs_b <- b
       cs_stop <- c(dfmax, pmax, fdev_nc, devmax); cs_nulldev <- sum(cs_b^2)
       # Stop rules read on the returned (refined) points; a second pass with the
@@ -1118,7 +1168,8 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       s <- standardize_inputs(x, y, standardize, weights)
       lmr <- if (is.null(lambda_min_ratio)) (if (n < p) 1e-2 else 1e-4) else lambda_min_ratio
       lambda <- if (is.null(lambda))
-        make_lambda_path(glm_lambda_max_sgl(s$Xs, y, spec, weights, offset, gid, gw, 0), lmr, nlambda) else
+        make_lambda_path(.sgl_path_start(glm_lambda_max_sgl(s$Xs, y, spec, weights, offset,
+                                                           gid, gw, 0)), lmr, nlambda) else
         sort(as.numeric(lambda), decreasing = TRUE)
       # Null-model intercept (weighted, with the offset) for every family, as
       # the SGL route; it is also the start of each cold restart.
@@ -1202,7 +1253,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       A <- s$A; s$A <- NULL; b <- s$yc / sqrt(n)
       lmr <- if (is.null(lambda_min_ratio)) (if (n < p) 1e-2 else 1e-4) else lambda_min_ratio
       lambda <- if (is.null(lambda))
-        make_lambda_path(lambda_max_sgl(A, b, gid, gw, 0), lmr, nlambda) else
+        make_lambda_path(.sgl_path_start(lambda_max_sgl(A, b, gid, gw, 0)), lmr, nlambda) else
         sort(as.numeric(lambda), decreasing = TRUE)
       ord <- order(gid)
       # Truncation on saturation (devmax; fdev_nc above): the saturated tail of
@@ -1281,7 +1332,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       weights <- weights * (n / sum(weights))
       fam_name <- spec$family$family
 
-      lmax <- if (sgl_xsparse) .sparse_sgl_lambda_max(x, y, standardize, gid, gw, alpha,
+      lmax <- if (!is.null(lambda)) NULL else if (sgl_xsparse) .sparse_sgl_lambda_max(x, y, standardize, gid, gw, alpha,
                     spec, weights, offset, lambda=lambda) else
         glm_lambda_max_sgl(standardize_inputs(x, y, standardize, weights)$Xs, y, spec, weights,
                            offset, gid, gw, alpha)
@@ -1423,7 +1474,8 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
                               if (!tw_identity) x, y, lambda, res$beta, res$kkt, res$dual, tol)
       beta_engine <- res$beta
       res$beta <- tw_cert$beta; res$kkt <- tw_cert$kkt
-      if (any(tw_cert$refined)) res$dual[, tw_cert$refined] <- tw_cert$xi[, tw_cert$refined, drop = FALSE]
+      # A tighter bound can also use a new dual at unchanged coefficients.
+      res$dual <- tw_cert$xi
       res$diagnostics <- .gl_tag_refined(res$diagnostics, tw_cert$refined, "local-gap refinement")
       environment()
     }
@@ -1531,6 +1583,12 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
     if (!gaussian_identity) {
       # The capability table limits this route to dense canonical GLMs.
       spec <- glm_family_spec(family)
+      # The convex problem uses the positive weight rows and groups.
+      # Preserve the input errors of the MCP driver and invalid grids.
+      if (!is.null(full_rows) && all(lambda > 0) &&
+          (if (identical(penalty, "groupfused")) any(gw > 0)
+           else all(gw > 0) && all(obs_validation$weights > 0)))
+        .free_check_existence(full_rows, y, capability$family_code)
       if (identical(penalty, "groupfusedmcp")) {
         res <- .solver_call(.groupfused_mcp_glm, control, x, y, Dsparse, dgid + 1L, spec$family$family, gamma = gamma,
           lambda = lambda, nlambda = nlambda, ratio = lambda_min_ratio %||% if (n < p) 1e-2 else 1e-4, w = gw,
@@ -1727,6 +1785,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
     if (engine != "cpp")
       stop("penalty = 'genmcp' requires engine = 'cpp'")
     Dsparse <- .as_dgC_matrix(D)
+    if (!is.null(full_rows)) .free_check_existence(full_rows, y, capability$family_code)
     # The head and the convex start use the generalized lasso of the same
     # slopes, lambda sum_i c_i |(D beta)_i|, so its operator diag(c) D.
     Dlam <- if (is.null(gm_dw)) Dsparse else .as_dgC_matrix(Matrix::Diagonal(x = gm_dw) %*% Dsparse)
@@ -1943,6 +2002,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
     # C++ and all path-head operations consume sparse D directly.  Only the
     # deliberately dense R reference engine materializes D below.
     Dsparse <- .as_dgC_matrix(D)
+    if (!is.null(full_rows)) .free_check_existence(full_rows, y, capability$family_code)
     # The stopping rules mix D beta, lambda and the coefficients, so a D whose
     # entries are far from 1 (trend filtering with nearly tied positions) is
     # solved in the units D / d_scale, where lambda is multiplied and gamma
@@ -1996,6 +2056,10 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       } else {
         lambda <- sort(as.numeric(lambda), decreasing = TRUE)
       }
+      # At a domain endpoint the change of basis can amplify the
+      # score residual when converting back to the original contrasts.
+      # Leave accuracy in reserve for the independent check there.
+      gl_tol <- if (!is.null(recovery) && capability$bounded) tol / 100 else tol
       # Adaptive Sieving for the GLM generalized-lasso path (gamma == 0 only;
       # gamma > 0 always uses the oracle). AS reproduces the oracle path exactly
       # (terminates on full GLM dual-feasibility). "auto" uses the same rule as
@@ -2009,13 +2073,13 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       # D with independent rows and many nonzeros: the lasso in D beta, checked
       # below in the original variables like the engine's fits.
       res <- if (!glm_denoise && !gl_glm_xsparse && sieve_auto && gamma == 0 && is.null(warm_beta) &&
-                 !length(control)) .genlasso_glm_lasso_path(x, y, Dsparse, lambda, spec, family, weights, offset, tol)
+                 !length(control)) .genlasso_glm_lasso_path(x, y, Dsparse, lambda, spec, family, weights, offset, gl_tol)
       if (!is.null(res)) {
         head_dual <- NULL
       } else if (glm_denoise) {
         res <- .solver_call(glm_genlasso_denoise_path_cpp, control, y, weights, offset,
                              spec$code, spec$theta, spec$var_power, Dsparse, lambda,
-                             sigma0 = 1, tol = tol, max_irls = 200L,
+                             sigma0 = 1, tol = gl_tol, max_irls = 200L,
                              max_outer = 200L, max_inner = 100L,
                              entry_point = "glm_genlasso_denoise_path_cpp")
       } else if (use_as) {
@@ -2025,7 +2089,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
         path_fun <- if (gl_glm_xsparse) sparse_glm_genlasso_sieve_path_cpp else glm_genlasso_sieve_path_cpp
         res <- .solver_call(path_fun, control, x, y, weights, offset, spec$code,
                              spec$theta, spec$var_power, Dsparse, lambda, gamma,
-                             sigma0 = 1, tol = tol, max_irls = 200L,
+                             sigma0 = 1, tol = gl_tol, max_irls = 200L,
                              max_outer = 200L, max_inner = 100L, warm_beta = wb,
                              entry_point = if (gl_glm_xsparse) "sparse_glm_genlasso_sieve_path_cpp" else "glm_genlasso_sieve_path_cpp")
       } else {
@@ -2039,7 +2103,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
         path_fun <- if (gl_glm_xsparse) sparse_glm_genlasso_path_cpp else glm_genlasso_path_cpp
         res <- .solver_call(path_fun, control, x, y, weights, offset, spec$code, spec$theta,
                              spec$var_power, Dsparse, lambda, gamma,
-                             sigma0 = 1, tol = tol, max_irls = 200L,
+                             sigma0 = 1, tol = gl_tol, max_irls = 200L,
                              max_outer = 200L, max_inner = 100L,
                              head_beta = head_fit$beta, head_a0 = head_fit$a0 %||% 0,
                              head_z = if (!is.null(head_fit) && !is.null(head_dual)) -as.numeric(head_dual),
@@ -2050,7 +2114,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       # level are polished (.genlasso_glm_gap).
       hints <- .genlasso_polish_hints(length(lambda), NULL, head_dual)
       polish <- function(idx) .genlasso_polish(res$beta[, idx, drop = FALSE], res$a0[idx], res$kkt[idx],
-        lambda[idx], x = x, y = y, D = Dsparse, gamma = gamma, tol = tol, code = spec$code,
+        lambda[idx], x = x, y = y, D = Dsparse, gamma = gamma, tol = gl_tol, code = spec$code,
         theta = spec$theta, var_power = spec$var_power, weights = weights, offset = offset,
         hints = if (!is.null(hints)) hints[idx])
       # Duality gap (R/genlasso-gap.R); NULL for links whose loss is not
@@ -2059,7 +2123,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
       # by the engine at tol / 100, then tol / 1000 (warm).
       res$beta <- as.matrix(res$beta)
       gg <- .genlasso_glm_gap(x, y, Dsparse, gamma, lambda, res$beta, res$a0, res$dual_z2, spec,
-        weights, offset, denoise = glm_denoise, tol = tol, kkt = res$kkt, polish = polish)
+        weights, offset, denoise = glm_denoise, tol = gl_tol, kkt = res$kkt, polish = polish)
       gl_z2 <- gg$start$z2
       res$dual_z2 <- NULL
       # The faces are read from the polished points and their duals, before

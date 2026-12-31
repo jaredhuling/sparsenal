@@ -48,8 +48,11 @@
 #'   (`fdev` shapes the full-data path, whose lambda sequence every fold then
 #'   solves whole; by default it applies to the lasso and the group penalties
 #'   but not to MCP, group MCP or `twin.b`, as in [sparsenal()]); the result has
-#'   class `cv.sparsenal_cox`, and its `fold_uncertified` counts the fold path
-#'   points that did not pass the certificate.
+#'   class `cv.sparsenal_cox`. Both selection rules require a certificate
+#'   on the full sample and every training fold, a finite score and a
+#'   finite standard error. `eligible` identifies these values of lambda.
+#'   `fold_diagnostics$certified` has one row per lambda and one column
+#'   per fold. `fold_uncertified` gives the count of failures in each fold.
 #' @param lambda optional user lambda sequence for the full-data fit. For
 #'   `penalty = "ssl"` this seeds the `lambda0` ladder (SSL's own path
 #'   parameter); `lambda1` stays fixed (see above).
@@ -218,7 +221,14 @@
 #'   per-lambda maximum active-set leverage used by the reliability guard.
 #'   With an MCP or TWIN penalty the path can jump from zero to a model with many
 #'   coefficients. At each `lambda` where the fit to all the data is zero, `cvm`
-#'   is the error of the zero model.
+#'   is the error of the zero model. If a training fold retains penalized
+#'   effects, the package refits at larger penalties and verifies that the
+#'   penalized effects vanish and the auxiliary fits are certified. A zero
+#'   model retains unpenalized effects. For instance, two slopes with a
+#'   penalty on their difference must agree but may both be nonzero. If
+#'   verification fails, these scores are `NA`. When refits are needed,
+#'   `fold_diagnostics$zero_model` records the last penalty, the number
+#'   of attempts and the verification result.
 #' @examples
 #' set.seed(1)
 #' n <- 100; p <- 20
@@ -715,9 +725,23 @@ cv.sparsenal <- function(x, y, family = "gaussian", penalty = "lasso", lambda = 
   fold_mass <- vapply(fold_losses, `[[`, numeric(1), "mass")
   zero_at <- .cv_zero_at(penalty, .cv_zero_fit(full),
                          matrix(vapply(fold_losses, `[[`, logical(nl), "zero"), nrow = nl))
-  for (k in if (length(zero_at)) seq_len(nfolds))
-    cvraw[zero_at, k] <- as.numeric(.cv_fold_loss(fit_fold(k, 1e3 * max(master)), x, foldid == k, y,
-                                                  offset, weights, family, resolved))
+  zero <- NULL
+  if (length(zero_at)) {
+    zero <- .cv_zero_search(master, function(lam) {
+      loss <- numeric(nfolds)
+      invalid <- integer(nfolds)
+      for (k in seq_len(nfolds)) {
+        f <- fit_fold(k, lam)
+        if (!isTRUE(f$certified[1L]) || !isTRUE(.cv_zero_fit(f)[1L]))
+          return(list(ok = FALSE))
+        value <- .cv_fold_loss(f, x, foldid == k, y, offset, weights, family, resolved)
+        invalid[k] <- attr(value, "invalid_eta") %||% 0L
+        loss[k] <- if (invalid[k] == 0L) value else NA_real_
+      }
+      list(ok = TRUE, loss = loss, invalid = invalid)
+    })
+    cvraw[zero_at, ] <- if (zero$ok) rep(zero$loss, each = length(zero_at)) else NA_real_
+  }
   fold_certified <- matrix(vapply(fold_losses, `[[`, logical(nl), "certified"), nrow=nl)
   fold_converged <- matrix(vapply(fold_losses, `[[`, logical(nl), "converged"), nrow=nl)
   fold_kkt <- matrix(vapply(fold_losses, `[[`, numeric(nl), "kkt"), nrow=nl)
@@ -741,6 +765,14 @@ cv.sparsenal <- function(x, y, family = "gaussian", penalty = "lasso", lambda = 
   # linear predictor outside the link domain, 3 mean outside the mean space
   invalid_eta <- matrix(vapply(fold_losses, function(f) as.integer(f$invalid_eta %||% integer(nl)), integer(nl)),
                         nrow=nl)
+  if (length(zero_at)) {
+    if (!zero$ok) eligible[zero_at] <- FALSE else {
+      # These scores use the auxiliary predictions, so their domains
+      # must be checked on those same predictions.
+      invalid_eta[zero_at, ] <- rep(zero$invalid, each = length(zero_at))
+      if (any(!is.finite(zero$loss))) eligible[zero_at] <- FALSE
+    }
+  }
   bad_lam <- rowSums(invalid_eta > 0L) > 0L
   summary <- .cv_weighted_summary(cvraw, fold_mass)
   cvm <- summary$mean
@@ -751,6 +783,7 @@ cv.sparsenal <- function(x, y, family = "gaussian", penalty = "lasso", lambda = 
             call = match.call(), eligible = eligible,
             fold_diagnostics = list(kkt = fold_kkt, converged = fold_converged,
                                     certified = fold_certified,
+                                    zero_model = zero$diagnostics,
                                     paths=lapply(fold_losses,`[[`,"diagnostics"),
                                     specifications=lapply(fold_losses,`[[`,"specification")),
             workflow=list(requested_method=requested_method,actual_method=method,
@@ -887,23 +920,77 @@ cv.sparsenal <- function(x, y, family = "gaussian", penalty = "lasso", lambda = 
   list(mean=mean, se=se)
 }
 
+# The largest user-supplied lambda can be arbitrarily small. A large
+# multiple of it is a trial value only. Accept the auxiliary fit only
+# if all training fits satisfy the zero constraint and are certified.
+.cv_zero_search <- function(master, fit) {
+  lambda <- max(master)
+  if (lambda == 0) lambda <- 1
+  for (i in seq_len(6L)) {
+    next_lambda <- lambda * if (i == 1L) 1000 else 100
+    if (is.finite(next_lambda)) lambda <- next_lambda else if (i > 1L) break
+    out <- tryCatch(fit(lambda), error = function(e)
+      list(ok = FALSE, message = conditionMessage(e)))
+    out$diagnostics <- list(lambda = lambda, attempts = i, verified = out$ok)
+    if (out$ok) return(out)
+    if (!is.null(out$message)) break
+  }
+  warning("Unable to verify the zero model on every training fold. Its scores are NA.",
+          if (!is.null(out$message)) paste0(" ", out$message), call. = FALSE)
+  out
+}
+
 # A path of a folded concave penalty can jump from zero to a model with many
 # coefficients, and the folds may have jumped at a lambda where the fit to all
 # the data is still zero. There the cross-validation error is that of the zero
 # model in every fold (.cv_zero_at gives the lambdas concerned).
+.cv_jump_penalties <- c("mcp", "genmcp", "groupmcp", "groupfusedmcp",
+                        "twin.a", "twin.b", "grouptwin.a", "grouptwin.b",
+                        "gentwin.a", "gentwin.b", "groupfusedtwin.a", "groupfusedtwin.b")
+
+# A zero fit has no penalized effects. Free slopes and common levels can
+# be nonzero. A penalty value cannot decide this: its size depends on
+# lambda, and a TWIN penalty can decrease away from zero.
 .cv_zero_fit <- function(fit) {
-  if (is.null(fit$penalty_value)) {                              # Cox fits
-    b <- as.matrix(fit$beta)
-    penalized <- if (is.null(fit$D)) b * (fit$penalty.factor %||% 1) else as.matrix(fit$D %*% b)
-    return(apply(abs(penalized), 2L, max) <= 1e-10 * max(abs(b), 0))
+  if (!fit$penalty %in% .cv_jump_penalties) return(rep(FALSE, length(fit$lambda)))
+  op <- fit$term_penalty
+  b <- as.matrix(fit$latent %||% fit$beta)
+  if (!is.null(op) || !is.null(fit$D)) {
+    if (!is.null(op)) {
+      D <- op$D
+      if (is.null(fit$latent)) b <- b[op$from, , drop = FALSE]
+      keep <- op$w[op$id] > 0
+    } else {
+      D <- fit$D
+      keep <- if (is.null(fit$d.groups)) (fit$d.weights %||% rep(1, nrow(D))) > 0 else
+        fit$group.weights[fit$d.groups + 1L] > 0
+    }
+    if (!all(keep)) D <- D[keep, , drop = FALSE]
+    # Allow rounding in a cancellation, separately for each contrast
+    # and lambda. A distant large coefficient cannot mask a small slope.
+    v <- abs(.free_contrasts(D, b))
+    scale <- as.matrix(abs(D) %*% abs(b))
+    return(colSums(!is.finite(v) | !is.finite(scale) |
+                     v > 32 * .Machine$double.eps * scale) == 0L)
   }
-  !is.na(fit$penalty_value) & fit$penalty_value <= 1e-12 * max(fit$penalty_value, 0, na.rm = TRUE)
+  gw <- fit$group.weights
+  if (is.null(gw)) {
+    keep <- (fit$penalty.factor %||% rep(1, nrow(b))) > 0
+  } else if (is.list(fit$groups)) {
+    # A direct group uses the original columns. In a latent group
+    # it is the corresponding copies that must vanish.
+    keep <- if (is.null(fit$latent))
+      seq_len(nrow(b)) %in% unlist(fit$groups[gw > 0], use.names = FALSE) else
+      rep(gw > 0, lengths(fit$groups))
+  } else keep <- gw[as.integer(factor(fit$groups))] > 0
+  if (!all(keep)) b <- b[keep, , drop = FALSE]
+  colSums(!is.finite(b) | b != 0) == 0L
 }
+
 .cv_zero_at <- function(penalty, full_zero, fold_zero) {
-  concave <- c("mcp", "genmcp", "groupmcp", "groupfusedmcp", "twin.a", "twin.b", "grouptwin.a", "grouptwin.b",
-               "gentwin.a", "gentwin.b", "groupfusedtwin.a", "groupfusedtwin.b")
-  which(penalty %in% concave & full_zero & rowSums(!fold_zero) > 0)
+  which(penalty %in% .cv_jump_penalties & full_zero & rowSums(!fold_zero) > 0)
 }
+
 
 # Lambda selection (lambda.min / lambda.1se with measure-direction handling) and
 # assembly of the `cv.sparsenal` return object. Shared by the exact K-fold path,

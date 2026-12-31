@@ -209,7 +209,20 @@
 .cv_fold_loss <- function(fit, x, test, y, offset, weights, family, type.measure) {
   loss <- .cv_fold_loss_native(fit, x, test, y, offset, weights, family, type.measure)
   if (!is.null(loss)) return(loss)
-  if (inherits(x, "sparsenal_indexed_formula")) {
+  if (inherits(x, "sparsenal_indexed_formula") && isTRUE(fit$fit_spec$free_recovery)) {
+    # Use the same compensated products as predict() after a change
+    # of basis. Expand only the held out rows, in bounded batches.
+    rows <- which(test)
+    size <- max(1L, floor(1e6 / length(x$titles)))
+    eta <- matrix(0, length(rows), ncol(fit$beta))
+    if (length(rows)) for (i in seq(1, length(rows), by = size)) {
+      at <- i:min(length(rows), i + size - 1L)
+      block <- .cv_fold_design(x, seq_len(x$n) %in% rows[at], fit$penalty)
+      if (inherits(block, "sparsenal_indexed_formula")) block <- .terms_expand(block)
+      eta[at, ] <- .free_predict(block, fit$beta, fit$a0)
+    }
+    if (!is.null(offset)) eta <- eta + offset[test]
+  } else if (inherits(x, "sparsenal_indexed_formula")) {
     # Look up the coefficient at the held out level. An indicator has
     # a reference with coefficient zero. A slope multiplies the predictor.
     beta <- fit$beta

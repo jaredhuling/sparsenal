@@ -480,6 +480,16 @@
     zero_groups = sum(zero_g), face_dimension = k)
 }
 
+# A solver attempt reports one scalar per column. Preserve data.frame
+# handling of names or classed values supplied by the caller.
+.robust_attempt <- function(...) {
+  x <- list(...)
+  if (all(lengths(x) == 1L) &&
+      all(vapply(x, function(v) is.atomic(v) && is.null(attributes(v)), logical(1))))
+    return(structure(x, class = "data.frame", row.names = .set_row_names(1L)))
+  data.frame(...)
+}
+
 .robust_group_solve <- function(x, y, D, lambda, delta, weights = rep(1, length(y)),
                                 intercept = TRUE, solver_tol = 1e-9, audit_tol = 1e-6,
                                 max_outer = 1000L, max_inner = 300L, dual_maxit = 5000L,
@@ -518,7 +528,7 @@
       status = if (isTRUE(audit$valid)) "validated_numerically" else "numerical_failure",
       audit = audit, storage = .robust_augmentation_storage(aug), solver_seconds = solver_seconds,
       gaussian_subsolver_certified = subsolver_ok,
-      solver_attempts = do.call(rbind, attempts),
+      solver_attempts = if (length(attempts) == 1L) attempts[[1L]] else do.call(rbind, attempts),
       gaussian_subsolver_kkt = fit$kkt[1], gaussian_subsolver_objective = audit$augmented_objective,
       solver_algorithms = "ssnal_groupfused", configuration = list(lambda = lambda, delta = delta,
         intercept = intercept, weights = "as supplied; sum-loss objective", solver_tol = solver_tol,
@@ -558,7 +568,7 @@
       length(incumbent) == 1L && is.finite(incumbent) &&
       isTRUE(candidate$objective <= incumbent +
         64 * .Machine$double.eps * (1 + abs(incumbent)))
-    attempts[[length(attempts) + 1L]] <<- data.frame(attempt = length(attempts) + 1L,
+    attempts[[length(attempts) + 1L]] <<- .robust_attempt(attempt = length(attempts) + 1L,
       solver_tol = effective_tol, outer_budget = remaining, outer_iterations = 0L,
       reported_outer_iterations = 0L, stabilization = "group_face_polish",
       solver_seconds = elapsed, audit_seconds = if (audited) candidate$audit_seconds else 0,
@@ -621,7 +631,7 @@
       audit_seconds = 0, kkt = Inf, relative_dual_gap = NA_real_)
     fit <- list(kkt = NA_real_); subsolver_ok <- FALSE
     solver_seconds <- unname(proc.time()[3] - t0)
-    attempts[[1L]] <- data.frame(attempt = 1L, solver_tol = solver_tol,
+    attempts[[1L]] <- .robust_attempt(attempt = 1L, solver_tol = solver_tol,
       outer_budget = remaining, outer_iterations = 0L, reported_outer_iterations = 0L,
       stabilization = "previous_validated_primal", solver_seconds = solver_seconds,
       audit_seconds = 0, subsolver_certified = FALSE, objective = audit$objective,
@@ -720,7 +730,7 @@
         }
       }
     }
-    attempts[[length(attempts) + 1L]] <<- data.frame(attempt = length(attempts) + 1L,
+    attempts[[length(attempts) + 1L]] <<- .robust_attempt(attempt = length(attempts) + 1L,
       solver_tol = solver_tol, outer_budget = remaining, outer_iterations = 0L,
       reported_outer_iterations = if (inherits(dn, "error")) 0L else as.integer(dn$steps),
       stabilization = label, solver_seconds = elapsed,
@@ -883,7 +893,7 @@
     reported <- as.integer(fit$iter[1])
     # The native for-loop counter can be max_outer + 1 after exhaustion.
     used <- min(remaining, max(0L, reported))
-    attempts[[length(attempts) + 1L]] <- data.frame(attempt = length(attempts) + 1L, solver_tol = effective_tol,
+    attempts[[length(attempts) + 1L]] <- .robust_attempt(attempt = length(attempts) + 1L, solver_tol = effective_tol,
       outer_budget = remaining, outer_iterations = used, reported_outer_iterations = reported,
       stabilization = if (use_bound) "upper_bound" else if (strict_inner)
         "exact_diagonal_strict" else "exact_diagonal", solver_seconds = elapsed,

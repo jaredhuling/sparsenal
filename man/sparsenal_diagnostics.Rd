@@ -72,11 +72,11 @@ objectives) are omitted. Cox fits add the curvature refreshes
 (\code{diagonal_steps}) and, for MCP, group MCP and TWIN, the per-point saturation
 evidence (\code{saturated}). With a penalty on differences or on overlapping
 groups they add instead the number of Newton steps solved by the general
-solver (\code{general_solves}). For multiple Gaussian responses, \code{folds = TRUE}
-includes the training fit in each fold. The \code{eligible} column indicates
-which values of lambda qualify for selection across all fits. Cox results
-retain counts of uncertified points in \code{fold_uncertified}. For Cox models,
-\code{folds = TRUE} returns the full sample results with a warning.
+solver (\code{general_solves}). For Cox models and multiple Gaussian
+responses, \code{folds = TRUE} includes the training fit in each fold.
+The \code{eligible} column indicates which values of lambda qualify for
+selection. Cox results also report the number of uncertified values
+in each fold in \code{fold_uncertified}.
 }
 \examples{
 set.seed(1)

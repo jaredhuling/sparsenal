@@ -2,7 +2,7 @@
 % Please edit documentation in R/path.R
 \name{lambda_max_sgl}
 \alias{lambda_max_sgl}
-\title{Smallest lambda yielding the all-zero solution for the sparse group lasso}
+\title{Starting value of lambda for the Gaussian sparse group lasso}
 \usage{
 lambda_max_sgl(A, b, groups, w, alpha)
 }
@@ -18,21 +18,12 @@ lambda_max_sgl(A, b, groups, w, alpha)
 \item{alpha}{mixing in \verb{[0, 1]}: lam1 = alpha*lambda, lam2 = (1-alpha)*lambda.}
 }
 \description{
-SGL solves \verb{1/2||A beta - b||^2 + lam1||beta||_1 + lam2 sum_g w_g||beta_g||_2}
-with \code{lam1 = alpha*lambda}, \code{lam2 = (1-alpha)*lambda}. At \code{beta = 0} the
-KKT/optimality condition is, for every group g,
-\verb{||soft((A^T b)_g, alpha*lambda)||_2 <= (1-alpha)*lambda*w_g}.
-The smallest \code{lambda} satisfying this for all groups is the path head; per
-group the threshold \code{lambda_g} is the smallest lambda making its inequality
-tight, and \verb{lambda_max = max_g lambda_g}.
-}
-\details{
-Closed forms:
-alpha == 0 (group lasso): \verb{lambda_g = ||(A^T b)_g||_2 / w_g}.
-alpha == 1 (lasso):       \verb{lambda_g = max_i |(A^T b)_i|} (group-independent).
-mixed 0<alpha<1: solve the scalar equation
-\verb{||soft((A^T b)_g, alpha*lambda)||_2 = (1-alpha)*lambda*w_g}
-for \code{lambda}. The LHS is convex-decreasing-slope and the RHS is linear in
-lambda; their difference is monotone over the relevant range, so bisect.
+With a pure group penalty, fit the groups of weight zero by least
+squares. Let \code{r} be the residual from this fit, or \code{b} when every group
+is penalized. At the start of the path each penalized group satisfies
+\verb{||soft((A^T r)_g, alpha*lambda)||_2 <= (1-alpha)*lambda*w_g}.
+For the group lasso the threshold is the largest ratio of a group
+score norm to its positive weight. When \code{alpha > 0}, the lasso term
+penalizes every coordinate and the starting residual is \code{b}.
 }
 \keyword{internal}

@@ -5,14 +5,12 @@
                             ratio = .05, w = NULL, weights = rep(1, length(y)),
                             offset = rep(0, length(y)), tol = 1e-6, max_irls = 30L,
                             max_outer = 500L, max_inner = 500L) {
-  if (any(weights <= 0)) stop("Group-fused GLMs require positive observation weights.")
-  if (!is.null(w) && any(w <= 0)) stop("Group-fused GLMs require positive group weights.")
   if (!is.null(lambda) && (!length(lambda) || any(!is.finite(lambda) | lambda <= 0)))
     stop("Group-fused GLMs require finite, positive lambda values.")
   stopifnot(is.matrix(x), is.numeric(x), nrow(x) == length(y), ncol(x) == ncol(D),
             length(id) == nrow(D), !anyNA(id), length(weights) == length(y),
             length(offset) == length(y), all(is.finite(c(x, y, weights, offset))),
-            all(weights > 0), family %in% c("binomial", "poisson"), max_irls >= 1,
+            all(weights >= 0), any(weights > 0), family %in% c("binomial", "poisson"), max_irls >= 1,
             length(tol) == 1, length(family) == 1,
             length(max_irls) == 1, is.finite(max_irls), is.finite(tol), tol > 0)
   bin <- family == "binomial"
@@ -21,7 +19,24 @@
   D <- .as_dgC_matrix(D)
   id <- as.integer(factor(id))
   if (is.null(w)) w <- sqrt(tabulate(id))
-  stopifnot(length(w) == max(id), all(is.finite(w)), all(w > 0))
+  stopifnot(length(w) == max(id), all(is.finite(w)), all(w >= 0))
+  if (!any(w > 0)) stop("Group fusion requires at least one positive group weight.", call. = FALSE)
+  if (any(weights == 0) || any(w == 0)) {
+    # The loss is a sum with the supplied weights. Removing zero terms
+    # changes neither its scale nor lambda. Only positive groups restrict
+    # the null space used to compute the first point on the path.
+    obs <- weights > 0
+    rows <- w[id] > 0
+    fit <- .groupfused_glm(x[obs, , drop = FALSE], y[obs], D[rows, , drop = FALSE],
+                           id[rows], family, lambda, nlambda, ratio, w[w > 0],
+                           weights[obs], offset[obs], tol, max_irls, max_outer, max_inner)
+    if (!all(rows)) {
+      dual <- matrix(0, nrow(D), length(fit$lambda))
+      dual[rows, ] <- fit$dual
+      fit$dual <- dual
+    }
+    return(fit)
+  }
   grp <- list(id = id, w = w)
   st <- list(grp = grp)
   base <- .groupfused_glm_head(x, y, D, id, w, weights, offset, family, lambda, nlambda, ratio)

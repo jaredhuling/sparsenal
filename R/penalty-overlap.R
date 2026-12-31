@@ -84,7 +84,8 @@ build_overlap_map <- function(groups, p, group.weights = NULL) {
 #'
 #' Closed forms (identical to [`.lambda_max_sgl_from_grad`]):
 #'   `alpha >= 1` (lasso):       `max_i |s_i|`.
-#'   `alpha <= 0` (group lasso): `||s||_2 / w_g`.
+#'   For the group lasso the threshold is `||s||_2 / w_g` for positive weights.
+#'   A group of weight zero requires a zero score at every penalty.
 #'   `0 < alpha < 1` (mixed):    bisection on
 #'     `f(lambda) = ||soft(s, alpha*lambda)||_2 - (1-alpha)*lambda*w_g`.
 #'
@@ -97,6 +98,7 @@ sgl_block_lambda_max <- function(s, w_g, alpha) {
     return(max(abs(s)))
   }
   if (alpha <= 0) {
+    if (w_g == 0) return(if (any(s != 0)) Inf else 0)
     return(sqrt(sum(s^2)) / w_g)
   }
   .sgl_update_max(s, w_g, alpha, 0)
@@ -122,12 +124,11 @@ sgl_block_lambda_max <- function(s, w_g, alpha) {
   max(best, hi)   # the upper end: zero is optimal there
 }
 
-#' Path-head lambda for overlapping group lasso (latent reduction)
+#' Starting value of lambda for the Gaussian latent group lasso
 #'
-#' Computes `lambda_max` for the overlapping group lasso using the SAME
-#' standardization as the non-overlapping Gaussian SGL path (population sd,
-#' `1/n` scaling) and the shared per-block rule [sgl_block_lambda_max()] on each
-#' latent group `gi`, whose original columns are `x[, m$members[[gi]]]`.
+#' Fit each unpenalized predictor once on the weighted and centered
+#' design. Expand the residual scores to the latent groups and apply
+#' the block thresholds in [lambda_max_sgl()].
 #'
 #' @param x design matrix (n x p), no intercept.
 #' @param y response of length n.
@@ -140,6 +141,8 @@ overlap_lambda_max <- function(x, y, m, alpha, standardize = TRUE, rw = NULL) {
   n <- nrow(x)
   std <- .gaussian_standardize(x, y, standardize, rw)
   Xs <- std$Xs; yc <- std$yc
+  free <- .sgl_free_columns(ncol(x), m$gid, m$w, alpha, m$colmap)
+  if (!is.null(free)) yc <- qr.resid(qr(Xs[, free, drop = FALSE]), yc)
   # One product for every column: crossprod(A, b), A = Xs/sqrt(n), b = yc/sqrt(n).
   s_all <- as.numeric(crossprod(Xs, yc)) / n
   .lambda_max_sgl_from_grad(s_all[m$colmap + 1L], m$gid, m$w, alpha)

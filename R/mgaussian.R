@@ -206,8 +206,8 @@
   a0 <- matrix(0, K, L)
   for (k in seq_len(K)) a0[k, ] <- ybar[k] - as.numeric(crossprod(xbar, Bo[, k, ]))
   if (!is.null(mapping)) {
-    recovered <- .mg_recover(mapping, original, y, Bo, Bs, a0,
-      if (native) xs else sqrt(rw %||% 1) * xs, sy, wy, rw, pf, lam, engine, standardize)
+    recovered <- .mg_recover(mapping, original, y, Bo, a0,
+      if (native) xs else sqrt(rw %||% 1) * xs, sy, wy, rw, pf, lam, engine, standardize, sx)
     Bo <- recovered$Bo; a0 <- recovered$a0; engine <- recovered$engine
   }
   beta <- lapply(seq_len(K), function(k) {
@@ -502,22 +502,101 @@ plot.cv.sparsenal_mgaussian <- function(x, ...) {
     .sn_plot_labs(options) + .sn_plot_limits(options) + .sn_plot_theme()
 }
 
+# Rounding two large, opposite slopes may leave a score larger than
+# the requested tolerance. First minimize in one of the two columns.
+# When that step rounds away, keep the sum fixed. The difference of
+# columns gives a second, much finer scale on which to move. For
+# negatively correlated columns reverse the sign of the second slope.
+.mg_pair <- function(x, A, original, root, scale1) {
+  if (length(A) != 2L) return(NULL)
+  n <- nrow(original)
+  xn <- original[, A[1]]
+  if (!isTRUE(sum(xn^2) > 0)) return(NULL)
+  orientation <- sum(xn * original[, A[2]])
+  if (!is.finite(orientation) || orientation == 0) return(NULL)
+  dir <- c(1, -sign(orientation))
+  h <- drop(x[, A, drop = FALSE] %*% dir)
+  h <- root * (h - sum(root^2 * h) / n)
+  s <- sqrt(mean(h^2))
+  if (!isTRUE(s > 0 && s < .Machine$double.eps^0.25 * sqrt(mean(xn^2)) * scale1))
+    return(NULL)
+  list(dir = dir, h = h / s, s = s, x = xn, denom = sum(xn^2) * scale1)
+}
+
+.mg_balance <- function(pair, A, B, b, size, original, sy, sx, radius, r, target) {
+  if (is.null(pair)) return(NULL)
+  n <- nrow(original)
+  K <- ncol(B)
+  use <- which(size > 0 & radius > 0)
+  d <- length(use) + 1L
+  if (d * K > 192L) return(NULL)
+  first <- b[A[1], ] + sy * drop(crossprod(pair$x, r)) / pair$denom
+  if (!all(is.finite(first))) return(NULL)
+  if (any(first != b[A[1], ])) {
+    b[A[1], ] <- first
+    return(b)
+  }
+
+  # Linearize the scores of the first column and the active rows in
+  # these coordinates. Each active row norm contributes its Hessian.
+  # The full check below includes the omitted row and all zero rows.
+  # The linearized equations and the search directions use the
+  # same active columns. Only the first direction differs.
+  X <- original[, c(A[1], use), drop = FALSE]
+  W <- X
+  W[, 1] <- pair$h
+  block <- crossprod(X, W) / n
+  J <- matrix(0, d * K, d * K)
+  for (k in seq_len(K)) {
+    idx <- seq_len(d) + (k - 1L) * d
+    J[idx, idx] <- block
+  }
+  eq <- crossprod(X, r) / n
+  for (k in seq_along(use)) {
+    j <- use[k]
+    v <- B[j, ] / size[j]
+    idx <- 1L + k + (seq_len(K) - 1L) * d
+    J[idx, idx] <- J[idx, idx, drop = FALSE] +
+      (radius[j] / size[j]) * (diag(K) - tcrossprod(v))
+    eq[k + 1L, ] <- eq[k + 1L, ] - radius[j] * v
+  }
+  worst <- max(sqrt(rowSums(eq^2)))
+  if (!isTRUE(worst > target) || !all(is.finite(J)) || !isTRUE(rcond(J) > 1e-10))
+    return(NULL)
+  # Limit the displacement along this step. The linearized error may
+  # use 90% of the tolerance, leaving 10% for curvature and rounding.
+  step <- solve(J, as.numeric(eq) * (1 - 0.9 * target / worst))
+  v <- matrix(step, d, K)
+  b[A, ] <- b[A, , drop = FALSE] + tcrossprod(pair$dir, v[1, ] * sy / pair$s)
+  if (length(use))
+    b[use, ] <- b[use, , drop = FALSE] + .sweep_cols(v[-1, , drop = FALSE], sy, "*") / sx[use]
+  if (!all(is.finite(b)) || any(rowSums(abs(b[use, , drop = FALSE])) == 0)) return(NULL)
+  b
+}
+
 # The original coefficients and intercept are rounded separately. Compute
 # predictions with compensation, and certify the actual returned point.
 # In the weighted and response-scaled coordinates project the residual onto
 # the orthogonal complement of the free columns (including the intercept).
 # Scaling the projection enforces the row norm dual constraints. This gives
 # a feasible dual even when the full design is wide.
-.mg_recover <- function(m, x, y, Bo, Bs, a0, xs, sy, wy, rw, pf, lam, engine,
-                        standardize) {
+.mg_recover <- function(m, x, y, Bo, a0, xs, sy, wy, rw, pf, lam, engine,
+                        standardize, sx) {
   n <- nrow(x); p <- ncol(x); K <- ncol(y)
   L <- length(lam); A <- m$A; keep <- m$L
   root <- sqrt(rw %||% rep(1, n))
   s <- .gaussian_standardize(x[, A, drop = FALSE], numeric(n), standardize, rw)
   original <- xs
   original[, A] <- s$Xs
-  norm <- function(B) sqrt(rowSums(B^2))
-  gscale <- max(norm(crossprod(original, .sweep_cols(wy, sy, "/")) / n))
+  norm <- function(B) sqrt(.rowSums(B^2, nrow(B), ncol(B)))
+  # The response scale and the weak direction are common to all
+  # penalty values. Compute them only once, the latter only on demand.
+  scaled <- any(sy != 1)
+  ys <- if (scaled) .sweep_cols(wy, sy, "/") else wy
+  sy_y <- if (scaled) rep(sy, each = n)
+  sy_b <- if (scaled) rep(sy, each = p)
+  w <- root^2
+  gscale <- max(norm(crossprod(original, ys) / n))
   if (gscale <= 0) gscale <- 1
   free <- xs[, A[m$keep], drop = FALSE]
   if (m$limited) {
@@ -528,44 +607,123 @@ plot.cv.sparsenal_mgaussian <- function(x, ...) {
   active <- seq_len(length(m$keep) + 1L)
   Q <- qr.Q(Q)[, active, drop = FALSE]
   obj <- gap <- dev <- stat <- rep(Inf, L)
-  for (l in seq_len(L)) {
-    b <- matrix(Bo[, , l], p, K)
+  # The shape of each response block is fixed, even when only
+  # a subset of the penalty values needs another correction.
+  sum_k <- function(z) {
+    if (K == 2L) return(z[, 2L * seq_len(count) - 1L, drop = FALSE] +
+                         z[, 2L * seq_len(count), drop = FALSE])
+    Z <- aperm(array(z, c(p, K, count)), c(1L, 3L, 2L))
+    matrix(.rowSums(Z, p * count, K), nrow = p)
+  }
+  norms <- function(z) sqrt(sum_k(z^2))
+  maximum <- function(z) vapply(seq_len(count), function(j) max(z[, j], 0), 0)
+  total <- function(z) .colSums(z, length(z) / count, count)
+  pair_ready <- FALSE
+  # Adjacent columns correspond to the K responses at a single
+  # penalty. Work in bounded blocks. Only points that fail the
+  # score check need another evaluation, and their dual stays fixed.
+  block <- max(1L, floor(1e6 / (K * as.double(max(n, p)))))
+  for (start in seq.int(1L, L, by = block)) {
+    at <- start:min(L, start + block - 1L)
+    b <- matrix(Bo[, , at, drop = FALSE], p)
+    a <- as.numeric(a0[, at, drop = FALSE])
     v <- b[A, , drop = FALSE]
     b[A, ] <- .compensated_product(m$T, v, numeric())
-    Bo[, , l] <- b
-    a <- as.numeric(.compensated_product(cbind(t(v), a0[, l]),
-                          matrix(c(m$shift, 1), ncol = 1L), numeric()))
-    pred <- .free_predict(x, b, a)
-    a0[, l] <- a + colSums(root^2 * (y - pred)) / n
-    r <- root * (y - .free_predict(x, b, a0[, l]))
-    dev[l] <- sum(r^2)
-    r <- .sweep_cols(r, sy, "/")
-    if (any(!is.finite(r))) next
-    B <- matrix(Bs[, , l], p, K)
-    size <- norm(B)
-    radius <- lam[l] * pf
-    obj[l] <- sum(r^2) / (2 * n) + sum(radius * size)
-    score <- crossprod(original, r) / n
-    err <- pmax(0, norm(score) - radius)
-    nonzero <- size > 0 & pf > 0
-    err[nonzero] <- norm(score[nonzero, , drop = FALSE] -
-         B[nonzero, , drop = FALSE] * (radius[nonzero] / size[nonzero]))
-    stat[l] <- max(err, abs(crossprod(root, r)) / n) / gscale
-    dual <- r - Q %*% crossprod(Q, r)
-    G <- crossprod(xs, dual) / n
-    ratio <- max(0, norm(G)[keep] / pf[keep])
-    factor <- if (ratio > lam[l]) lam[l] / ratio else 1
-    dual <- dual * factor
-    G <- G * factor
-    if (max(abs(crossprod(Q, dual))) > 16 * .Machine$double.eps * n *
-        max(1, max(abs(dual)))) next
-    # Charge the difference between the recovered predictor and the
-    # transformed penalized part directly, including arithmetic error.
-    fit <- .sweep_cols(wy, sy, "/") - r
-    ip <- rowSums(B * G)
-    charge <- abs(sum(fit * dual) / n - sum(ip[keep]))
-    gap[l] <- (sum((r - dual)^2) / (2 * n) + charge +
-      sum(pmax(0, radius[keep] * size[keep] - ip[keep]))) / max(1e-300, obj[l])
+    a <- as.numeric(.compensated_product(cbind(t(v), a),
+                      matrix(c(m$shift, 1), ncol = 1L), numeric()))
+    Bo[, , at] <- b
+    count <- length(at)
+    for (attempt in 0:3) {
+      columns <- rep(seq_len(count), each = K)
+      residual <- as.numeric(y) - .compensated_product(x, b, a)
+      a1 <- a + .colSums(w * residual, n, K * count) / n
+      if (!identical(a, a1)) residual <- as.numeric(y) - .compensated_product(x, b, a1)
+      raw <- root * residual
+      r <- if (scaled) raw / sy_y else raw
+      if (!attempt) {
+        dev[at] <- total(raw^2)
+        a0[, at] <- a1
+      }
+      B <- b * sx
+      if (scaled) B <- B / sy_b
+      B[A, ] <- 0
+      size <- norms(B)
+      radius <- tcrossprod(pf, lam[at])
+      value <- total(r^2) / (2 * n) + total(radius * size)
+      score <- crossprod(original, r) / n
+      err <- pmax(norms(score) - radius, 0)
+      nonzero <- size > 0 & pf > 0
+      factor <- size
+      factor[nonzero] <- radius[nonzero] / size[nonzero]
+      gradient <- norms(score - B * factor[, columns, drop = FALSE])
+      err[nonzero] <- gradient[nonzero]
+      kkt <- pmax(maximum(err), maximum(matrix(abs(crossprod(root, r)) / n, K))) / gscale
+      if (!attempt) {
+        stat[at] <- kkt
+        obj[at] <- value
+        dual <- r - Q %*% crossprod(Q, r)
+        G <- crossprod(xs, dual) / n
+        ratio <- maximum(norms(G)[keep, , drop = FALSE] / pf[keep])
+        factor <- rep(1, count)
+        high <- which(ratio > lam[at])
+        factor[high] <- lam[at[high]] / ratio[high]
+        dual <- .sweep_cols(dual, factor[columns], "*")
+        G <- .sweep_cols(G, factor[columns], "*")
+        residue <- maximum(matrix(abs(crossprod(Q, dual)), ncol = count))
+        limit <- 16 * .Machine$double.eps * n * pmax(1, maximum(matrix(abs(dual), ncol = count)))
+        valid <- is.finite(ratio) & residue <= limit
+      }
+      # The pairing uses the fitted response after all rounding.
+      ip <- sum_k(B * G)
+      charge <- abs(total((as.numeric(ys) - r) * dual) / n - total(ip[keep, , drop = FALSE]))
+      slack <- pmax((radius * size - ip)[keep, , drop = FALSE], 0)
+      bound <- (total((r - dual)^2) / (2 * n) + charge + total(slack)) / pmax(1e-300, value)
+      if (!attempt) {
+        bound[!valid | is.na(valid)] <- Inf
+        gap[at] <- bound
+      }
+      accept <- is.finite(value) & is.finite(kkt) & is.finite(bound) & bound <= engine$tol
+      if (attempt) {
+        accept <- accept & value <= obj[at] * (1 + min(1e-9, engine$tol^1.5))
+        done <- which(accept & kkt <= engine$tol)
+        if (length(done)) {
+          j <- at[done]
+          sel <- columns %in% done
+          Bo[, , j] <- b[, sel, drop = FALSE]
+          a0[, j] <- a1[sel]
+          stat[j] <- kkt[done]
+          gap[j] <- bound[done]
+          dev[j] <- total(raw^2)[done]
+          obj[j] <- value[done]
+        }
+      }
+      if (attempt == 3L || m$limited) break
+      retry <- which(accept & kkt > engine$tol & lam[at] > 0 & engine$certified[at] &
+                     (attempt == 0L | kkt < stat[at]))
+      if (!length(retry)) break
+      if (!pair_ready) {
+        pair <- .mg_pair(x, A, original, root, s$scale[1])
+        pair_ready <- TRUE
+      }
+      if (is.null(pair)) break
+      move <- logical(count)
+      for (j in retry) {
+        idx <- (j - 1L) * K + seq_len(K)
+        next_b <- .mg_balance(pair, A, B[, idx, drop = FALSE], b[, idx, drop = FALSE],
+          size[, j], original, sy, sx, radius[, j], r[, idx, drop = FALSE], engine$tol * gscale)
+        if (is.null(next_b)) next
+        b[, idx] <- next_b
+        move[j] <- TRUE
+      }
+      if (!any(move)) break
+      at <- at[move]
+      count <- length(at)
+      use <- move[columns]
+      b <- b[, use, drop = FALSE]
+      a <- a[use]
+      dual <- dual[, use, drop = FALSE]
+      G <- G[, use, drop = FALSE]
+    }
   }
   engine$kkt <- pmax(engine$kkt, stat)
   engine$objective <- obj

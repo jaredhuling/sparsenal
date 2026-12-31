@@ -2,7 +2,7 @@
 % Please edit documentation in R/family.R
 \name{glm_overlap_lambda_max_sgl}
 \alias{glm_overlap_lambda_max_sgl}
-\title{Path-head lambda for the OVERLAPPING GLM sparse group lasso (latent reduction)}
+\title{Starting value of lambda for the latent group penalty in a GLM}
 \usage{
 glm_overlap_lambda_max_sgl(xs, y, spec, weights, offset, m, alpha)
 }
@@ -23,14 +23,8 @@ glm_overlap_lambda_max_sgl(xs, y, spec, weights, offset, m, alpha)
 \item{alpha}{mixing in \verb{[0, 1]}.}
 }
 \description{
-GLM analogue of \code{\link[=overlap_lambda_max]{overlap_lambda_max()}}: computes \code{lambda_max} for the
-overlapping group lasso under a GLM family using the SAME standardized GLM
-head gradient \code{g} as \code{\link[=glm_lambda_max_sgl]{glm_lambda_max_sgl()}} (intercept-only IRLS, head
-gradient \verb{X^T W (y - mu0) (mu_eta/var) / n}), then EXPANDS that physical
-length-\code{p} gradient to the latent length-\code{P} space via the column map (latent
-coord \code{c} reads \code{g[colmap[c] + 1]}, exactly the expanded design \verb{X~ = X S} the
-GLM-SGL engine sees) and applies the shared latent-group SGL rule. This is
-identical to the non-overlap GLM-SGL head when the latent groups partition
-(disjoint), so a disjoint list reproduces the factor path's \code{lambda_max}.
+Fit each unpenalized predictor once, even if several unpenalized
+groups contain it. Expand the score to the latent groups before
+applying the block thresholds in \code{\link[=lambda_max_sgl]{lambda_max_sgl()}}.
 }
 \keyword{internal}

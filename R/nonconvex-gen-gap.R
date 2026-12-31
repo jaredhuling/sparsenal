@@ -123,7 +123,10 @@
   } else {
     nn <- t0 <= par$tau
     r[nn] <- lam * par$gw[nn] * .ncg_twin_rhop(t0[nn], par$tau, par$variant)
-    quad <- !nn
+    # A group with zero penalty contributes the constant zero even
+    # above the peak. Its dual must be zero. Giving it a quadratic
+    # majorant would divide by its zero curvature in the gap.
+    quad <- !nn & (lam * par$gw > 0)
     if (any(quad)) {
       kq[quad] <- lam * par$gw[quad] * twin_kappa_majorant_cpp(t0[quad], par$variant, par$tau)
       dsl[quad] <- lam * par$gw[quad] * .ncg_twin_rhop(t0[quad], par$tau, par$variant)
@@ -808,6 +811,29 @@
         invisible()
       }
       tryCatch(stage_cands(cur$beta, cur$a0, lam, cur$xi, cur$P, consider), ncg_done = function(e) NULL)
+      if (route == "denoise" && par$kind == "twin" && !moved_now &&
+          cur$P$rel > tol && round < max_rounds) {
+        # Projecting the multiplier onto the balls at a new point
+        # can increase its stationarity residual. Continue the same
+        # majorization from temporary iterates. Only consider() can
+        # replace the returned pair, under the original tests.
+        b <- cur$beta
+        z <- cur$xi
+        for (step in seq_len(max_rounds - round)) {
+          u <- as.numeric(D %*% b)
+          z[.ncg_majorant(par, u, lam)$quad[par$gid]] <- 0
+          trial <- tryCatch(groupfused_twin_stage_cpp(y, D, par$gid - 1L, par$gw, lam,
+                            par$variant, par$tau, as.double(b), as.double(z), tol * 1e-5),
+                            error = function(e) NULL)
+          if (is.null(trial) || !all(is.finite(c(trial$beta, trial$dual)))) break
+          b <- as.numeric(trial$beta)
+          z <- as.numeric(trial$dual)
+          if (!identical(.ncg_pattern(par, as.numeric(D %*% b), b, lam, fz), pat0)) break
+          tryCatch(consider(list(beta = b, a0 = 0, xi = z)), ncg_done = function(e) NULL)
+          if (cur$P$rel <= tol) break
+        }
+        break
+      }
       if (cur$P$rel <= tol || !moved_now) break
     }
     gap[j] <- cur$P$rel; xi[, j] <- cur$xi; kkt[j] <- cur$kkt

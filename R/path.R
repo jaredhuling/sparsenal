@@ -318,23 +318,40 @@ lambda_max_groupfused <- function(A, b, D, dgroups, w, with_rank = FALSE,
   !is.null(N) && nrow(Ds) > ncol(Ds) - ncol(N)
 }
 
-#' Smallest lambda yielding the all-zero solution for the sparse group lasso
+# For a latent group penalty a predictor may occur in several
+# groups. A single unpenalized copy suffices to include the physical
+# column in the conditional fit. A positive lasso component continues
+# to penalize each coefficient, including those in a zero weight group.
+.sgl_free_columns <- function(p, groups, w, alpha, colmap = NULL) {
+  if (alpha > 0 || all(w > 0)) return(NULL)
+  if (!any(w > 0))
+    stop("An automatic path requires at least one positive group weight. Supply lambda for an unpenalized fit.",
+         call. = FALSE)
+  free <- w[groups + 1L] == 0
+  if (is.null(colmap)) return(free)
+  out <- logical(p)
+  out[colmap[free] + 1L] <- TRUE
+  out
+}
+
+# An exponential grid with a zero endpoint is undefined. A supplied
+# grid can still be used if all penalized scores vanish.
+.sgl_path_start <- function(value) {
+  if (!isTRUE(is.finite(value) && value > 0))
+    stop("No positive starting value of lambda was found for the groups. Supply lambda explicitly.",
+         call. = FALSE)
+  value
+}
+
+#' Starting value of lambda for the Gaussian sparse group lasso
 #'
-#' SGL solves `1/2||A beta - b||^2 + lam1||beta||_1 + lam2 sum_g w_g||beta_g||_2`
-#' with `lam1 = alpha*lambda`, `lam2 = (1-alpha)*lambda`. At `beta = 0` the
-#' KKT/optimality condition is, for every group g,
-#'   `||soft((A^T b)_g, alpha*lambda)||_2 <= (1-alpha)*lambda*w_g`.
-#' The smallest `lambda` satisfying this for all groups is the path head; per
-#' group the threshold `lambda_g` is the smallest lambda making its inequality
-#' tight, and `lambda_max = max_g lambda_g`.
-#'
-#' Closed forms:
-#'   alpha == 0 (group lasso): `lambda_g = ||(A^T b)_g||_2 / w_g`.
-#'   alpha == 1 (lasso):       `lambda_g = max_i |(A^T b)_i|` (group-independent).
-#'   mixed 0<alpha<1: solve the scalar equation
-#'     `||soft((A^T b)_g, alpha*lambda)||_2 = (1-alpha)*lambda*w_g`
-#'   for `lambda`. The LHS is convex-decreasing-slope and the RHS is linear in
-#'   lambda; their difference is monotone over the relevant range, so bisect.
+#' With a pure group penalty, fit the groups of weight zero by least
+#' squares. Let `r` be the residual from this fit, or `b` when every group
+#' is penalized. At the start of the path each penalized group satisfies
+#' `||soft((A^T r)_g, alpha*lambda)||_2 <= (1-alpha)*lambda*w_g`.
+#' For the group lasso the threshold is the largest ratio of a group
+#' score norm to its positive weight. When `alpha > 0`, the lasso term
+#' penalizes every coordinate and the starting residual is `b`.
 #'
 #' @param A standardized design divided by sqrt(n) (Gaussian convention).
 #' @param b standardized response divided by sqrt(n).
@@ -343,6 +360,8 @@ lambda_max_groupfused <- function(A, b, D, dgroups, w, with_rank = FALSE,
 #' @param alpha mixing in `[0, 1]`: lam1 = alpha*lambda, lam2 = (1-alpha)*lambda.
 #' @keywords internal
 lambda_max_sgl <- function(A, b, groups, w, alpha) {
+  free <- .sgl_free_columns(ncol(A), groups, w, alpha)
+  if (!is.null(free)) b <- qr.resid(qr(A[, free, drop = FALSE]), b)
   Atb <- as.numeric(crossprod(A, b))
   .lambda_max_sgl_from_grad(Atb, groups, w, alpha)
 }
@@ -351,21 +370,26 @@ lambda_max_sgl <- function(A, b, groups, w, alpha) {
 #'
 #' Shared core of [lambda_max_sgl()]: given `Atb` (= `A^T b` for the Gaussian
 #' SGL, or the standardized GLM head gradient `g` for the GLM SGL), returns the
-#' smallest `lambda` for which `beta = 0` is optimal under the SGL penalty.
+#' smallest `lambda` for which the penalized groups can remain zero.
+#' For the group lasso the gradient must condition on all unpenalized
+#' groups. Only the positive weights enter the maximum.
 #' @param Atb length-p correlation/gradient vector.
 #' @param groups length-p 0-based group ids.
 #' @param w length-#groups group weights.
 #' @param alpha mixing in `[0, 1]`.
 #' @keywords internal
 .lambda_max_sgl_from_grad <- function(Atb, groups, w, alpha) {
-  # Above the rounding error of the thresholds, so that the fit at this lambda
-  # is exactly zero.
+  # Include the threshold despite rounding in the block scores.
   up <- 1 + 1e-12
   if (alpha >= 1) return(max(abs(Atb)) * up)
   # Partition once, preserving the original summation order within groups.
   blocks <- split(Atb, factor(groups, levels = seq_along(w) - 1L))
-  if (alpha <= 0)
-    return(max(sqrt(vapply(blocks, function(s) sum(s^2), 0)) / w) * up)
+  if (alpha <= 0) {
+    use <- w > 0
+    if (!any(use)) return(0)
+    norm <- sqrt(vapply(blocks[use], function(s) sum(s^2), 0))
+    return(max(norm / w[use]) * up)
+  }
   best <- 0
   for (i in seq_along(w))
     best <- .sgl_update_max(blocks[[i]], w[i], alpha, best)

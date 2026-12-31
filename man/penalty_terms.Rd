@@ -148,6 +148,15 @@ possible in a group. The direction is an assumption: if it is wrong, the estimat
 \code{lambda}. A comparison of the cross-validation errors with and without the
 direction, on the same folds, can show this.
 
+An absent level in a training fold can have more than one fitted
+slope. For example, suppose that only the two adjacent differences
+penalize its slope and that both differences have equal weight.
+With the lasso, any slope between the two neighboring slopes has
+the same penalty. These slopes give identical fitted values in
+the training sample and can give different predictions in the
+validation sample. To assess prediction within observed levels,
+assign observations to folds within each level when possible.
+
 With the MCP, a block of term \code{t} has the concavity \code{c_t / gamma} in the units
 above, where \code{c_t} is 1 for \code{lasso()}, \code{group()} and \code{hierarchy()}, as for
 \code{penalty = "mcp"} and \code{"groupmcp"}. For \code{fuse()} it is the squared noise level

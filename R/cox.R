@@ -661,15 +661,17 @@ plot.sparsenal_cox <- function(x, term = NULL, s = NULL, map = NULL, by = NULL, 
   # TWIN: the folds use the full data's activation decision (p < events)
   if (identical(full$penalty, "twin.b"))
     fit_args$.act_gate <- as.integer(full$diagnostics$activation_gate)
-  # a supplied fdev shapes the full path only; the folds solve its whole
-  # lambda sequence (as the folds of the GLM families)
+  # Each training sample must use the entire grid of the full fit.
   if (!is.null(fit_args$fdev)) fit_args$fdev <- 0
+  if (!is.null(fit_args$devmax)) fit_args$devmax <- 2
+  fit_args$pmax <- NULL
   if (is.null(foldid)) {
     if (!is.numeric(nfolds) || length(nfolds) != 1L || nfolds < 3 || nfolds > n)
       stop("nfolds must be between 3 and the number of observations", call. = FALSE)
     foldid <- .cox_folds(inp$status, as.integer(nfolds), inp$strata)
   } else {
-    if (length(foldid) != n) stop("foldid must have one entry per observation", call. = FALSE)
+    if (length(foldid) != n || anyNA(foldid))
+      stop("foldid must have one nonmissing entry per observation", call. = FALSE)
     foldid <- as.integer(factor(foldid))
     nfolds <- max(foldid)
     if (nfolds < 3L) stop("foldid must define at least three folds", call. = FALSE)
@@ -680,17 +682,25 @@ plot.sparsenal_cox <- function(x, term = NULL, s = NULL, map = NULL, by = NULL, 
   # counts are kept in the result and reported by print)
   fold_uncert <- integer(nfolds); fold_points <- integer(nfolds)
   fold_zero <- matrix(TRUE, L, nfolds)
+  passed <- matrix(FALSE, L, nfolds)
+  paths <- vector("list", nfolds)
   if (type.measure == "deviance.lp") eta_cv <- matrix(NA_real_, n, L)
   for (f in seq_len(nfolds)) {
     te <- which(foldid == f); tr <- which(foldid != f)
     if (!length(te) || !length(tr)) stop("every fold must be a proper nonempty subset", call. = FALSE)
-    if (sum(inp$status[tr] * w[tr]) <= 0) { fw[f] <- sum(w[te]); next }
+    if (sum(w[te]) <= 0) stop("each fold needs positive total weight", call. = FALSE)
+    if (sum(inp$status[tr] * w[tr]) <= 0)
+      stop("each training fold needs an event with positive weight", call. = FALSE)
     fit <- .terms_quiet(do.call(.sparsenal_cox, c(list(
       x = inp$x, y = cbind(time = inp$time[tr], status = inp$status[tr]),
       weights = w[tr], offset = inp$offset[tr], strata = inp$strata[tr], lambda = lam,
       .rows = tr), fit_args), quote = TRUE))
     Lf <- length(fit$lambda)
-    fold_points[f] <- Lf; fold_uncert[f] <- sum(!fit$certified)
+    if (Lf != L || any(abs(fit$lambda - lam) > 8 * .Machine$double.eps * abs(lam)))
+      stop("incomplete Cox fold path", call. = FALSE)
+    passed[, f] <- fit$certified %in% TRUE
+    paths[[f]] <- .family_driver_diagnostics(fit)
+    fold_points[f] <- Lf; fold_uncert[f] <- sum(!passed[, f])
     fold_zero[seq_len(Lf), f] <- .cv_zero_fit(fit)
     if (type.measure == "deviance") {
       # Verweij and van Houwelingen: full-data deviance minus training deviance
@@ -737,16 +747,35 @@ plot.sparsenal_cox <- function(x, term = NULL, s = NULL, map = NULL, by = NULL, 
   }
   # where the full fit is zero, the error of the zero model (.cv_zero_at)
   zero_at <- if (is.null(.zero)) .cv_zero_at(full$penalty, .cv_zero_fit(full), fold_zero)
+  zero <- NULL
   if (length(zero_at)) {
-    zero <- .cv_cox(x, y, weights, offset, strata, lambda = 1e3 * max(lam), foldid = foldid,
-                    type.measure = type.measure, call = call, fit_args = fit_args, .zero = TRUE)
-    cvm[zero_at] <- zero$cvm; cvsd[zero_at] <- zero$cvsd
+    zero <- .cv_zero_search(lam, function(value)
+      .cv_cox(x, y, weights, offset, strata, lambda = value, foldid = foldid,
+              type.measure = type.measure, call = call, fit_args = fit_args, .zero = TRUE))
+    cvm[zero_at] <- if (zero$ok) zero$cvm else NA_real_
+    cvsd[zero_at] <- if (zero$ok) zero$cvsd else NA_real_
   }
   larger_better <- type.measure == "C"
-  ok <- which(is.finite(cvm))
-  if (!length(ok))
+  eligible <- (full$certified %in% TRUE) & rowSums(passed) == nfolds &
+    is.finite(cvm) & is.finite(cvsd)
+  cvm[!eligible] <- cvsd[!eligible] <- NA_real_
+  # A failed auxiliary fit invalidates only its own zero model scores.
+  if (!is.null(.zero))
+    return(list(ok = all(full$certified %in% TRUE) && all(passed) &&
+                  isTRUE(all(.cv_zero_fit(full))) && isTRUE(all(fold_zero)),
+                cvm = cvm, cvsd = cvsd))
+  ok <- which(eligible)
+  if (!length(ok)) {
+    if (!any((full$certified %in% TRUE) & rowSums(passed) == nfolds))
+      stop("No lambda is certified on the full data and every Cox training fold.", call. = FALSE)
     stop("No finite Cox cross-validation scores. Check the events, weights and comparable pairs in each fold.",
          call. = FALSE)
+  }
+  if (any(!eligible))
+    warning(sprintf(paste0("Cox cross-validation excluded %d of %d lambda values. ",
+                           "Selection requires a certificate for the full sample and every training fold, ",
+                           "a finite score and a finite standard error. Inspect eligible and fold_diagnostics."),
+                    sum(!eligible), L), call. = FALSE)
   imin <- ok[if (larger_better) which.max(cvm[ok]) else which.min(cvm[ok])]
   within <- if (larger_better) ok[cvm[ok] >= cvm[imin] - cvsd[imin]] else ok[cvm[ok] <= cvm[imin] + cvsd[imin]]
   i1se <- within[which.max(lam[within])]
@@ -757,6 +786,9 @@ plot.sparsenal_cox <- function(x, term = NULL, s = NULL, map = NULL, by = NULL, 
                  lambda.min = lam[imin], lambda.1se = lam[i1se],
                  index = c(min = imin, `1se` = i1se), nzero = full$df,
                  name = name, type.measure = type.measure, method = "exact", foldid = foldid,
+                 eligible = eligible,
+                 fold_diagnostics = list(certified = passed, paths = paths,
+                                         zero_model = zero$diagnostics),
                  fold_uncertified = fold_uncert, fold_points = fold_points,
                  sparsenal.fit = full, call = call),
             class = c("cv.sparsenal_cox", "cv.sparsenal"))
@@ -837,6 +869,41 @@ plot.cv.sparsenal_cox <- function(x, term = NULL, s = c("lambda.1se", "lambda.mi
     ggplot2::geom_vline(xintercept = log(x$lambda.min), linetype = "solid", linewidth = 0.3) +
     ggplot2::geom_vline(xintercept = log(x$lambda.1se), linetype = "dashed", linewidth = 0.3) +
     .sn_plot_labs(options) + .sn_plot_limits(options) + .sn_plot_theme()
+}
+
+# The Cox risk probabilities can only perturb the score within the
+# column space of H'. For dependent columns let N span ker(H). Then
+# J' z lies in that space exactly when (J N)' z = 0, where the nonzero
+# columns of J are DL. Prefer changes in inactive multipliers, and keep
+# a zero radius fixed. Check every equation after the risk set update.
+.free_cox_trial <- function(H, DL, z, rad, id, active, norm) {
+  a <- qr(H, LAPACK = TRUE)
+  d <- abs(diag(a$qr))
+  r <- sum(d > 1e-10 * max(1, d))
+  if (!r) return(NULL)
+  ix <- a$pivot[seq_len(r)]
+  at <- which(rad[id] > 0)
+  if (r < ncol(H) && length(at)) {
+    free <- a$pivot[-seq_len(r)]
+    R <- qr.R(a)
+    N <- matrix(0, ncol(H), length(free))
+    N[free, ] <- diag(length(free))
+    N[ix, ] <- -backsolve(R[seq_len(r), seq_len(r), drop = FALSE],
+                          R[seq_len(r), -seq_len(r), drop = FALSE])
+    J <- DL[at, , drop = FALSE] %*% N[seq_len(ncol(DL)), , drop = FALSE]
+    wt <- ifelse(active[id[at]], 0.01, 1)
+    aj <- qr(wt * J, LAPACK = TRUE)
+    d <- abs(diag(aj$qr))
+    rj <- sum(d > 1e-10 * max(1, d))
+    if (rj) {
+      Q <- qr.Q(aj)[, seq_len(rj), drop = FALSE]
+      z[at] <- z[at] - wt * as.numeric(Q %*% crossprod(Q, z[at] / wt))
+    }
+  }
+  pos <- rad > 0
+  shrink <- max(1, norm(z)[pos] / rad[pos]) * (1 + 8 * .Machine$double.eps)
+  if (!is.finite(shrink)) return(NULL)
+  list(ix = ix, z = z / shrink)
 }
 
 # For a Cox risk set let p be its probabilities at the returned point.

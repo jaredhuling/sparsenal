@@ -25,7 +25,8 @@ is tight. \verb{lambda_max = max_g sgl_block_lambda_max(s_g, w_g, alpha)}.
 \details{
 Closed forms (identical to \code{\link{.lambda_max_sgl_from_grad}}):
 \code{alpha >= 1} (lasso):       \verb{max_i |s_i|}.
-\code{alpha <= 0} (group lasso): \verb{||s||_2 / w_g}.
+For the group lasso the threshold is \verb{||s||_2 / w_g} for positive weights.
+A group of weight zero requires a zero score at every penalty.
 \verb{0 < alpha < 1} (mixed):    bisection on
 \verb{f(lambda) = ||soft(s, alpha*lambda)||_2 - (1-alpha)*lambda*w_g}.
 }

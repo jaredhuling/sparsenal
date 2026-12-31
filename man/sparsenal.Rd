@@ -140,7 +140,13 @@ finite values are rescaled so that their sum is their number.}
 
 \item{group.weights}{weights of the groups in \code{groups} or \code{d.groups}. The
 default is the square root of the number of coefficients or rows in the
-group.}
+group. In the group lasso, a zero weight leaves the group unpenalized.
+The automatic path starts from the fit of the unpenalized predictors.
+With a positive \code{alpha} the lasso term still applies to every coefficient.
+For convex group fusion with a logit or log link, a zero weight
+omits that group of contrasts. At least one group must have a
+positive weight. Group fused MCP with these links requires positive
+observation and group weights.}
 
 \item{d.weights}{for \code{"genlasso"}, \code{"genmcp"} and \code{"gentwin"}, nonnegative
 weights of the rows of \code{D}.}

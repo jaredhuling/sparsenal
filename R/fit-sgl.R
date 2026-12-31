@@ -18,7 +18,7 @@
     # lmax may be a function of the engine design (A, b), evaluated only
     # when the default grid is needed.
     if (is.function(lmax)) lmax <- lmax(A, b)
-    lambda <- make_lambda_path(lmax, lambda_min_ratio, nlambda)
+    lambda <- make_lambda_path(.sgl_path_start(lmax), lambda_min_ratio, nlambda)
   } else {
     lambda <- sort(as.numeric(lambda), decreasing = TRUE)
   }
@@ -138,16 +138,14 @@
   A <- if (sparse) x else s$Xs                            # standardized design; NO /sqrt(n)
 
   if (is.null(lambda)) {
-    lambda <- make_lambda_path(lmax, lambda_min_ratio, nlambda)
+    lambda <- make_lambda_path(.sgl_path_start(lmax), lambda_min_ratio, nlambda)
   } else {
     lambda <- sort(as.numeric(lambda), decreasing = TRUE)
   }
   nl <- length(lambda)
-  # The path starts at the null-model intercept (weighted, with the offset),
-  # the exact intercept at lambda_max, for every family. Gamma inverse/identity
-  # need it to be link valid; for the others a0 = 0 left the first point to
-  # the solver (a Poisson group MCP path stalled at lambda_max from
-  # a0 = 0).
+  # Start the solver at a valid intercept for the given weights
+  # and offset. When a group has weight zero, the automatic grid
+  # conditions on its predictors and the solver also fits their slopes.
   a0_init <- .glm_null_intercept(y, spec, weights, offset)
   # One column of warm_beta continues an earlier path from its last point.
   start <- .path_start(warm_beta, nl, s)

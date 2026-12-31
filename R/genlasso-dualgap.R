@@ -85,7 +85,7 @@ genlasso_dual_gap <- function(fit, x, y) {
     careful <- careful || min(d) <= 1e-5 * max(d, sqrt(nrow(x)), Matrix::norm(x, "M"))
     if (careful) {
       map <- .free_design(x, "genlasso", D, 0, NULL, NULL, NULL, NULL, 0,
-                          FALSE, NULL, NULL)
+                          FALSE, NULL, NULL, trend_ok = TRUE)
       if (is.null(map) || ncol(map$N) != k) {
         k <- nrow(x)  # zero is always dual feasible
       } else {

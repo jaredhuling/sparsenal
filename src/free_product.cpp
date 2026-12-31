@@ -4,7 +4,9 @@
 // Each dot product includes its optional intercept before final rounding.
 // [[Rcpp::depends(RcppEigen)]]
 #include <Rcpp.h>
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 // [[Rcpp::export(.compensated_product)]]
 Rcpp::NumericMatrix compensated_product(const Rcpp::NumericMatrix& X,
@@ -13,21 +15,34 @@ Rcpp::NumericMatrix compensated_product(const Rcpp::NumericMatrix& X,
   if (B.nrow() != p || (a.size() && a.size() != k))
     Rcpp::stop("Incompatible dimensions for a compensated product.");
   Rcpp::NumericMatrix ans(n, k);
+  if (!n || !k) return ans;
+  // Iterate down columns. Each row still accumulates products in
+  // predictor order, with one compensated sum per observation. A zero
+  // slope adds exactly zero unless an input is nonfinite. Check the
+  // design once when a path can benefit from skipping zero slopes.
+  const bool finite = k > 1 &&
+    std::all_of(X.begin(), X.end(), [](double x) { return std::isfinite(x); });
+  std::vector<double> correction(n);
   for (int j = 0; j < k; ++j) {
     Rcpp::checkUserInterrupt();
-    for (int i = 0; i < n; ++i) {
-      double sum = a.size() ? a[j] : 0.0, rem = 0.0;
-      for (int l = 0; l < p; ++l) {
-        const double x = X(i, l), y = B(l, j);
+    double* out = ans.begin() + static_cast<R_xlen_t>(j) * n;
+    std::fill(out, out + n, a.size() ? a[j] : 0.0);
+    std::fill(correction.begin(), correction.end(), 0.0);
+    for (int l = 0; l < p; ++l) {
+      const double y = B(l, j);
+      if (finite && y == 0.0) continue;
+      const double* column = X.begin() + static_cast<R_xlen_t>(l) * n;
+      for (int i = 0; i < n; ++i) {
+        const double x = column[i], sum = out[i];
         const double prod = x * y;
         const double err = std::fma(x, y, -prod);
         const double next = sum + prod;
         const double t = next - sum;
-        rem += ((sum - (next - t)) + (prod - t)) + err;
-        sum = next;
+        correction[i] += ((sum - (next - t)) + (prod - t)) + err;
+        out[i] = next;
       }
-      ans(i, j) = sum + rem;
     }
+    for (int i = 0; i < n; ++i) out[i] += correction[i];
   }
   return ans;
 }
@@ -36,12 +51,11 @@ Rcpp::NumericMatrix compensated_product(const Rcpp::NumericMatrix& X,
 // It cannot change the fitted design or the certificate. Selection and
 // pair differences give connected components with one shared level each.
 // A selection pins that component. Exactly opposite entries are required.
-#include <algorithm>
-#include <vector>
 
 // [[Rcpp::export(.free_screen)]]
 Rcpp::IntegerVector free_screen(SEXP x, SEXP D, Rcpp::IntegerVector free_cols,
-                               SEXP weights, bool intercept, int n, int p) {
+                               SEXP weights, bool intercept, int n, int p,
+                                double ratio) {
   using namespace Rcpp;
   IntegerVector skip;
   if (p < 1 || n < 1 || XLENGTH(free_cols) > p) return skip;
@@ -91,7 +105,7 @@ Rcpp::IntegerVector free_screen(SEXP x, SEXP D, Rcpp::IntegerVector free_cols,
       group[j] = group[a];
     }
   }
-  if (k < 1 || k > 128 || k + intercept > n) return skip;
+  if (k < 1 || k > 128 || (Rf_isNull(D) && k + intercept > n)) return skip;
   // Dense and sparse designs use the same deterministic subsample.
   const bool weighted = !Rf_isNull(weights);
   NumericVector w;
@@ -106,7 +120,9 @@ Rcpp::IntegerVector free_screen(SEXP x, SEXP D, Rcpp::IntegerVector free_cols,
     if (!weighted || w[i] > 0) rows.push_back(i);
   }
   const int m = static_cast<int>(rows.size());
-  if (m >= k + intercept) {
+  // In an analysis penalty, equality can mean that the free levels
+  // interpolate every positive weight row. Check it on the full data.
+  if (m > k + intercept || (m == k + intercept && Rf_isNull(D))) {
     std::vector<double> v(m * k, 0);
     if (Rf_isMatrix(x)) {
       NumericMatrix X = as<NumericMatrix>(x);
@@ -133,6 +149,11 @@ Rcpp::IntegerVector free_screen(SEXP x, SEXP D, Rcpp::IntegerVector free_cols,
     }
     // Modified Gram-Schmidt suffices for this screen. The full check
     // uses a pivoted QR of all positive weight observations.
+    // Work with squared lengths. Allow a factor of ten in length
+    // for subsampling, capped to keep the screen selective when
+    // preconditioning is requested at larger ratios.
+    const double limit = std::min(0.5, 10.0 * ratio);
+    const double cutoff = limit * limit;
     double hi = m, lo = R_PosInf;
     for (int j = 0; j < k; ++j) {
       double* a = v.data() + m * j;
@@ -149,11 +170,11 @@ Rcpp::IntegerVector free_screen(SEXP x, SEXP D, Rcpp::IntegerVector free_cols,
       norm2 = 0;
       for (int r = 0; r < m; ++r) norm2 += a[r] * a[r];
       lo = std::min(lo, norm2);
-      if (!(lo > 1e-8 * hi)) { lo = 0; break; }
+      if (!(lo > cutoff * hi)) { lo = 0; break; }
       double scale = 1.0 / std::sqrt(norm2);
       for (int r = 0; r < m; ++r) a[r] *= scale;
     }
-    if (lo > 1e-8 * hi) return skip;
+    if (lo > cutoff * hi) return skip;
   }
   IntegerVector id(p);
   for (int j = 0; j < p; ++j) id[j] = std::max(0, group[j] + 1);

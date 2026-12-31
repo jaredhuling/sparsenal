@@ -117,7 +117,11 @@
   fields$certificate_valid <- rep(isTRUE(spec$certificate_valid), length(good))
   fields$certified <- good & fields$certificate_valid
   fields$residual_type <- spec$capability$residual_type
-  metrics <- .fit_objectives(fields,spec,data,native=native)
+  if (isTRUE(spec$interpolated)) {
+    prediction <- .free_predict(data$x, fields$beta, fields$a0)
+    metrics <- .fit_objectives(fields, spec, data, linear_predictor = prediction,
+                               contrasts = .free_contrasts(fields$D, fields$beta))
+  } else metrics <- .fit_objectives(fields,spec,data,native=native)
   fields$objective <- metrics$objective
   fields$loss <- metrics$loss
   fields$penalty_value <- metrics$penalty
@@ -132,12 +136,12 @@
     fields$certified <- fields$certified & fields$joint_converged
   }
   finite <- is.finite(fields$objective) & is.finite(fields$kkt) &
-    apply(is.finite(fields$beta),2,all) & is.finite(fields$a0)
+    (colSums(!is.finite(fields$beta))==0) & is.finite(fields$a0)
   fields$coefficient_converged <- fields$coefficient_converged & finite
   fields$joint_converged <- fields$joint_converged & finite
   fields$converged <- fields$converged & finite
   fields$certified <- fields$certified & finite
-  fields$diagnostics <- .fit_diagnostic_table(fields,spec,native)
+  fields$diagnostics <- .fit_diagnostic_table(fields,spec,native,finite)
   fields$attempted_diagnostics <- native$attempted_diagnostics
   fields$solver_trial <- if (isTRUE(native$cd_attempted)) list(
     algorithm="Gaussian residual coordinate descent",
@@ -161,7 +165,8 @@
     warning(sprintf("%s: at %d of %d lambda values the returned point is not a local minimizer: groups beyond tau with linearly dependent columns can grow along a null direction of x, lowering the objective without attaining its infimum. These points are not certified (stopping_reason 'unbounded_descent'); drop dependent columns (for example one level of each factor) or use the twin.b shape.",
       spec$penalty,sum(descent),length(good)),call.=FALSE)
   if (any(!good & !descent) && warn_coefficient_failure &&
-      identical(spec$penalty, "genlasso") && length(fields$solver_algorithms) == length(good) &&
+      (identical(spec$penalty, "genlasso") || isTRUE(spec$interpolated)) &&
+      length(fields$solver_algorithms) == length(good) &&
       all(grepl("null-space interpolation", fields$solver_algorithms[!good], fixed = TRUE))) {
     warning(sprintf(paste0("The unpenalized directions interpolate the response. ",
       "The minimum objective is zero. The largest computed objective is %.2e. ",

@@ -18,6 +18,8 @@
 \description{
 Shared core of \code{\link[=lambda_max_sgl]{lambda_max_sgl()}}: given \code{Atb} (= \verb{A^T b} for the Gaussian
 SGL, or the standardized GLM head gradient \code{g} for the GLM SGL), returns the
-smallest \code{lambda} for which \code{beta = 0} is optimal under the SGL penalty.
+smallest \code{lambda} for which the penalized groups can remain zero.
+For the group lasso the gradient must condition on all unpenalized
+groups. Only the positive weights enter the maximum.
 }
 \keyword{internal}

@@ -442,10 +442,10 @@ double coef_project_off_impl(const Design& A, const std::vector<int>& U, const V
     return active_transpose(A, U, xi0).cwiseAbs().maxCoeff();
   }
   if (pc && pc->basis_refused) return std::numeric_limits<double>::infinity();
-  auto keep_basis = [&](const Eigen::ColPivHouseholderQR<MatrixXd>& qr, const MatrixXd& AU) {
+  auto keep_basis = [&](const Eigen::ColPivHouseholderQR<MatrixXd>& qr, const MatrixXd& AU, int rank) {
     ++coef_basis_factorizations();
-    const double v = project_off_qr_basis(qr, AU, r, xi0);
-    if (pc) { pc->Q1 = qr.householderQ() * MatrixXd::Identity(n, qr.rank()); pc->have_basis = true; }
+    const double v = project_off_qr_basis(qr, AU, r, xi0, rank, pc ? &pc->Q1 : nullptr);
+    if (pc) pc->have_basis = true;
     return v;
   };
   if (gcache && g && !(pc && pc->gram_failed)) {
@@ -490,8 +490,9 @@ double coef_project_off_impl(const Design& A, const std::vector<int>& U, const V
     Eigen::ColPivHouseholderQR<MatrixXd> qr(AU);
     for (int ref = 0; ref < 3; ++ref) xi0 -= AU * VectorXd(qr.solve(xi0));
     const double viol = (AU.transpose() * xi0).cwiseAbs().maxCoeff();
-    if (viol <= accept || accept < 0.0 || qr.rank() == k) return viol;
-    return keep_basis(qr, AU);
+    if (viol <= accept || accept < 0.0) return viol;
+    const int rank = projection_basis_rank(qr, AU);
+    return rank == k ? viol : keep_basis(qr, AU, rank);
   }
   // CG on A_U'A_U w = A_U' r, then xi0 = r - A_U w; restarted twice on the
   // remaining residual.
@@ -527,7 +528,7 @@ double coef_project_off_impl(const Design& A, const std::vector<int>& U, const V
   MatrixXd AU(n, k);
   for (int c = 0; c < k; ++c) AU.col(c) = lasso_design_col(A, U[c]);
   Eigen::ColPivHouseholderQR<MatrixXd> qr(AU);
-  return keep_basis(qr, AU);
+  return keep_basis(qr, AU, projection_basis_rank(qr, AU));
 }
 
 // Compiled once, in the file that defines SPARSENAL_DEFINE_COEF.
@@ -982,6 +983,7 @@ bool coef_model_minimize(const Design& A, const VectorXd& b, const CoefPenaltySp
   for (int gi = 0; gi < ng; ++gi) if (M.quad[gi]) kq = std::max(kq, M.kappa(gi));
   VectorXd r = support_times(A, x) - b;
   int newton_fail = 0;
+  std::vector<int> copies;
   for (int it = 0; it < max_iter; ++it) {
     const VectorXd g = A.transpose() * r;
     const CoefGap gp = coef_model_gap(A, x, r, g, S, M, 1.0, gcache);
@@ -1004,6 +1006,31 @@ bool coef_model_minimize(const Design& A, const VectorXd& b, const CoefPenaltySp
                         (M.c1(j) == 0.0 && tn(gi) > 0.0);
       if (free) { inJ[j] = 1; }
     }
+    // Two unpenalized copies give a singular Newton matrix. Keep
+    // their current coefficients and take the step along just one
+    // copy. The design product spans the same directions. Both scores
+    // are still checked in the full certificate. Check small free
+    // blocks once, only in a group lasso refinement.
+    if (it == 0 && S.kind == COEF_SGL &&
+        std::count(M.unpen.begin(), M.unpen.end(), 1) >= 2) {
+      std::vector<int> free;
+      for (int j = 0; j < p; ++j) if (M.unpen[j]) free.push_back(j);
+      const int m = free.size();
+      if (m <= 32 && static_cast<double>(n) * m * m <= 1e7) {
+        MatrixXd B(n, m);
+        for (int c = 0; c < m; ++c) {
+          B.col(c) = lasso_design_col(A, free[c]);
+          for (int a = 0; a < c; ++a) {
+            if ((B.col(c).array() == B.col(a).array()).all() ||
+                (B.col(c).array() == -B.col(a).array()).all()) {
+              copies.push_back(free[c]);
+              break;
+            }
+          }
+        }
+      }
+    }
+    for (int j : copies) inJ[j] = 0;
     for (int j = 0; j < p; ++j) if (inJ[j]) J.push_back(j);
     const int k = J.size();
     VectorXd phi(k);

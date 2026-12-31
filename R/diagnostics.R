@@ -3,8 +3,6 @@
   m + log(exp(a-m)+exp(b-m))
 }
 
-# Evaluate the declared objective at the returned coefficients. Each column is
-# evaluated separately so diagnostics never allocate an n x path predictor.
 # Euclidean norm of v within each group; groups are 0-based ids in [0, G).
 .group_norms <- function(v, gid, G) {
   out <- numeric(G)
@@ -28,6 +26,16 @@
     sum(s2) / p
   }
   if (is.finite(c0) && c0 > 0) c0 else 1
+}
+
+# Close to a saturated Poisson fit the two terms of the unit deviance
+# can cancel. With d = (mu - y) / y, half the deviance is
+# y * (d - log1p(d)). Sum the series through d^6 near zero.
+.poisson_near_mean <- function(dev, y, mu, w) {
+  i <- which(y > 0 & abs(mu - y) <= 1e-4 * y)
+  d <- (mu[i] - y[i]) / y[i]
+  dev[i] <- w[i] * y[i] * d^2 * (1 + d * (-2/3 + d * (1/2 + d * (-2/5 + d/3))))
+  dev
 }
 
 .fit_objectives <- function(fields,spec,data,native=NULL,linear_predictor=NULL,contrasts=NULL) {
@@ -95,10 +103,72 @@
     r <- as.numeric(data$y)-offset
     .ridge_unit(sqrt(weights*length(r)/sum(weights))*(r-sum(weights*r)/sum(weights)))
   } else 1
-  for (j in seq_len(nl)) {
+  # Reuse the path predictor when available. Standard families have
+  # elementwise inverse links and deviances. A custom callback can
+  # depend on its entire input, so leave its calls separate by point.
+  path_dev <- if (reuse_rss) native$deviance else if (reuse_glm_dev) native$dev
+  if (is.null(path_dev) && nl >= 4L && as.double(n) * nl <= 1e6 &&
+      (!is.null(linear_predictor) || !is.null(ETA))) {
+    gaussian <- fam$family == "gaussian" && fam$link == "identity" &&
+      identical(fam$linkinv, canonical$linkinv) && canonical_deviance
+    canonical_glm <- !is.null(metric_family) &&
+      .native_family_callback_matches(fam$linkinv, metric_family$linkinv) &&
+      .native_family_callback_matches(fam$dev.resids, metric_family$dev.resids)
+    if (gaussian || canonical_glm) {
+      eta <- linear_predictor %||% .sweep_cols(ETA, fields$a0, "+")
+      if (any(offset != 0)) eta <- eta + offset
+      w <- weights
+      yy <- as.numeric(data$y)
+      if (any(w <= 0)) {
+        keep <- w > 0
+        eta <- eta[keep, , drop = FALSE]
+        w <- w[keep]
+        yy <- yy[keep]
+      }
+      dj <- if (gaussian) w * (yy - eta)^2 else {
+        mu <- fam$linkinv(as.numeric(eta))
+        matrix(suppressWarnings(fam$dev.resids(rep(yy, nl), mu, rep(w, nl))), ncol = nl)
+      }
+      if (all(is.finite(dj))) {
+        path_dev <- colSums(dj)
+        if (isTRUE(metric_code == 7L)) {
+          close <- which(path_dev <= sqrt(.Machine$double.eps) * sum(w))
+          if (length(close)) {
+            dim(mu) <- dim(eta)
+            for (j in close) path_dev[j] <- sum(.poisson_near_mean(dj[, j], yy, mu[, j], w))
+          }
+        }
+      }
+    }
+  }
+  # Each column has the same groups and weights. Apply the same sum
+  # of norms to all columns, without repeated group lookup.
+  simple <- spec$penalty %in% c("lasso","sgl") && ridge == 0 &&
+    !identical(spec$capability$coordinates, "latent-standardized") && is.matrix(fields$beta)
+  if (simple && !is.null(path_dev) && nl >= 4L && length(fields$beta) <= 1e6) {
+    bs <- fields$beta * spec$scale
+    if (spec$penalty == "lasso") {
+      pf <- fields$penalty.factor %||% rep(1,nrow(bs))
+      if (all(is.finite(pf)))
+        penalty <- fields$lambda * colSums(pf * abs(bs)) else simple <- FALSE
+    } else {
+      gid <- fields$groups
+      gw <- fields$group.weights
+      if (length(gid) == nrow(bs) && length(gw) && all(tabulate(gid+1L,length(gw)) > 0)) {
+        norms <- sqrt(rowsum(bs^2, gid, reorder=TRUE))
+        penalty <- fields$lambda * (fields$alpha * colSums(abs(bs)) +
+          (1-fields$alpha) * colSums(gw * norms))
+      } else simple <- FALSE
+    }
+    if (simple) {
+      dev[] <- path_dev
+      loss <- dev / (2*denominator)
+      penalty <- as.numeric(penalty)
+    }
+  } else simple <- FALSE
+  if (!simple) for (j in seq_len(nl)) {
     b <- fields$beta[,j]
-    if (reuse_rss) dev[j] <- native$deviance[j] else
-    if (reuse_glm_dev) dev[j] <- native$dev[j] else {
+    if (!is.null(path_dev)) dev[j] <- path_dev[j] else {
       eta <- if (!is.null(linear_predictor)) linear_predictor[, j] else
         (if (is.null(data$x)) b else ETA[, j]) + fields$a0[j]
       eta <- eta + offset
@@ -106,6 +176,12 @@
       keep <- weights>0
       dj <- suppressWarnings(fam$dev.resids(data$y[keep],mu[keep],weights[keep]))
       dev[j] <- if (any(!is.finite(dj))) Inf else sum(dj)
+      # The total can be small or negative even when the individual
+      # means are finite. Respect user supplied deviance callbacks.
+      if (isTRUE(metric_code == 7L) && is.finite(dev[j]) &&
+          dev[j] <= sqrt(.Machine$double.eps) * sum(weights) &&
+          .native_family_callback_matches(fam$dev.resids, metric_family$dev.resids))
+        dev[j] <- sum(.poisson_near_mean(dj, data$y[keep], mu[keep], weights[keep]))
     }
     loss[j] <- dev[j]/(2*denominator)
     bs <- if (spec$capability$coordinates=="latent-standardized")
@@ -202,11 +278,12 @@
        joint_objective=joint,theta_residual=theta_residual,theta_converged=theta_converged)
 }
 
-.fit_diagnostic_table <- function(fields,spec,native) {
+.fit_diagnostic_table <- function(fields,spec,native,finite=NULL) {
   nl <- length(fields$lambda)
   trace <- native$diagnostics
-  if (is.null(trace)) trace <- data.frame(point=seq_len(nl))
-  trace <- trace[seq_len(nl),,drop=FALSE]
+  if (!is.null(trace) && (nrow(trace) != nl || !identical(class(trace),"data.frame") ||
+      !identical(attr(trace,"row.names"),seq_len(nl))))
+    trace <- trace[seq_len(nl),,drop=FALSE]
   algorithms <- trace$algorithms %||% rep(spec$entry_point,nl)
   # Empty traces denote a legitimate zero-dimensional/intercept-only solve.
   algorithms[!nzchar(algorithms)] <- "intercept-only"
@@ -219,10 +296,10 @@
   reason[!fields$certificate_valid] <- "certificate_unavailable"
   if (spec$penalty=="ssl" && is.null(spec$theta))
     reason[fields$coefficient_converged & !fields$theta_converged] <- "theta_not_converged"
-  finite <- is.finite(fields$objective) & is.finite(fields$kkt) &
+  if (is.null(finite)) finite <- is.finite(fields$objective) & is.finite(fields$kkt) &
     colSums(!is.finite(fields$beta))==0 & is.finite(fields$a0)
   reason[!finite] <- "non_finite_result"
-  out <- data.frame(lambda=fields$lambda,objective=fields$objective,
+  cols <- list(lambda=fields$lambda,objective=fields$objective,
     loss=fields$loss,penalty=fields$penalty_value,residual=fields$kkt,
     relative_gap=if (is.null(fields$gap)) rep(NA_real_,nl) else fields$gap,
     relative_local_gap=if (is.null(fields$local_gap)) rep(NA_real_,nl) else fields$local_gap,
@@ -233,9 +310,28 @@
     solver_termination_reason=fields$solver_termination_reason,
     legacy_passes=fields$npasses,theta_residual=fields$theta_residual,
     theta_converged=fields$theta_converged,joint_converged=fields$joint_converged,
-    joint_objective=fields$joint_objective,stringsAsFactors=FALSE)
-  out$conditional_objective <- fields$conditional_objective
+    joint_objective=fields$joint_objective)
   extra <- setdiff(names(trace),c("point","algorithms"))
+  # Solver output normally consists of one plain vector per column.
+  # Attach the row count once. Preserve data.frame's name and recycling
+  # rules for named vectors, arrays, classed objects and unusual traces.
+  plain <- function(x) is.atomic(x) && is.null(attributes(x))
+  if (nl && all(lengths(cols)==nl) && all(vapply(cols,plain,logical(1))) &&
+      plain(fields$conditional_objective) && length(fields$conditional_objective)==nl) {
+    out <- cols
+    out$conditional_objective <- fields$conditional_objective
+    if (!length(extra))
+      return(structure(out,class="data.frame",row.names=.set_row_names(nl)))
+    if (identical(class(trace),"data.frame") &&
+        identical(attr(trace,"row.names"),seq_len(nl)) &&
+        !any(extra %in% names(out)) && !anyDuplicated(names(trace)) &&
+        !anyNA(extra) && all(nzchar(extra))) {
+      out[extra] <- unclass(trace)[extra]
+      return(structure(out,class="data.frame",row.names=seq_len(nl)))
+    }
+  }
+  out <- do.call(data.frame,c(cols,list(stringsAsFactors=FALSE)))
+  out$conditional_objective <- fields$conditional_objective
   if (length(extra)) out <- cbind(out,trace[extra])
   out
 }
@@ -325,11 +421,11 @@
 #' (`diagonal_steps`) and, for MCP, group MCP and TWIN, the per-point saturation
 #' evidence (`saturated`). With a penalty on differences or on overlapping
 #' groups they add instead the number of Newton steps solved by the general
-#' solver (`general_solves`). For multiple Gaussian responses, `folds = TRUE`
-#' includes the training fit in each fold. The `eligible` column indicates
-#' which values of lambda qualify for selection across all fits. Cox results
-#' retain counts of uncertified points in `fold_uncertified`. For Cox models,
-#' `folds = TRUE` returns the full sample results with a warning.
+#' solver (`general_solves`). For Cox models and multiple Gaussian
+#' responses, `folds = TRUE` includes the training fit in each fold.
+#' The `eligible` column indicates which values of lambda qualify for
+#' selection. Cox results also report the number of uncertified values
+#' in each fold in `fold_uncertified`.
 #'
 #' @param object a `sparsenal`, `cv.sparsenal`, `sparsenal_sharing_fit`,
 #'   `sparsenal_sharing_comparison`, `sparsenal_additive_fit`,
@@ -370,7 +466,7 @@ sparsenal_diagnostics <- function(object,folds=FALSE) {
   fit <- if (is_cv) object$sparsenal.fit else object
   if (inherits(fit, c("sparsenal_cox", "sparsenal_mgaussian"))) {
     out <- cbind(sample = "full", .family_driver_diagnostics(fit), stringsAsFactors = FALSE)
-    if (is_cv && inherits(fit, "sparsenal_mgaussian") && length(object$fold_diagnostics$paths)) {
+    if (is_cv && length(object$fold_diagnostics$paths)) {
       out <- .append_fold_diagnostics(out, object, folds)
     } else if (is_cv && isTRUE(folds))
       warning(sprintf(paste0("cross-validation with family = '%s' keeps no per-fold diagnostics; ",

@@ -118,10 +118,21 @@ test_that("singleton GLM contrasts agree with generalized lasso and respect limi
   expect_warning(short <- gf(y, lambda = 1, control = list(max_irls = 1L)), "did not reach")
   expect_false(short$certified)
   expect_equal(short$diagnostics$glm_outer, 1)
-  expect_error(gf(y, weights = c(0, rep(1, 99))), "positive observation")
+  f0 <- gf(y, weights = c(0, rep(1, 99)), lambda = f$lambda)
+  g0 <- sparsenal(x[-1, ], y[-1], D = d, penalty = "genlasso", gamma = 0,
+                  family = "binomial", lambda = f$lambda)
+  expect_true(all(f0$certified & g0$certified))
+  expect_equal(f0$objective, g0$objective, tolerance = 1e-6)
+  expect_error(gf(y, weights = c(-1, rep(1, 99))), "nonnegative")
   expect_error(suppressWarnings(gf(as.numeric(rowSums(x) > 0))), "separate|no stable fit")
   expect_error(sparsenal(x, y, D = d, d.groups = id, penalty = "groupfused",
     family = binomial("probit")), "binomial logit")
+  f1 <- sparsenal(x, y, D = d, d.groups = id, penalty = "groupfused", lambda = f$lambda,
+                  family = "binomial", group.weights = c(0, rep(1, 10)))
+  g1 <- sparsenal(x, y, D = d[-1, ], penalty = "genlasso", gamma = 0,
+                  family = "binomial", lambda = f$lambda)
+  expect_true(all(f1$certified & g1$certified))
+  expect_equal(f1$objective, g1$objective, tolerance = 1e-6)
   expect_error(sparsenal(x, y, D = d, d.groups = id, penalty = "groupfused",
-    family = "binomial", group.weights = c(0, rep(1, 10))), "positive group")
+    family = "binomial", group.weights = numeric(11)), "at least one positive group")
 })

@@ -77,8 +77,8 @@ cv_heldout_pointwise_cpp <- function(xb, a0, offset, y, link, measure) {
     .Call(`_sparsenal_compensated_product`, X, B, a)
 }
 
-.free_screen <- function(x, D, free_cols, weights, intercept, n, p) {
-    .Call(`_sparsenal_free_screen`, x, D, free_cols, weights, intercept, n, p)
+.free_screen <- function(x, D, free_cols, weights, intercept, n, p, ratio) {
+    .Call(`_sparsenal_free_screen`, x, D, free_cols, weights, intercept, n, p, ratio)
 }
 
 genlasso_polish_dense_cpp <- function(A, y, weights, offset, code, theta, var_power, D, lambda, gamma, beta, a0, tol, kkt0, identity = FALSE, hints = NULL, accept_any = FALSE) {

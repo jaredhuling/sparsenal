@@ -40,7 +40,7 @@
                    error = function(e) NULL)
     if (!is.null(sp)) {
       A <- which(sp$group.weights[sp$id] == 0)
-      if (length(.free_screen(x, NULL, A, w, intercept, n, ncol(x)))) {
+      if (length(.free_screen(x, NULL, A, w, intercept, n, ncol(x), .Machine$double.eps^0.25))) {
         center[A] <- 0
         scale[A] <- 1
       }

@@ -501,7 +501,7 @@
       isTRUE(audit$objective <= incumbent_objective +
         64 * .Machine$double.eps * (1 + abs(incumbent_objective)))
     seconds_audit <- if (is.null(audit)) audit_elapsed else audit$audit_seconds
-    fit$solver_attempts <- rbind(fit$solver_attempts, data.frame(
+    fit$solver_attempts <- rbind(fit$solver_attempts, .robust_attempt(
       attempt = nrow(fit$solver_attempts) + 1L, solver_tol = solver_tol,
       outer_budget = remaining, outer_iterations = 0L, reported_outer_iterations = 0L,
       stabilization = "active_set_polish", solver_seconds = elapsed,

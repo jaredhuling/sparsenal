@@ -321,8 +321,11 @@ test_that("diagnostics and infer() for Cox and multi-response Gaussian fits", {
   }
   cvc <- cv.sparsenal(x, ys, family = "cox", ties = "breslow", nlambda = 12, nfolds = 4)
   expect_equal(nrow(sparsenal_diagnostics(cvc)), length(cvc$lambda))
-  expect_warning(dgf <- sparsenal_diagnostics(cvc, folds = TRUE), "no per-fold diagnostics")
-  expect_true(all(dgf$sample == "full"))
+  dgf <- sparsenal_diagnostics(cvc, folds = TRUE)
+  expect_equal(unique(dgf$sample), c("full", paste0("fold-", 1:4)))
+  expect_equal(dgf$eligible, rep(cvc$eligible, 5))
+  expect_identical(matrix(dgf$certified[dgf$sample != "full"], ncol = 4),
+                   cvc$fold_diagnostics$certified)
   expect_error(infer(cvc, x, ys), "not available for family = 'cox'")
   mf <- sparsenal(x, Y, family = "mgaussian", nlambda = 12)
   dm <- sparsenal_diagnostics(mf)

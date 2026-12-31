@@ -2,7 +2,7 @@
 % Please edit documentation in R/penalty-overlap.R
 \name{overlap_lambda_max}
 \alias{overlap_lambda_max}
-\title{Path-head lambda for overlapping group lasso (latent reduction)}
+\title{Starting value of lambda for the Gaussian latent group lasso}
 \usage{
 overlap_lambda_max(x, y, m, alpha, standardize = TRUE, rw = NULL)
 }
@@ -20,9 +20,8 @@ overlap_lambda_max(x, y, m, alpha, standardize = TRUE, rw = NULL)
 \item{rw}{optional Gaussian observation weights rescaled to sum to n.}
 }
 \description{
-Computes \code{lambda_max} for the overlapping group lasso using the SAME
-standardization as the non-overlapping Gaussian SGL path (population sd,
-\code{1/n} scaling) and the shared per-block rule \code{\link[=sgl_block_lambda_max]{sgl_block_lambda_max()}} on each
-latent group \code{gi}, whose original columns are \code{x[, m$members[[gi]]]}.
+Fit each unpenalized predictor once on the weighted and centered
+design. Expand the residual scores to the latent groups and apply
+the block thresholds in \code{\link[=lambda_max_sgl]{lambda_max_sgl()}}.
 }
 \keyword{internal}

@@ -159,7 +159,7 @@ test_that("Cox CV uses the same held-out scores with either product", {
       expect_equal(native[[field]], ref[[field]], tolerance = 1e-10)
   }
   y[, 2] <- as.numeric(fold == 1)
-  expect_error(run("deviance.lp"), "No finite Cox")
+  expect_error(run("deviance.lp"), "training fold needs an event with positive weight")
 })
 
 test_that("crossing groups divide a shared score between the two blocks", {
