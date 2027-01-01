@@ -62,6 +62,13 @@ amount. This does not bound how much the objective itself can fall, and
 the point need not be a local minimum.
 }
 \details{
+For a model with structured terms, \code{empty_runs} counts the runs of
+empty levels with distinct fitted endpoints where the prediction
+rule in \link{penalty_terms} applies. With \code{folds = TRUE} each fold has
+its own count, based on its training rows. Different solvers can report
+different quantities across folds. An entry is
+\code{NA} when the solver does not report that quantity.
+
 For Cox fits (\code{family = "cox"}) and multi-response Gaussian fits
 (\code{family = "mgaussian"}) and their cross-validation results the table has
 the same leading columns; \code{loss} and \code{penalty} are \code{NA} (these fits store

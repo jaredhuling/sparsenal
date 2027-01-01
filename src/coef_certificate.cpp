@@ -220,7 +220,7 @@ template <typename Design>
 Rcpp::List coef_certify_gaussian_impl(const Design& A, const VectorXd& b, const VectorXd& lambda,
     Eigen::MatrixXd beta, VectorXd kkt, const CoefPenaltySpec& S, VectorXd theta, double tol,
     bool polish, const std::vector<GroupBlock>* blocks, const CoefGramData* gd = nullptr) {
-  KernelProfileSession profile;
+  [[maybe_unused]] KernelProfileSession profile;
   const int nl = lambda.size(), p = A.cols();
   if (beta.cols() != nl || kkt.size() != nl || beta.rows() != p || b.size() != A.rows())
     Rcpp::stop("coef_certify: path dimensions do not match.");
@@ -467,7 +467,7 @@ Rcpp::List coef_certify_glm_impl(const Design& A, const VectorXd& y, const Vecto
     const VectorXd& offset, int code, double fam_theta, double var_power, const VectorXd& lambda,
     Eigen::MatrixXd beta, VectorXd a0, VectorXd kkt, VectorXd dev, const CoefPenaltySpec& S0,
     VectorXd theta, double tol, bool polish, double sat_dev) {
-  KernelProfileSession profile;
+  [[maybe_unused]] KernelProfileSession profile;
   CoefRefitCache rcache;
   CoefPenaltySpec S = S0; S.rcache = &rcache;
   fglm::FamilyParams params; params.theta = fam_theta; params.var_power = var_power;

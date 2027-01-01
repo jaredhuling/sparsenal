@@ -1342,13 +1342,13 @@ class GlmActiveNewton {
       // Start: minimizer of the quadratic model.
       double cw = col.dot(keep_w), h = col.cwiseAbs2().dot(keep_w) - cw * cw / total;
       double bj = twin->prox_scalar(-g(j) / h, l / h), c = -bj * cw / total, last = std::numeric_limits<double>::infinity();
-      double pb = 0.0, pc = 0.0;
+      double pb = 0.0;
       for (int it = 0; it < 5; ++it) {
         e = eta + bj * col; e.array() += c;
         const double Ln = loss(e, m), F = Ln + f0 - Lc + pen1(bj, l);
         if (!(F < last)) break;
         const double gain = last - F;
-        last = F; pb = bj; pc = c;
+        last = F; pb = bj;
         if (F < best) { best = F; at = j; bb = bj; bc = c; bl = Ln; be = e; bm = m; }
         if (gain < 1e-3 * (f0 - F)) break;
         // Newton step in the coefficient and the intercept.

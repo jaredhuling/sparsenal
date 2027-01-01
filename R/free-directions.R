@@ -13,7 +13,8 @@
 # positive weight rows for rank, and include the intercept in the test.
 .free_design <- function(x, penalty, D, gamma, dw, pf, groups, gw, alpha,
                          intercept, weights, family, dg = NULL, full_rows = FALSE,
-                         cutoff = .Machine$double.eps^0.25, trend_ok = FALSE) {
+                         cutoff = .Machine$double.eps^0.25, trend_ok = FALSE,
+                         factor_design = TRUE) {
   n <- nrow(x); p <- ncol(x)
   raw <- penalty %in% c("genlasso", "genmcp", "groupfused", "groupfusedmcp",
                         "gentwin.a", "gentwin.b", "groupfusedtwin.a", "groupfusedtwin.b")
@@ -57,7 +58,10 @@
                                        dims = c(p, k))
   }
   ok <- if (is.null(weights)) seq_len(n) else which(weights > 0)
-  if (n * as.double(k) * p > 7.5e7) return(NULL)
+  # For an operator made of selections and pair differences, the
+  # screen in free_product.cpp bounds k by 512. The bound on n*p
+  # above also limits the size of each reconstructed design.
+  if ((!raw || trend) && n * as.double(k) * p > 7.5e7) return(NULL)
   full <- raw && full_rows && length(ok) <= k + intercept
   if (!full && length(ok) < k + intercept) return(NULL)
   if (raw && any(D %*% N != 0)) return(NULL)
@@ -177,7 +181,9 @@
   # need not be independent in a wide or rank deficient design.
   if (is.null(.free_qr(free))) return(NULL)
   # Defer the larger coefficient QR until the active groups are known.
-  fac <- if (raw) .free_qr(design)
+  # Huber projections restrict the design to the current interior
+  # rows. A factorization of the full design is then unnecessary.
+  fac <- if (raw && factor_design) .free_qr(design)
   if (raw && length(L)) C <- C - as.matrix(X[, L, drop = FALSE] %*% N[L, , drop = FALSE])
   X[, A] <- C
   if (methods::is(x, "sparseMatrix")) X <- .as_dgC_matrix(X)
@@ -621,7 +627,10 @@
     G <- matrix(0, p, nl)
     G[L, ] <- gr[seq_along(L), , drop = FALSE]
     G[m$A, ] <- .dense_crossprod(x[pos, m$A, drop = FALSE], U)
-  } else G <- as.matrix(Matrix::crossprod(x[pos, , drop = FALSE], U))
+  } else {
+    original <- if (length(pos) == nrow(x)) x else x[pos, , drop = FALSE]
+    G <- as.matrix(Matrix::crossprod(original, U))
+  }
   if (!raw) G <- (G - tcrossprod(spec$center, colSums(U))) / scale
   # Use one matrix of group norms or one vector of norms with the
   # same radius calculation. All products retain the original scaling.
@@ -661,7 +670,8 @@
   }
   if (!raw && is.null(loss)) q <- .free_qr(H)
   R <- if (is.null(loss) && !is.null(q)) qr.R(q)
-  absH <- abs(H)
+  absH <- NULL
+  limit <- 8 * .Machine$double.eps * nrow(H)
   previous <- NULL
   witness <- NULL
   # If the active derivatives are incompatible with duplicate columns,
@@ -844,9 +854,13 @@
       fy <- sum(w * h)
     }
     rem <- as.numeric(crossprod(H, dual)) - goal
-    rscale <- as.numeric(crossprod(absH, abs(dual))) + abs(goal)
-    if (any(!is.finite(rem)) || any(abs(rem) > 8 * .Machine$double.eps * nrow(H) *
-          pmax(1, rscale))) next
+    if (any(!is.finite(rem))) next
+    # The bound below is at least limit for every coordinate.
+    if (any(abs(rem) > limit)) {
+      if (is.null(absH)) absH <- abs(H)
+      rscale <- as.numeric(crossprod(absH, abs(dual))) + abs(goal)
+      if (any(abs(rem) > limit * pmax(1, rscale))) next
+    }
     # Include the measured equality error in the gap. Evaluate
     # the pairing at the original predictor to include the rounding
     # incurred when returning from the free coordinates.

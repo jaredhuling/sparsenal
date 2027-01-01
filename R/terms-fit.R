@@ -97,6 +97,7 @@
     gap <- gap + W[!seen][1L] * sum(!seen) * diff(range(m))^2 / (1 + sum(W * m^2) / 2)
     if (length(gap) != length(kkt) || !all(is.finite(kkt) & kkt <= tol & is.finite(gap) & gap <= tol))
       return(NULL)
+    if (length(op$empty)) beta <- .terms_extend(beta, op)$beta
     # The interpolation gives a candidate. Verify it with the same weighted
     # design, response and penalty as the regression on the original rows.
     sw <- sqrt(w %||% 1)
@@ -228,9 +229,16 @@
   size2 <- if (is.null(idx)) colSums((w %||% 1) * X^2) else
     colSums(idx$W * X[idx$first, , drop = FALSE]^2)
   op$size <- sqrt(size2)
+  if (is.null(moments) && (any(size2 == 0) ||
+      (is.null(idx) && any(vapply(op$terms, function(t) isTRUE(t$type == "fuse") &&
+        t$order == 1L && !isFALSE(t$reference) && !identical(t$neighbors, "adjacent"), TRUE)))))
+    op$empty <- .terms_empty_runs(op, x, w)
+  op$mcp <- mcp
+  if (length(op$empty)) op <- .terms_tie_noise(op)
   if (!any(op$size > 0)) stop("all columns of x are constant", call. = FALSE)
   if (smooth) op$levels <- .terms_levels(op, x, w, mcp, glm, idx)
-  op$inner <- if (is.null(op$levels)) .terms_basis(X, op$D, op$id, op$w, w, mcp, op$indicators, n) else
+  D <- if (is.null(op$levels) && length(op$empty)) .terms_contract(op) else op$D
+  op$inner <- if (is.null(op$levels)) .terms_basis(X, D, op$id, op$w, w, mcp, op$indicators, n) else
     list(X = NULL, D = .as_dgC_matrix(op$D, allow_empty_rows = TRUE), w = op$w, T = NULL)
   op$indicators <- NULL
   X <- op$inner$X %||% X
@@ -396,6 +404,11 @@
   # Preserve the coefficients used for the loss and certificate. A small
   # contribution relative to another term may still exceed its own penalty.
   beta <- beta / op$k
+  if (length(op$empty)) {
+    extension <- .terms_extend(beta, op)
+    beta <- extension$beta
+    fit$empty_levels <- extension$runs
+  }
   if (anyDuplicated(op$from)) fit$latent <- beta                 # one row for each column of the repeated design
   if (!identical(op$from, seq_along(op$center)))
     beta <- as.matrix(Matrix::sparseMatrix(i = op$from, j = seq_along(op$from), x = 1,
@@ -405,7 +418,10 @@
   fit$beta <- beta
   fit$df <- as.integer(colSums(abs(beta) > 1e-8))
   if (!is.null(fit$a0)) fit$a0 <- fit$a0 - as.numeric(crossprod(beta, op$center))
+  if (length(op$empty) && !is.null(op$mapping) && !is.null(fit$a0))
+    fit$a0 <- fit$a0 + extension$shift
   fit$terms <- op$terms
+  if (!cox) fit$diagnostics$empty_runs <- .terms_empty_count(fit)
   fit$term_penalty <- op[c("D", "id", "w", "from", "blocks", "rest", "copies", "scale")]
   fit
 }

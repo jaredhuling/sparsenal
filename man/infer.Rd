@@ -146,6 +146,11 @@ Wald test for each \code{fuse()} term, of the hypothesis that all its levels hav
 the same coefficient, and for each selected group with several columns, of the
 hypothesis that its coefficients are zero.
 
+For a chain of first differences the prediction rule for empty
+levels supplies no additional observations. The refit omits these
+levels and uses an observed reference set if the original reference
+level was empty.
+
 The Gaussian, binomial (logit) and Poisson (log) models are supported,
 without observation weights. For the Gaussian model the copies are
 independent when \code{sigma} is the noise level. By default it is estimated by

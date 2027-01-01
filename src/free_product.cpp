@@ -3,7 +3,7 @@
 // SIAM J. Sci. Comput. 26, 1955-1988, Algorithms 3.1, 3.5 and 5.3.
 // Each dot product includes its optional intercept before final rounding.
 // [[Rcpp::depends(RcppEigen)]]
-#include <Rcpp.h>
+#include "sparsenal_types.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -105,7 +105,10 @@ Rcpp::IntegerVector free_screen(SEXP x, SEXP D, Rcpp::IntegerVector free_cols,
       group[j] = group[a];
     }
   }
-  if (k < 1 || k > 128 || (Rf_isNull(D) && k + intercept > n)) return skip;
+  // A design with disjoint pairs can have many free group means.
+  // Bound the screening work here. R also bounds the full rank check.
+  if (k < 1 || k > (Rf_isNull(D) ? 128 : 512) ||
+      (Rf_isNull(D) && k + intercept > n)) return skip;
   // Dense and sparse designs use the same deterministic subsample.
   const bool weighted = !Rf_isNull(weights);
   NumericVector w;
@@ -147,32 +150,45 @@ Rcpp::IntegerVector free_screen(SEXP x, SEXP D, Rcpp::IntegerVector free_cols,
         }
       }
     }
-    // Modified Gram-Schmidt suffices for this screen. The full check
-    // uses a pivoted QR of all positive weight observations.
-    // Work with squared lengths. Allow a factor of ten in length
-    // for subsampling, capped to keep the screen selective when
-    // preconditioning is requested at larger ratios.
+    // The sample only decides whether to do a pivoted QR on the
+    // positive weight rows. Use a tenfold margin for subsampling.
     const double limit = std::min(0.5, 10.0 * ratio);
     const double cutoff = limit * limit;
     double hi = m, lo = R_PosInf;
-    for (int j = 0; j < k; ++j) {
-      double* a = v.data() + m * j;
-      double mean = 0, norm2 = 0;
-      for (int r = 0; r < m; ++r) { mean += a[r]; norm2 += a[r] * a[r]; }
-      hi = std::max(hi, norm2);
-      if (intercept) for (int r = 0; r < m; ++r) a[r] -= mean / m;
-      for (int l = 0; l < j; ++l) {
-        const double* q = v.data() + m * l;
-        double dot = 0;
-        for (int r = 0; r < m; ++r) dot += q[r] * a[r];
-        for (int r = 0; r < m; ++r) a[r] -= dot * q[r];
+    if (k > 128) {
+      // For a full rank matrix, the diagonal of the Cholesky
+      // factor of X'X gives the successive residual lengths in
+      // Gram-Schmidt. On larger blocks use matrix products to
+      // compute them. A failed factorization requests the full QR.
+      Eigen::Map<Eigen::MatrixXd> V(v.data(), m, k);
+      hi = std::max(hi, V.colwise().squaredNorm().maxCoeff());
+      if (intercept) V.rowwise() -= V.colwise().mean().eval();
+      Eigen::MatrixXd G = Eigen::MatrixXd::Zero(k, k);
+      sparsenal::add_gram(G, V.transpose());
+      Eigen::LLT<Eigen::MatrixXd> factor(G);
+      if (factor.info() == Eigen::Success && std::isfinite(hi))
+        lo = factor.matrixLLT().diagonal().array().square().minCoeff();
+      else lo = 0;
+    } else {
+      for (int j = 0; j < k; ++j) {
+        double* a = v.data() + m * j;
+        double mean = 0, norm2 = 0;
+        for (int r = 0; r < m; ++r) { mean += a[r]; norm2 += a[r] * a[r]; }
+        hi = std::max(hi, norm2);
+        if (intercept) for (int r = 0; r < m; ++r) a[r] -= mean / m;
+        for (int l = 0; l < j; ++l) {
+          const double* q = v.data() + m * l;
+          double dot = 0;
+          for (int r = 0; r < m; ++r) dot += q[r] * a[r];
+          for (int r = 0; r < m; ++r) a[r] -= dot * q[r];
+        }
+        norm2 = 0;
+        for (int r = 0; r < m; ++r) norm2 += a[r] * a[r];
+        lo = std::min(lo, norm2);
+        if (!(lo > cutoff * hi)) { lo = 0; break; }
+        double scale = 1.0 / std::sqrt(norm2);
+        for (int r = 0; r < m; ++r) a[r] *= scale;
       }
-      norm2 = 0;
-      for (int r = 0; r < m; ++r) norm2 += a[r] * a[r];
-      lo = std::min(lo, norm2);
-      if (!(lo > cutoff * hi)) { lo = 0; break; }
-      double scale = 1.0 / std::sqrt(norm2);
-      for (int r = 0; r < m; ++r) a[r] *= scale;
     }
     if (lo > cutoff * hi) return skip;
   }

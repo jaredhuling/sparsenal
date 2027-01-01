@@ -370,6 +370,7 @@
     stopping_reason = reason, solver_termination_reason = rep(NA_character_, nl),
     legacy_passes = as.integer(fit$npasses), stringsAsFactors = FALSE)
   if (is_cox) {
+    if (length(fit$terms)) out$empty_runs <- .terms_empty_count(fit)
     out$curvature_refreshes <- as.integer(fit$refresh)
     for (k in intersect(c("diagonal_steps", "general_solves"), names(fit$diagnostics)))
       out[[k]] <- as.integer(fit$diagnostics[[k]])
@@ -410,6 +411,13 @@
 #' so one exact majorize-minimize step lowers the model by at most this
 #' amount. This does not bound how much the objective itself can fall, and
 #' the point need not be a local minimum.
+#'
+#' For a model with structured terms, `empty_runs` counts the runs of
+#' empty levels with distinct fitted endpoints where the prediction
+#' rule in [penalty_terms] applies. With `folds = TRUE` each fold has
+#' its own count, based on its training rows. Different solvers can report
+#' different quantities across folds. An entry is
+#' `NA` when the solver does not report that quantity.
 #'
 #' For Cox fits (`family = "cox"`) and multi-response Gaussian fits
 #' (`family = "mgaussian"`) and their cross-validation results the table has
@@ -493,7 +501,16 @@ sparsenal_diagnostics <- function(object,folds=FALSE) {
       d$eligible <- object$eligible
       cbind(sample=paste0("fold-",k),d,stringsAsFactors=FALSE)
     })
-    out <- do.call(rbind,c(list(out),pieces))
+    # A reduced problem can use a different solver in each fold.
+    # A counter that the solver does not report is unknown.
+    pieces <- c(list(out), pieces)
+    fields <- unique(unlist(lapply(pieces, names), use.names = FALSE))
+    pieces <- lapply(pieces, function(d) {
+      missing <- setdiff(fields, names(d))
+      if (length(missing)) d[missing] <- NA
+      d[fields]
+    })
+    out <- do.call(rbind, pieces)
   }
   rownames(out) <- NULL
   out

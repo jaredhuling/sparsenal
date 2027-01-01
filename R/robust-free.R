@@ -3,14 +3,61 @@
 .robust_free_map <- function(x, D, spec, intercept, weights) {
   dw <- if (!is.null(spec$id) && any(spec$group.weights == 0))
     as.numeric(spec$group.weights[spec$id])
-  .free_design(x, "genlasso", D, 0, dw, NULL, NULL, NULL, 0, intercept, weights, NULL)
+  m <- .free_design(x, "genlasso", D, 0, dw, NULL, NULL, NULL, 0,
+                    intercept, weights, NULL, factor_design = FALSE)
+  if (!is.null(m)) {
+    m$scale <- .robust_column_scale(x, weights %||% rep(1, nrow(x)))
+    # One cache per training design. Neither residuals nor scores are
+    # shared across points or folds.
+    if (ncol(m$design) >= 32L && nrow(m$design) >= ncol(m$design) &&
+        !identical(Sys.getenv("SSNAL_HUBER_PROJECTION"), "0"))
+      m$projection <- new.env(parent = emptyenv())
+  }
+  m
 }
+
+# Let I contain the residuals strictly inside the Huber threshold.
+# Keeping the other scores fixed, solve H[I, ]' d = e for the correction
+# of minimum Euclidean norm. The Gram calculation proposes the correction
+# only. The score equation, box constraints and gap are checked on the
+# original rows. Fall back to pivoted QR if the calculation is unstable.
+.robust_free_step <- function(H, inside, error, cache) {
+  p <- ncol(H)
+  if (is.null(cache) || p < 32L || sum(inside) < p) return(NULL)
+  gram <- function(i) .robust_weighted_gram_cpp(H, i, rep(1, length(i)))
+  outside <- which(!inside)
+  R <- if (!length(outside)) cache$factor
+  if (is.null(R)) {
+    if (2L * length(outside) >= nrow(H)) {
+      A <- gram(which(inside))
+    } else {
+      if (is.null(cache$gram)) cache$gram <- gram(seq_len(nrow(H)))
+      A <- cache$gram
+      if (length(outside)) {
+        A <- A - gram(outside)
+        # Large clipped rows can dominate a column. Avoid cancellation
+        # by forming the product directly on the interior rows.
+        if (!isTRUE(all(diag(A) > 1e-6 * diag(cache$gram)))) A <- gram(which(inside))
+      }
+    }
+    if (!all(is.finite(A))) return(NULL)
+    R <- .robust_chol_upper_cpp(A)
+    if (is.null(R) || !isTRUE(rcond(R, triangular = TRUE) > 1e-5)) return(NULL)
+    if (!length(outside)) cache$factor <- R
+  }
+  u <- backsolve(R, backsolve(R, error, transpose = TRUE))
+  d <- as.numeric(.dense_mult(H, u))
+  d[outside] <- 0
+  if (any(!is.finite(d))) return(NULL)
+  d
+}
+
 
 .robust_recover <- function(f, m, x, y, spec, penalty, lambda, delta, weights,
                             intercept, gamma, tau, tol) {
   if (is.null(m) || inherits(f, "error") || is.null(f$beta)) return(f)
   rec <- .free_back(m, matrix(f$beta, ncol = 1L), as.numeric(f$intercept))
-  cs <- .robust_column_scale(x, weights)
+  cs <- m$scale %||% .robust_column_scale(x, weights)
   # A correction can restore first order accuracy at a small cost in
   # the objective. Keep the first point unless the second passes the
   # entire audit and the change in objective is negligible.
@@ -98,13 +145,22 @@
   }
   w <- weights[pos]; rp <- r[pos]
   U <- -w * pmax(-delta, pmin(delta, rp))
+  fast <- FALSE
+  allow <- !is.null(m$projection)
   model <- list(score = matrix(U, ncol = 1L), radius = rad, scale = cs,
     step = function(j, H, error) {
       # A clipped row is on a face of the dual box. The interior rows
       # alone often span the constraints. Keep the clipped rows fixed.
       inside <- abs(rp) < delta
       if (sum(inside) < ncol(H)) return(NULL)
-      q <- if (all(inside) && !is.null(m$fac)) m$fac else qr(H[inside, , drop = FALSE], LAPACK = TRUE)
+      if (allow) {
+        d <- .robust_free_step(H, inside, error, m$projection)
+        if (!is.null(d) && isTRUE(all(abs(U + d) <= w * delta))) {
+          fast <<- TRUE
+          return(list(delta = d, fy = sum(d^2 / w) / 2))
+        }
+      }
+      q <- qr(H[inside, , drop = FALSE], LAPACK = TRUE)
       d <- abs(diag(q$qr))
       if (min(d) <= 1e-10 * max(d)) return(NULL)
       change <- numeric(length(w))
@@ -117,7 +173,14 @@
   tmp <- list(beta = rec$beta, lambda = lambda, D = D, d.groups = id - 1L,
     group.weights = gw, fit_spec = list(family = list(family = "huber"),
     penalty = "huber", resolved = list(offset = numeric(length(y)), observation_weights = weights)))
-  check <- .free_check(m, tmp, x, y, matrix(pred, ncol = 1L), list(objective = obj), model, matrix(v))
+  verify <- function() .free_check(m, tmp, x, y, matrix(pred, ncol = 1L),
+                                    list(objective = obj), model, matrix(v))
+  check <- verify()
+  if (fast && !isTRUE(!is.null(check) && check$kkt <= tol && check$gap <= tol &&
+                      check$equality <= tol)) {
+    allow <- fast <- FALSE
+    check <- verify()
+  }
   good <- !is.null(check) && is.finite(check$gap) && is.finite(check$kkt)
   ok <- FALSE
   if (good) {
@@ -142,11 +205,12 @@
       relative_dual_gap = gap / (1 + abs(obj)), dual_value = obj - gap,
       dual_equality_residual = check$equality, dual_box_residual = 0, dual_scale = 1,
       projection_converged = TRUE, projection_iterations = 1L,
-      projection_residual = check$equality, projection_reason = "free_direction_qr",
+      projection_residual = check$equality,
+      projection_reason = if (fast) "free_direction_gram" else "free_direction_qr",
       penalty_dual = z, numerical_penalty_dual = z, numerical_dual_score = -check$dual,
       score = weights * pmax(-delta, pmin(delta, r)),
       penalty_dual_source = "stationarity in the original penalty coordinates",
-      audit_storage_contract = "dense QR on a bounded design")
+      audit_storage_contract = if (fast) "dense Gram on a bounded design" else "dense QR on a bounded design")
     f$audit <- prior %||% list()
     f$audit[names(checked)] <- checked
   } else {

@@ -74,7 +74,19 @@
         }
         d1 <- z; if (d$kind == "slopes") d1 <- z[z$predictor == unique(z$predictor)[j], , drop = FALSE]
         sets <- split(match(d1[[if ("level" %in% base::names(z)) "level" else "column"]], levels), d1$set)
+        # The prediction convention adds no independent information.
+        # Exclude empty levels from labels and from the unpenalized
+        # refit. If the reference is absent use the first observed set.
+        if (length(fit$empty_levels)) {
+          for (r in fit$empty_levels) if (r$term == t) {
+            mid <- r$columns[, -c(1L, ncol(r$columns)), drop = FALSE]
+            omit <- match(as.integer(mid), c(if (ref) 0L, k$all[j, ]), nomatch = 0L)
+            sets <- lapply(sets, setdiff, omit)
+          }
+          sets <- sets[lengths(sets) > 0L]
+        }
         first <- if (ref) which(vapply(sets, function(s) 1L %in% s, NA)) else 0L
+        if (ref && !length(first)) first <- 1L
         text <- vapply(sets, function(s) paste(levels[s], collapse = ", "), "")
         keep <- setdiff(seq_along(sets), first)
         cols <- vapply(keep, function(s) add(Reduce(`+`, lapply(sets[[s]], at)), sprintf("%s: %s", name, text[s])), 0L)

@@ -69,6 +69,14 @@
 #' follows from the penalty. Names that are not levels of the factor are left
 #' out. Messages list both cases. [droplevels()] removes unused levels.
 #'
+#' Suppose the only predictor in a Gaussian model is day of the week.
+#' With first differences from Monday to Tuesday and Tuesday to Wednesday
+#' and equal edge costs, the fitted means on Monday and Wednesday are 1
+#' and 3. If the training fold has no observations on Tuesday, the lasso
+#' assigns Tuesday the midpoint, 2. MCP assigns it the preceding value,
+#' 1. In a generalized linear model this rule applies on the link scale.
+#' See [penalty_terms] for the conditions and the rule for longer runs.
+#'
 #' In `hierarchy()`, columns are centered before their products are formed, so
 #' that a main effect refers to the average value of the other variables.
 #'
@@ -590,6 +598,7 @@ NULL
       }, 0L)
       term <- fuse(cols, if (smooth) "adjacent" else matrix(match(L$E, rows), ncol = 2L), reference = labels[first],
                    order = t$order, weights = L$weights, multiplier = t$multiplier, direction = t$direction)
+      if (first != 1L && !smooth) term$level_order <- rows
       if (smooth && is.numeric(v$value)) term$positions <- sort(unique(v$value))
       list(term = term, info = list(columns = cols, variable = a$variable, levels = labels, reference = labels[first], rule = L$rule,
                                     n = tabulate(v$code, length(v$levels))[L$keep], positions = if (is.numeric(v$value)) sort(unique(v$value))))
@@ -643,12 +652,16 @@ NULL
     extra$offset <- (extra$offset %||% 0) + total
   }
   keep <- lapply(variables, `[`, c("text", "expr", "levels", "uses"))
-  # Levels that predictions accept: those with observations or a column.
+  # A retained reference level has no column but is valid in predictions.
   used <- unlist(columns, FALSE, FALSE)
   used <- used[vapply(used, function(f) is.list(f) && f$type == "level", NA)]
   used <- split(vapply(used, function(f) as.integer(f$at), 0L), vapply(used, function(f) f$variable, 0L))
   for (k in seq_along(keep)) if (!is.null(keep[[k]]$levels))
     keep[[k]]$known <- variables[[k]]$known | seq_along(keep[[k]]$levels) %in% used[[as.character(k)]]
+  for (b in built) if (!is.null(b$info$reference)) {
+    k <- b$info$variable
+    keep[[k]]$known[match(b$info$reference, keep[[k]]$levels)] <- TRUE
+  }
   list(x = x, y = y, terms = lapply(built, `[[`, "term"), extra = extra, rows = if (all(ok)) NULL else which(ok),
        design = list(formula = formula, env = env, variables = keep, columns = columns, offsets = offsets, plain = plain,
                      info = lapply(built, `[[`, "info")))

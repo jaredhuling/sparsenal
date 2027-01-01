@@ -47,14 +47,31 @@
 #' `lambda`. A comparison of the cross-validation errors with and without the
 #' direction, on the same folds, can show this.
 #'
-#' An absent level in a training fold can have more than one fitted
-#' slope. For example, suppose that only the two adjacent differences
-#' penalize its slope and that both differences have equal weight.
-#' With the lasso, any slope between the two neighboring slopes has
-#' the same penalty. These slopes give identical fitted values in
-#' the training sample and can give different predictions in the
-#' validation sample. To assess prediction within observed levels,
-#' assign observations to folds within each level when possible.
+#' A training fold can omit a level. Suppose the slopes on either side
+#' of that level are 1 and 3 and only the two adjacent differences
+#' penalize the missing slope. With equal weights, each value between
+#' 1 and 3 gives the same lasso penalty and the same training loss.
+#' The prediction at that level uses 2. Under MCP, a single change
+#' from 1 to 3 minimizes the penalty given these endpoints. The fit
+#' uses the earlier slope, 1, at the missing level.
+#'
+#' This convention applies to consecutive empty levels between two
+#' observed levels on a chain of first differences. The lasso divides
+#' the total change equally among the intervening edges. MCP puts the
+#' change on the last edge. For a chain specified by pairs, traversal
+#' starts at the endpoint listed first among the levels of the term.
+#' The same rule applies to vectors of slopes with `joint = TRUE`.
+#' A column is empty if it is zero on all training rows of positive
+#' weight. All columns of a joint slope must be empty. The rule requires
+#' equal positive edge weights, equal MCP scales and no other penalty
+#' or constraint on the missing coefficients. An empty reference level
+#' also requires that a common shift of the other levels be unpenalized.
+#'
+#' The fit records these runs in `empty_levels`, with the term number,
+#' the original column numbers in chain order (including both endpoints,
+#' with 0 for a reference), the rule and the path indices where the
+#' endpoints differ. For prediction within observed levels, assign
+#' observations to folds within each level when possible.
 #'
 #' With the MCP, a block of term `t` has the concavity `c_t / gamma` in the units
 #' above, where `c_t` is 1 for `lasso()`, `group()` and `hierarchy()`, as for
@@ -346,6 +363,7 @@ print.sparsenal_term <- function(x, ...) {
     id <- if (term$joint) rep(seq_len(r), q) else seq_len(r * q)
     return(list(i = i, j = j, v = rep(M@x, q), id = id, w = rep(if (term$joint) sqrt(q) else 1, max(id)),
                 cols = sort(unique(as.integer(all))), scaled = FALSE, M = methods::as(M, "CsparseMatrix"),
+                edges = if (term$order == 1L) E,
                 all = all, chain = chain, joint = term$joint, smooth = term$order > 1L, dir = rep(direction != "none", max(id))))
   }
   sets <- if (term$type == "lasso") as.list(set(term$columns)) else lapply(term$columns, set)

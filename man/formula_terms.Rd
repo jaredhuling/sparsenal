@@ -78,6 +78,16 @@ kept when it is connected to levels with observations, and its coefficient
 follows from the penalty. Names that are not levels of the factor are left
 out. Messages list both cases. \code{\link[=droplevels]{droplevels()}} removes unused levels.
 
+Suppose the only predictor in a Gaussian model is day of the week.
+With first differences from Monday to Tuesday and Tuesday to Wednesday
+and equal edge costs, the fitted means on Monday and Wednesday are 1
+and 3. If the training fold has no observations on Tuesday, the lasso
+assigns Tuesday the midpoint, 2. MCP assigns it the preceding value,
+\enumerate{
+\item In a generalized linear model this rule applies on the link scale.
+See \link{penalty_terms} for the conditions and the rule for longer runs.
+}
+
 In \code{hierarchy()}, columns are centered before their products are formed, so
 that a main effect refers to the average value of the other variables.
 

@@ -59,73 +59,48 @@ test_that("TWIN Gaussian path: KKT-clean, sparse-to-dense, lambda_max gives the 
   }
 })
 
-# ---------------------------------------------------------------------------
-# Matched-objective gate vs the reference `twin` package (Gaussian).
-#
-# CALIBRATED CONVENTION (verified EMPIRICALLY by a stationarity check, not
-# assumed).  `twin` fits with standardize = TRUE, intercept = TRUE (flag 3 in
-# its DataStd.h): it standardizes X to POPULATION-sd columns AND scales y by
-# scaleY = sd_n(y - mean y).  Its internal lambda is ilambda = lambda * n /
-# scaleY, and its penalty acts on the FULLY standardized coefficient
-# b_std_j = beta_j * sd_j / scaleY (both X and y standardized).  Recovering to
-# the original scale, the objective `twin` actually minimizes is (up to a
-# positive constant that does not move the argmin)
-#
-#     objB(a0, beta) = (1/2n) RSS + (lambda * scaleY) *
-#                       sum_j rho( |beta_j| * sd_j / scaleY ) .
-#
-# Stationarity evidence (twin.a, seed 123, correlated non-unit-variance design,
-# mid lambda k = 20, gradient by central differences at twin's OWN solution):
-#   * raw y (scaleY = 6.29):  max|grad_active| under objB = 2.8e-9 (STATIONARY);
-#     under objA (= (1/2n)RSS + lambda * sum rho(|beta_j| sd_j), i.e. the naive
-#     "penalize beta*sd, identity lambda") = 1.4e-1 (NOT stationary).  So the
-#     scaleY factor in BOTH the weight and the penalty argument is real.
-#   * y scaled to unit population sd (scaleY = 1): objA and objB coincide and
-#     both give max|grad_active| = 4.3e-10 (STATIONARY).
-#
-# sparsenal's TWIN engine standardizes X to population sd but only CENTERS y, so
-# it minimizes  (1/2n) RSS + lambda_ss * sum_j rho(|beta_j| * sd_j)  = objA.  It
-# CANNOT represent objB's sd_j/scaleY penalty argument through lambda alone
-# (rho is non-homogeneous).  The lambda BRIDGE that makes both solvers minimize
-# the IDENTICAL objective is therefore to remove scaleY entirely: rescale y to
-# unit population sd (scaleY = 1) before fitting BOTH.  Then objB = objA and the
-# lambda map is the IDENTITY (lambda_ss = tw$lambda[k]).  Verified: sparsenal at
-# lambda = tw$lambda[k] reaches objA gaps of ~1e-16 (twin.a/twin.b, machine
-# precision) vs twin.
-# ---------------------------------------------------------------------------
-test_that("TWIN Gaussian reaches an objective no worse than the twin package (matched objective, general design)", {
-  skip_if_not_installed("twin")
-  skip_on_cran() # external nonconvex oracle; prox/Jacobian/KKT gates run above
-  set.seed(123); n <- 200; p <- 60; s <- 5; tau <- 0.15
-  Z <- matrix(rnorm(n * p), n, p); common <- rnorm(n)
+test_that("Gaussian TWIN reaches the reference objective at a common response scale", {
+  # The reference program standardizes y and sparsenal centers it. With a
+  # response of unit population standard deviation, the two programs apply
+  # the same penalty to abs(beta[j]) * sdj[j] at the same value of lambda.
+  # Keep the original comparison seed and specify the random number generators.
+  withr::local_preserve_seed()
+  set.seed(123L, kind = "Mersenne-Twister", normal.kind = "Inversion",
+           sample.kind = "Rejection")
+  n <- 200L
+  p <- 60L
+  s <- 5L
+  tau <- 0.15
+  Z <- matrix(rnorm(n * p), n, p)
+  common <- rnorm(n)
   X <- (Z + 0.7 * common) %*% diag(runif(p, 0.2, 3))
-  act <- sort(sample(p, s)); bt <- numeric(p); bt[act] <- runif(s, .5, 2) * sample(c(-1, 1), s, TRUE)
+  act <- sort(sample(p, s))
+  bt <- numeric(p)
+  bt[act] <- runif(s, .5, 2) * sample(c(-1, 1), s, TRUE)
   y <- as.numeric(X %*% bt + rnorm(n, sd = 0.5))
-  # Lambda bridge: rescale y to unit population sd so scaleY = 1 and the two
-  # solvers minimize the IDENTICAL objA objective (see header block).
   y <- (y - mean(y)) / sqrt(sum((y - mean(y))^2) / n)
-  sdj <- sqrt(colSums(scale(X, center = TRUE, scale = FALSE)^2) / n)  # population col sd
-  rho <- local({ m <- 4 * tau / 3; d <- 32 * tau / 27
-    function(b) if (b == 0) 0 else if (b <= m) 1 - ((b - tau)/tau)^2 else d / b })
+  sdj <- sqrt(colSums(scale(X, center = TRUE, scale = FALSE)^2) / n)
 
-  tw <- twin::twin(X, y, penalty = "twin.a", tau = tau, family = "gaussian",
-                   nlambda = 40, tol = 1e-10, maxit = 100000L)   # CONVERGED reference
-  k <- 20; lam <- tw$lambda[k]
-  # twin CONVERGED (did NOT early-exit): full lambda grid returned, no early
-  # break at/ before column k, no NA/divergence, and niter well under the cap.
-  expect_gte(length(tw$lambda), 40)
-  expect_gte(tw$last, k)
-  expect_false(anyNA(as.matrix(tw$beta)))
-  expect_lt(max(tw$niter), 100000L)
-
-  # obj = objA (== objB at scaleY = 1): (1/2n) RSS + lam * sum rho(|beta_j| sd_j)
-  obj <- function(a0, beta) {
+  # Column 20 of the Gaussian path from twin 0.0.1, function twin(),
+  # penalty = "twin.a", tau = 0.15, nlambda = 40, tol = 1e-10, maxit = 100000.
+  # All 40 fits completed. Storing the result keeps this check reproducible
+  # on machines where the reference program is unavailable.
+  lam <- 0.0024340391248713726
+  a_ref <- 0.010664429990826962
+  b_ref <- numeric(p)
+  b_ref[c(9, 23, 25, 26, 32)] <- c(
+    0.15589363985924246, 0.16393828460264365, 0.18415164747890594,
+    0.31581663135131532, 0.06134477993136353
+  )
+  objective <- function(a0, beta) {
     r <- y - a0 - X %*% beta
-    as.numeric(0.5 / n * sum(r^2) + lam * sum(vapply(abs(beta) * sdj, rho, numeric(1))))
+    sum(r^2) / (2 * n) + lam * sum(vapply(abs(beta) * sdj, rho_a(tau), numeric(1)))
   }
+  ref <- objective(a_ref, b_ref)
+  expect_equal(ref, 0.011118087978213816, tolerance = 1e-8)
   fit <- sparsenal(X, y, penalty = "twin.a", tau = tau, lambda = lam, tol = 1e-8)
-  o_tw <- obj(tw$beta[1, k], as.numeric(tw$beta[-1, k]))
-  o_ss <- obj(fit$a0, as.numeric(fit$beta))
-  expect_lte(o_ss, o_tw + 1e-6)                 # NEVER compare coefficients (non-convex)
-  expect_lt(max(fit$kkt), 1e-6); expect_false(anyNA(fit$kkt))
+  # Distinct stationary points can give different values of the objective.
+  expect_lte(objective(fit$a0, as.numeric(fit$beta)), ref + 1e-6)
+  expect_true(all(fit$certified))
+  expect_lt(max(fit$kkt), 1e-6)
 })
