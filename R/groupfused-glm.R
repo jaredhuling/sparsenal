@@ -64,9 +64,9 @@
   reused <- integer(nl)
   # Overlapping groups of coefficients: the compiled solver for the whole path.
   col <- .selection_columns(D)
-  overlap_path <- function(grid)
+  overlap_path <- function(grid, target = tol)
     overlap_glm_path_cpp(x, as.double(y), as.double(weights), as.double(offset), bin, seq_len(ncol(x)) - 1L,
-                         col - 1L, .selection_entries(D), id - 1L, as.double(w), grid, base$a, tol)
+                         col - 1L, .selection_entries(D), id - 1L, as.double(w), grid, base$a, target)
   whole <- if (!is.null(col) && max_outer == 500L && max_inner == 500L)
     overlap_path(lambda)
   else if (max_outer == 500L && max_inner == 500L && max_irls == 30L && ncol(x) <= 3000L &&
@@ -188,8 +188,10 @@
 
 # The overlap Newton path stops on the score and the block subgradient
 # equations. With ill-conditioned trend bases this can leave a large gap.
-# Retry each failed warm start once from the constrained intercept. The
-# other points, including any IRLS continuation, keep their original fits.
+# A cold start can reach the same stopping condition. If the gap still
+# fails, tighten the internal solve as for Gaussian group fusion. A first
+# or single point already started cold. Keep the original tolerance for
+# both certificate checks and leave the IRLS continuation alone.
 .groupfused_glm_result <- function(res, gap, lambda, tol, done, restart, overlap,
                                    x, y, D, spec, weights, offset, grp,
                                    trace = NULL, partitions = integer(length(lambda)),
@@ -198,13 +200,12 @@
   if (is.null(trace))
     trace <- data.frame(point = seq_len(nl), algorithms = "active-newton", glm_outer = res$steps,
                         groupfused_reused = 0L, groupfused_reduced = 0L)
-  if (overlap && length(done) > 1L) {
-    bad <- done[-1L]
-    bad <- bad[!is.finite(gap[bad]) | gap[bad] > tol]
-    for (j in bad) {
-      cold <- tryCatch(restart(lambda[j]), error = function(e) NULL)
+  if (overlap && length(done)) {
+    bad <- done[!is.finite(gap[done]) | gap[done] > tol]
+    for (j in bad) for (target in c(if (j > 1L) tol, tol / 100)) {
+      cold <- tryCatch(restart(lambda[j], target), error = function(e) NULL)
       trace$algorithms[j] <- "active-newton+retry"
-      if (!length(cold) || cold$solved != 1L) next
+      if (!isTRUE(cold$solved == 1L)) next
       res$steps[j] <- res$steps[j] + cold$steps
       trace$glm_outer[j] <- res$steps[j]
       old <- res$objective[j]
@@ -221,6 +222,7 @@
       res$objective[j] <- cold$objective
       res$kkt[j] <- cold$kkt
       gap[j] <- g
+      break
     }
   }
   ok <- is.finite(res$kkt) & res$kkt <= tol

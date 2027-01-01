@@ -8,7 +8,8 @@
 // sqrt(n)). Block g with the others fixed is
 //   min_u 1/2 u'H u - c'u + mu ||u||,  H = A_g'A_g,  c = A_g'r + H beta_g,
 // mu = lambda w_g, r = b - A beta. Its solution is u = 0 when ||c|| <= mu.
-// Otherwise u = (H + s I)^{-1} c for the unique s > 0 with s ||u|| = mu
+// For mu = 0 solve H u = c in range(H), taking the minimum norm solution.
+// For 0 < mu < ||c||, u = (H + s I)^{-1} c for the unique s > 0 with s ||u|| = mu
 // (stationarity H u - c + mu u / ||u|| = 0 with s = mu / ||u||). With
 // H = Q diag(e) Q' and ct = Q'c,
 //   h(s) = sum_i (s ct_i / (e_i + s))^2 - mu^2
@@ -63,7 +64,16 @@ inline VectorXd group_block_solve(const GroupBlock& g, const VectorXd& c, double
   const double cn = c.norm();
   if (!(cn > mu)) return VectorXd::Zero(g.size);
   if (g.scaled_identity) return ((1.0 - mu / cn) / g.kappa) * c;
-  const VectorXd ct = g.Q.transpose() * c;
+  VectorXd ct = g.Q.transpose() * c;
+  if (mu == 0.0) {
+    // A free block is a least squares problem. The positive penalty
+    // equation has no positive root here. For dependent columns, dividing
+    // a rounding residual in null(H) by a tiny shift can overflow.
+    const double cutoff = std::numeric_limits<double>::epsilon() * g.size * g.e.maxCoeff();
+    for (int i = 0; i < g.size; ++i)
+      ct(i) = g.e(i) > cutoff ? ct(i) / g.e(i) : 0.0;
+    return g.Q * ct;
+  }
   auto h = [&](double s, double* dh) {
     double v = 0.0, d = 0.0;
     for (int i = 0; i < g.size; ++i) {

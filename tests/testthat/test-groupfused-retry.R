@@ -18,17 +18,20 @@ test_that("a failed warm start can be replaced only by a certified cold fit", {
   partial$beta[, 2] <- 0
   partial$dual[, 2] <- 0
   partial$objective[2] <- alt$objective + 1
-  calls <- numeric()
-  check <- function(candidate, gap = c(good$gap[1], Inf, good$gap[3]), last = 3L) {
-    restart <- function(lam) {
+  calls <- targets <- numeric()
+  check <- function(candidate, gap = c(good$gap[1], Inf, good$gap[3]), last = 3L,
+                    tighter = candidate) {
+    restart <- function(lam, target) {
       calls <<- c(calls, lam)
-      candidate
+      targets <<- c(targets, target)
+      if (target < 1e-7) tighter else candidate
     }
     .groupfused_glm_result(partial, gap, grid, 1e-7, seq_len(last), restart, TRUE,
                            x, y, D, glm_family_spec("poisson"), w, off, grp)
   }
   out <- check(alt)
   expect_equal(calls, grid[2])
+  expect_equal(targets, 1e-7)
   expect_true(all(out$certified))
   expect_equal(out$beta[, 2], alt$beta[, 1])
   expect_equal(out$dual[, 2], alt$dual[, 1])
@@ -39,7 +42,7 @@ test_that("a failed warm start can be replaced only by a certified cold fit", {
     expect_equal(out$beta[, i], good$beta[, i])
     expect_equal(out$gap[i], good$gap[i])
   }
-  expect_false(check(stop("failed restart"))$certified[2])
+  expect_false(check(stop("failed restart"), tighter = stop("failed tighter solve"))$certified[2])
   for (candidate in list(list(), within(alt, kkt <- 1), within(alt, objective <- objective + 2),
                          within(alt, dual[1, 1] <- Inf), within(alt, beta[1, 1] <- beta[1, 1] + 2))) {
     z <- check(candidate)
@@ -47,8 +50,29 @@ test_that("a failed warm start can be replaced only by a certified cold fit", {
     expect_equal(z$beta, partial$beta)
     expect_equal(z$objective, partial$objective)
   }
+  # The first cold fit meets the KKT target but fails the independent gap.
+  calls <- targets <- numeric()
+  miss <- within(alt, beta[1, 1] <- beta[1, 1] + 2)
+  out <- check(miss, tighter = alt)
+  expect_equal(calls, rep(grid[2], 2))
+  expect_equal(targets / 1e-7, c(1, .01))
+  expect_true(all(out$certified))
+  expect_equal(out$beta[, 2], alt$beta[, 1])
+  expect_equal(out$steps[2], good$steps[2] + miss$steps + alt$steps)
+  expect_equal(out$diagnostics$glm_outer, out$steps)
+  expect_false(check(miss, tighter = within(alt, objective <- objective + 2))$certified[2])
+
+  # The first point is already cold. A point outside the completed
+  # Newton prefix belongs to the IRLS continuation and cannot be retried.
+  calls <- targets <- numeric()
+  out <- check(list(), c(Inf, good$gap[2], Inf), last = 2L)
+  expect_equal(calls, grid[1])
+  expect_equal(targets / 1e-7, .01)
+  expect_false(out$certified[1])
+  expect_false(out$certified[3])
   calls <- numeric()
-  expect_false(check(alt, c(Inf, good$gap[2], Inf), last = 2L)$certified[3])
+  out <- check(alt, c(good$gap[1:2], Inf), last = 2L)
+  expect_false(out$certified[3])
   expect_length(calls, 0)
 })
 
@@ -62,9 +86,19 @@ test_that("a weighted Poisson trend at irregular spacings passes both checks", {
   d$y <- rpois(length(t), exp(.5 * sin(t / 5) + cos(t / 19) + shift))
   fit <- sparsenal(y ~ fuse(u, order = 4), data = d, weights = w, offset = shift,
                    family = "poisson", nlambda = 30L)
+  expect_length(fit$certified, 30L)
   expect_true(all(fit$certified & fit$kkt <= fit$tol & fit$gap <= fit$tol))
   mu <- predict(fit, d, newoffset = d$shift, type = "response")
   loss <- colSums(d$w * (mu - d$y * log(mu) + ifelse(d$y > 0, d$y * log(d$y) - d$y, 0))) / sum(d$w)
   penalty <- colSums(fit$term_penalty$w * abs(as.matrix(fit$term_penalty$D %*% fit$beta))) * fit$lambda
   expect_lt(max(abs(fit$objective - loss - penalty)), 1e-7)
+
+  # Summation order can change the last Newton step. Check the same
+  # observations at the smallest penalty with no preceding warm start.
+  set.seed(1423L)
+  rows <- sample.int(nrow(d))
+  one <- sparsenal(y ~ fuse(u, order = 4), data = d[rows, ], weights = w, offset = shift,
+                   family = "poisson", lambda = fit$lambda[30L])
+  expect_true(isTRUE(one$certified) && one$kkt <= one$tol && one$gap <= one$tol)
+  expect_equal(one$objective, fit$objective[30L], tolerance = fit$tol)
 })

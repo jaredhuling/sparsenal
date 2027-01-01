@@ -41,9 +41,8 @@
   # expanded design: the engine reads physical columns through colmap and keeps
   # the physical Gram, A'b and residual, so the latent design is never formed.
   # SSNAL_LATENT_BCD=0 keeps the latent fits on SSNAL / sieve (A/B only).
-  # An unpenalized latent group (weight 0) stays on SSNAL: the exact block
-  # solve with zero penalty and a singular block Gram is not reliable
-  # (gaussian_group_bcd.h, group_block_solve).
+  # The implicit latent gap requires positive weights. An unpenalized
+  # latent group stays on SSNAL with the free-space projection.
   latent_bcd <- !is.null(colmap) && all(gw > 0) &&
     !identical(Sys.getenv("SSNAL_LATENT_BCD"), "0")
   # One column of warm_beta continues an earlier path from its last point.

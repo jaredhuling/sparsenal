@@ -70,7 +70,7 @@
     if (!is.null(out) || length(ok) < k + intercept) return(out)
   }
   B <- if (raw) as.matrix(x[ok, , drop = FALSE] %*% N) else as.matrix(x[ok, A, drop = FALSE])
-  test <- function(M) {
+  test <- function(M, required = FALSE) {
     center <- if (intercept) colMeans(M) else numeric(ncol(M))
     V <- if (intercept) .sweep_cols(M, center) else M
     q <- qr(V, LAPACK = TRUE)
@@ -78,8 +78,8 @@
     # At an eps^(1/4) ratio, squaring the design in normal equations
     # can lose half the working precision. This triggers a change of
     # basis only. It never declares a small column to be redundant.
-    if (!all(is.finite(d)) || min(d) > cutoff *
-        max(max(d), sqrt(nrow(M)), max(abs(M)))) return(NULL)
+    if (!all(is.finite(d)) || (!required && min(d) > cutoff *
+        max(max(d), sqrt(nrow(M)), max(abs(M))))) return(NULL)
     list(q = q, d = d, center = center)
   }
   scan <- test(B)
@@ -102,7 +102,10 @@
   keep <- seq_len(k)
   reduce <- diag(k)
   constant <- numeric(k)
+  affine <- FALSE
   if (min(scan$d) <= 32 * .Machine$double.eps * max(1, scan$d)) {
+    check_pairs <- penalty %in% c("sgl", "group") && isTRUE(alpha == 0) &&
+      intercept && .is_gaussian_identity(family)
     for (j in seq_len(k)) {
       b <- B[, j]
       idx <- keep[keep < j]
@@ -115,6 +118,17 @@
           if (all(B[, i] == b)) { rel[i] <- 1; break }
           if (all(B[, i] == -b)) { rel[i] <- -1; break }
         }
+        if (check_pairs && j > 1L && !any(rel != 0)) {
+          pair <- .free_affine(X, A, B, keep[keep < j], j)
+          if (!is.null(pair)) {
+            keep <- keep[keep != j]
+            reduce[, j] <- 0
+            reduce[pair$i, j] <- pair$scale
+            constant[j] <- pair$shift
+            affine <- TRUE
+            next
+          }
+        }
         if (!any(rel != 0)) next
       }
       r <- -rel
@@ -125,7 +139,9 @@
       } else constant[j] <- 0
     }
     if (!length(keep)) return(NULL)
-    if (length(keep) < k) scan <- test(B[, keep, drop = FALSE])
+    # Centering and weighting may obscure an exact affine relation.
+    # Use the verified basis in that case even when it is well conditioned.
+    if (length(keep) < k) scan <- test(B[, keep, drop = FALSE], affine)
     if (is.null(scan)) return(NULL)
     # Linear combinations of columns may also be exact. The full
     # QR suggests small integer relations. Only a vanishing residual
@@ -152,7 +168,7 @@
           reduce <- reduce - tcrossprod(r, reduce[j, ])
           keep <- keep[keep != j]
         }
-        if (length(keep) < length(perm)) scan <- test(B[, keep, drop = FALSE])
+        if (length(keep) < length(perm)) scan <- test(B[, keep, drop = FALSE], affine)
         if (is.null(scan)) return(NULL)
       }
     }
@@ -208,7 +224,42 @@
 
   list(x = X, N = N, trend = trend, limited = limited, keep = keep, constant = constant,
        T = T, inverse = inverse, shift = shift, A = A, L = L, fac = fac, ok = ok,
-       intercept = intercept, raw = raw, design = design)
+       intercept = intercept, raw = raw, design = design, affine = affine)
+}
+
+# Two columns can be proportional even when a third differs from
+# their span by rounding. A pivoted QR may express both members of
+# the pair through that third column. Verify the pair separately.
+.free_affine <- function(X, A, B, idx, j) {
+  if (!length(idx)) return(NULL)
+  b <- B[, j]
+  lo <- which.min(b)
+  hi <- which.max(b)
+  dy <- b[hi] - b[lo]
+  if (!is.finite(dy) || dy == 0) return(NULL)
+  dx <- B[hi, idx] - B[lo, idx]
+  # Three rows propose pairs. Only an exactly zero compensated
+  # residual on every input row, including rows of weight zero,
+  # permits a reduction. Try both orders since 1/3 is rounded.
+  mid <- which.min(abs(b - (b[lo] + dy / 2)))
+  left <- dx * (b[mid] - b[lo])
+  right <- dy * (B[mid, idx] - B[lo, idx])
+  pick <- which(dx != 0 & abs(left - right) <= 1e-7 * pmax(abs(left), abs(right)))
+  for (h in pick) {
+    i <- idx[h]
+    Z <- X[, A[c(i, j)], drop = FALSE]
+    for (r in list(c(-dy / dx[h], 1), c(-1, dx[h] / dy))) {
+      if (!all(is.finite(r)) || any(r == 0)) next
+      a <- .compensated_product(Z[1, , drop = FALSE], matrix(r), 0)[1]
+      slope <- -r[1] / r[2]
+      shift <- a / r[2]
+      if (!is.finite(slope) || !is.finite(shift)) next
+      d <- .compensated_product(Z, matrix(r), -a)
+      if (all(is.finite(d) & d == 0))
+        return(list(i = i, scale = slope, shift = shift))
+    }
+  }
+  NULL
 }
 
 .free_qr <- function(H) {

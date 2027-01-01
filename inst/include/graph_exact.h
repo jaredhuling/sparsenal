@@ -139,7 +139,7 @@ class GraphCutSolver {
       for (int k = 0; k < me; ++k) if (side[ea[k]] != side[eb[k]] && split[top(who[ea[k]])]) {
         const int e = row[k];
         const double f = (side[ea[k]] ? lam : -lam) * std::abs(g.c[e]);
-        z(e) = g.c[e] > 0.0 == (f > 0.0) ? lam : -lam;
+        z(e) = ((g.c[e] > 0.0) == (f > 0.0)) ? lam : -lam;
         on[e] = 0; any = true;
         h(g.a[e]) -= f; h(g.b[e]) += f;
         terms(g.a[e]) += std::abs(f); terms(g.b[e]) += std::abs(f);

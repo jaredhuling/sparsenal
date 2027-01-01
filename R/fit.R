@@ -1387,17 +1387,21 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
     lmax <- if (sgl_xsparse) .sparse_sgl_lambda_max(x, y, standardize, gid, gw, alpha,
                   weights = gauss_rw, lambda=lambda) else
       function(A, b) lambda_max_sgl(A, b, gid, gw, alpha)
+    # The original score includes each redundant member of a free
+    # group. Solve the reduced block more accurately before checking
+    # all original scores at the requested tolerance.
+    solve_tol <- if (isTRUE(recovery$affine) && !recovery$limited) tol / 100 else tol
     fitp <- .fit_sgl_gaussian(x, y, gid = gid, gw = gw, alpha = alpha,
                               lambda = lambda, nlambda = nlambda,
                               lambda_min_ratio = lambda_min_ratio,
                               standardize = standardize, sigma_max = sigma_max,
-                              tol = tol, sieve_auto = sieve_auto, sieve = sieve,
+                              tol = solve_tol, sieve_auto = sieve_auto, sieve = sieve,
                               warm_beta = warm_beta, colmap = NULL, lmax = lmax, control = control,
                               rw = gauss_rw)
     res <- fitp$res; s <- fitp$s; lambda <- fitp$lambda
     # Duality-gap certificate and refinement (coef_certificate.h), on the
     # engine's Gram matrix when the block coordinate descent route returned it.
-    cert <- if (engine == "cpp") .coef_sgl_gaussian_certify(x, s, n, res, lambda, gid, gw, alpha, tol,
+    cert <- if (engine == "cpp") .coef_sgl_gaussian_certify(x, s, n, res, lambda, gid, gw, alpha, solve_tol,
                                                             A = fitp$A)
     res$gram <- NULL; res$Atb <- NULL; res$bb <- NULL; res$engine_gap <- NULL; res$engine_rss <- NULL
     if (!is.null(cert)) { res$beta <- cert$beta; res$kkt <- cert$kkt }
