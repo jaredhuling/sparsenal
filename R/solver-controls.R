@@ -117,7 +117,7 @@
   environment <- environment[!is.na(environment)]
   usage <- stats::setNames(rep(TRUE,length(effective)),names(effective))
   if (control_entry == ".groupfused_glm" &&
-      any(result$diagnostics$algorithms == "group-selection-newton"))
+      any(result$diagnostics$algorithms %in% c("group-selection-newton", "sparse-group-selection-newton")))
     usage[intersect(c("max_irls", "max_outer", "max_inner"), names(usage))] <- FALSE
   if (control_entry == "ssnal_groupfused_path_cpp" &&
       any(grepl("groupfused-nested", result$diagnostics$algorithms, fixed = TRUE))) {

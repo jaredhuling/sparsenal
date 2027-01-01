@@ -672,15 +672,22 @@ For $\theta=1$ the first part is zero and the conjugate of the loss is not neede
 
 ### Group lasso and sparse group lasso {#group-penalties}
 
-The indicators of a categorical predictor, or the basis functions of a smooth effect, are meaningful only together. The group lasso selects or excludes such a set of coefficients as a whole, and the sparse group lasso additionally allows some coefficients in a selected group to be zero. The penalty on group $g$ is $\alpha\lambda\lVert\beta_g\rVert_1+(1-\alpha)\lambda w_g\lVert\beta_g\rVert_2$, with $\alpha=0$ for the group lasso.
+Consider a categorical predictor represented by several indicators. We may wish to select the predictor as a whole. The group lasso penalizes the Euclidean norm of its vector of coefficients (Yuan and Lin, 2006, Section 2). To allow selection of individual coefficients within a group as well, the sparse group lasso adds a penalty on their absolute values (Simon et al., 2013). With group weights $w_g$, the penalty is
 
-**Condition for a zero group.** The algorithm has to determine whether an entire group is zero, which cannot be decided from its coefficients one at a time. The subgradients of this penalty at $\beta_g=0$ are the sums of a vector with entries in $[-\alpha\lambda,\alpha\lambda]$ and a vector of length at most $(1-\alpha)\lambda w_g$. A score $h$ is such a sum if and only if its distance to the box is at most $(1-\alpha)\lambda w_g$. The closest point of the box is obtained by truncating each entry, and the difference is $S_{\alpha\lambda}(h)$. A group is therefore zero if and only if
+$$
+ \lambda \sum_g\left\{\alpha\lVert\beta_g\rVert_1
+ +(1-\alpha)w_g\lVert\beta_g\rVert_2\right\}.
+$$
+
+The group lasso corresponds to $\alpha=0$. For the sparse group lasso we take $0<\alpha<1$.
+
+**Condition for a zero group.** The algorithm has to determine whether an entire group is zero, which cannot be decided from its coefficients one at a time. The subgradients of this penalty at $\beta_g=0$ are the sums of a vector with entries in $[-\alpha\lambda,\alpha\lambda]$ and a vector of length at most $(1-\alpha)\lambda w_g$. A score $h$ is such a sum if and only if its distance to the box is at most $(1-\alpha)\lambda w_g$. The closest point of the box is obtained by truncating each entry, and the difference is $S_{\alpha\lambda}(h)$. With the other coefficients fixed, setting $\beta_g=0$ minimizes the objective over this group if and only if
 
 $$
 \lVert S_{\alpha\lambda}(h)\rVert_2\le(1-\alpha)\lambda w_g ,
 $$
 
-where $h=X_g^\top r$ is computed with $\beta_g=0$. This inequality was used for the dual vector in [Section 3](#dual-vector).
+where $h=X_g^\top r$ is computed with $\beta_g=0$ (Simon et al., 2013). This condition also determines the dual vector in [Section 3](#dual-vector).
 
 For squared error loss, a score need not be evaluated each time the residual changes. Let $h_g^0=X_g^\top r^0$ be the last score evaluated for a group whose coefficients are zero. Since soft thresholding is nonexpansive,
 
@@ -739,7 +746,7 @@ which must equal $\lambda^2w_g^2$. Coordinates with $d_i=0$ do not contribute, b
 
 []{#group-path}**Choice of method along a Gaussian path.** With few nonzero groups a Newton step involves only a small part of the design. When many groups enter, each sweep of block coordinate descent may also require access to nearly the entire design. We can avoid repeated passes over the observations by computing $X^\top X$ and $X^\top y$ once. For example, a change $\delta_g$ in the coefficients of group $g$ changes the vector of scores by $-X^\top X_g\delta_g$. If group $g$ has $d_g$ predictors, this update takes order $p d_g$ operations, regardless of the number of observations.
 
-Forming $X^\top X$ takes order $np^2$ operations. Whether this cost is worthwhile depends on both the size of the active set and the number of remaining values of $\lambda$. For some long paths with many more observations than predictors, sparsenal starts with Newton steps. If sufficiently many groups enter while a substantial part of the path remains, the solver forms the cross products and continues by block coordinate descent from the last solution. The change of method leaves the objective and the sequence of penalty values unchanged. When columns in distinct groups are nearly proportional, the two methods may allocate the same fitted effect to different groups. In that case sparsenal recomputes the path with Newton steps throughout. This convention does not make the individual effects identifiable. The column `solver_route` in `fit$diagnostics` records the method at each value of $\lambda$.
+Forming $X^\top X$ takes order $np^2$ operations. Whether this cost is worthwhile depends on both the size of the active set and the number of remaining values of $\lambda$. For some long paths with many more observations than predictors, sparsenal starts with Newton steps. If sufficiently many groups enter while a substantial part of the path remains, the solver forms the cross products and continues by block coordinate descent from the last solution. The change of method leaves the objective and the sequence of penalty values unchanged. When columns in distinct groups are nearly proportional, the two methods may allocate the same fitted effect to different groups. In that case sparsenal recomputes the path with Newton steps throughout. This convention does not make the individual effects identifiable. For example, if two groups have identical columns on the penalty scale and equal weights, the objective depends on their sum through the loss. Assigning the entire effect to either group or dividing it equally between the two gives the same penalty. The column `solver_route` in `fit$diagnostics` records the method at each value of $\lambda$.
 
 []{#selection-groups}**Disjoint groups in a formula.** Consider a model specified by `group(sets) + lasso(rest)`. Suppose each predictor appears in exactly one group or in `rest`. A lasso term on a single coefficient is itself a group penalty since $\lVert(\beta_j)\rVert_2=|\beta_j|$. The entire penalty is therefore a group lasso.
 
@@ -751,7 +758,11 @@ X\beta=Az,\qquad
 =\lambda\sum_g w_g\lVert z_g\rVert_2.
 $$
 
-The change of variables is invertible. The package can therefore use the group lasso solver for this problem and recover $\beta_{j(i)}=z_i/s_i$. The check of the optimality conditions and the duality gap uses the original design, contrasts and penalty weights. A row that compares two coefficients, or two rows that select the same coefficient, requires a different calculation.
+The change of variables is invertible. The package can therefore use the group lasso solver for this problem and recover $\beta_{j(i)}=z_i/s_i$. The check of the optimality conditions and the duality gap uses the original design, contrasts and penalty weights. A row that compares two coefficients requires a different calculation.
+
+[]{#selection-sparse-groups}**Group and individual penalties on the same predictors.** Suppose `sets` partitions the columns in `vars`. In the formula `group(sets, multiplier = 1 - a) + lasso(vars, multiplier = a)`, each coefficient appears in two penalties. For $0<a<1$ this is the sparse group lasso with $\alpha=a$. In particular, a nonzero group may have some coefficients equal to zero.
+
+To verify the solution in the original formulation we need two multipliers for each coefficient. Let $h_g$ be the score in the coordinates used for the penalty. With one group and one individual penalty per coefficient, the two multipliers must add to the score. At a zero group, take the individual multipliers to be $h_g-S_{a\lambda}(h_g)$. Each lies in $[-a\lambda,a\lambda]$. The group multiplier is the remainder $S_{a\lambda}(h_g)$, whose norm is at most $(1-a)\lambda w_g$ by the condition for a zero group. At a nonzero group the group multiplier is determined by the direction of the coefficients. On each nonzero coefficient the individual multiplier is $a\lambda$ times its sign. For a zero coefficient in a nonzero group the group multiplier on that coefficient is zero, so the individual multiplier is its score. Both the optimality conditions and the gap can then be checked with the two sets of multipliers.
 
 **Latent overlapping groups.** For the latent penalty, each group has its own copy of the shared coefficients, and the coefficient of a predictor is the sum of its copies. In terms of the copies the groups are disjoint, and the results above apply to the design in which the shared columns are repeated.
 
@@ -1448,7 +1459,7 @@ The table gives the default algorithm for each penalty with a dense design. "New
 | Generalized lasso, differences on a graph | Newton steps on the sets of equal coefficients; without a design, [a linear time dynamic program for a sequence](#dense-components) and [repeated minimum cuts](https://jaredhuling.org/sparsenal/articles/computational-details.html#graph-denoising) for other graphs (Hochbaum, 2001; Chambolle and Darbon, 2009) | Newton steps, each a Gaussian problem of the same type |
 | Generalized lasso, trends | SSNAL; without a design, an exact method based on the [knots of the trend](https://jaredhuling.org/sparsenal/articles/computational-details.html#trend-knots) for orders two to four (Han and Curtis, 2015; Tibshirani, 2022) | The same within each Newton step |
 | Generalized lasso, other $D$ | SSNAL; if the rows of $D$ are independent and contain many nonzero elements, conversion to a lasso (Tibshirani and Taylor, 2011) | The same within each Newton step |
-| Group fused lasso | Newton steps on the sets of equal coefficients, the group lasso for [disjoint groups](#selection-groups), or SSNAL | Newton steps on the original likelihood (logit, Poisson log), with the group lasso available for disjoint groups |
+| Group fused lasso | Newton steps on the sets of equal coefficients, the group lasso for [disjoint groups](#selection-groups), the [sparse group lasso](#selection-sparse-groups) for an additional individual penalty, or SSNAL | Newton steps on the original likelihood (logit, Poisson log), with the same reductions to the group lasso and sparse group lasso |
 | MCP | Coordinate descent with [joint updates](#mcp-joint) | Newton steps |
 | Group MCP | Block coordinate descent when $p\le0.7n$ and $np^2\le5\times10^8$, otherwise Newton steps on the nonzero groups | Newton steps on the nonzero groups |
 | Generalized MCP, group fused MCP | [Local linear approximation](#local-linear-approximation-and-group-refinement) with Newton steps between the stages | The same (logit and Poisson log for group fused MCP) |
@@ -1518,11 +1529,15 @@ Ročková, V. and George, E. I. (2018). The spike-and-slab LASSO. *Journal of th
 
 Roth, V. and Fischer, B. (2008). The group-lasso for generalized linear models: uniqueness of solutions and efficient algorithms. In *Proceedings of the 25th International Conference on Machine Learning*, 848 to 855. <https://doi.org/10.1145/1390156.1390263>.
 
+Simon, N., Friedman, J., Hastie, T. and Tibshirani, R. (2013). A sparse-group lasso. *Journal of Computational and Graphical Statistics*, 22(2), 231 to 245. <https://doi.org/10.1080/10618600.2012.681250>.
+
 Tibshirani, R. J. (2022). Divided differences, falling factorials, and discrete splines: Another look at trend filtering and related problems. *Foundations and Trends in Machine Learning*, 15(6), 694 to 846. <https://doi.org/10.1561/2200000099>.
 
 Tibshirani, R. J. and Taylor, J. (2011). The solution path of the generalized lasso. *The Annals of Statistics*, 39(3), 1335 to 1371.
 
 Wytock, M., Sra, S. and Kolter, J. Z. (2014). Fast Newton methods for the group fused lasso. In *Proceedings of the 30th Conference on Uncertainty in Artificial Intelligence*, 888 to 897.
+
+Yuan, M. and Lin, Y. (2006). Model selection and estimation in regression with grouped variables. *Journal of the Royal Statistical Society: Series B*, 68(1), 49 to 67. <https://doi.org/10.1111/j.1467-9868.2005.00532.x>.
 
 Zhang, C.-H. (2010). Nearly unbiased variable selection under minimax concave penalty. *The Annals of Statistics*, 38(2), 894 to 942.
 

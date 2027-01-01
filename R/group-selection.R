@@ -1,4 +1,6 @@
-# With one nonzero per row and per column, z = D beta is a bijection.
+# For a signed and scaled permutation S, z = S beta is a bijection.
+# In the sparse group case D also has a singleton penalty on each
+# coefficient with the same scale up to sign.
 # Keep coefficients in column order. Map each row group to the corresponding
 # columns and divide each column by the signed entry in its row. The group
 # solver minimizes the objective divided by n. The scores, multipliers and
@@ -11,9 +13,11 @@
   gauss <- is.null(spec)
   # The method stores the rescaled design and a path of scores. Bound
   # these allocations and the sizes of the within group factorizations.
-  if (nrow(D) != p || p < 128L || length(w) == p || any(w <= 0) ||
+  m <- nrow(D)
+  sparse_group <- m == 2 * p
+  if ((!sparse_group && m != p) || p < 128L || length(w) == p || any(w <= 0) ||
       !nl || any(!is.finite(lambda) | lambda <= 0) ||
-      n * as.double(p) > 3e7 || nl * (as.double(n) + p) > 4e6 ||
+      n * as.double(p) > 3e7 || nl * (as.double(n) + m) > 4e6 ||
       max(tabulate(id + 1L)) > 128L ||
       identical(Sys.getenv("SPARSENAL_GROUP_SELECTION"), "0")) return(NULL)
   # In a short Gaussian path with strong penalties the existing solver
@@ -21,10 +25,36 @@
   if (gauss && (nl < 3L || n >= 5 * p || min(lambda) > 0.2 * lambda[1L]))
     return(NULL)
   j <- .selection_columns(D)
-  if (is.null(j) || anyDuplicated(j)) return(NULL)
+  if (is.null(j)) return(NULL)
   v <- .selection_entries(D)
   if (any(!is.finite(v) | abs(v) < 1e-7 | abs(v) > 1e7)) return(NULL)
-  back <- order(j)
+  alpha <- 0
+  group_id <- id
+  group_w <- w
+  scale_lambda <- 1
+  if (sparse_group) {
+    # Each column must appear in exactly one group with two or more
+    # members and exactly one singleton. All singletons must have the
+    # same weight. The two entries can differ in sign.
+    one <- tabulate(id + 1L) == 1L
+    small <- which(one[id + 1L])
+    large <- which(!one[id + 1L])
+    if (length(small) != p || anyDuplicated(j[small]) || anyDuplicated(j[large]))
+      return(NULL)
+    single <- small[order(j[small])]
+    back <- large[order(j[large])]
+    a <- w[id[single[1L]] + 1L]
+    if (any(w[one] != a) || any(abs(v[single]) != abs(v[back]))) return(NULL)
+    group_id <- cumsum(!one)[id + 1L] - 1L
+    group_w <- w[!one]
+    scale_lambda <- 1 + a
+    alpha <- a / scale_lambda
+    if (!is.finite(alpha) || alpha < 1e-7 || alpha > 1 - 1e-7 ||
+        any(!is.finite(lambda * scale_lambda))) return(NULL)
+  } else {
+    if (anyDuplicated(j)) return(NULL)
+    back <- order(j)
+  }
   s <- v[back]
   scale <- if (gauss) s * sqrt(n) else s
   A <- if (all(scale == 1)) x else .sweep_cols(x, scale, "/")
@@ -35,7 +65,7 @@
   fit <- .solver_call(group_newton_path_cpp, list(), A, if (gauss) y / sqrt(n) else y,
     if (gauss) rep(as.double(n), n) else weights,
     if (gauss) numeric(n) else offset, if (gauss) 0L else spec$code,
-    lambda / n, id[back], w, 0, if (gauss) 0 else base$a, target,
+    lambda * scale_lambda / n, group_id[back], group_w, alpha, if (gauss) 0 else base$a, target,
     intercept = !gauss)
   if (!isTRUE(fit$solved == nl) || any(!is.finite(fit$a0))) return(NULL)
   beta <- fit$beta / s
@@ -66,11 +96,23 @@
   u <- v * beta[j, , drop = FALSE]
   un <- block_norm(u)
   if (any(!is.finite(un)) || any(!is.finite(radius) | radius <= 0)) return(NULL)
-  dual <- project(score / v)
+  q <- score / v
+  if (sparse_group) {
+    # The zero group condition in Simon et al. (2013), expressed
+    # on the original rows of D. First project the scores onto their
+    # singleton intervals. The remainder belongs to the group ball.
+    limit <- radius[g[single], , drop = FALSE]
+    portion <- pmin(limit, pmax(-limit, q[single, , drop = FALSE]))
+    q[back, ] <- q[back, , drop = FALSE] - (v[single] / s) * portion
+  }
+  dual <- project(q)
   row_norm <- un[g, , drop = FALSE]
   nz <- row_norm > 0
   dual[nz] <- radius[g, , drop = FALSE][nz] * (u[nz] / row_norm[nz])
-  station <- largest(score - v * dual)
+  residual <- score - v * dual
+  if (sparse_group)
+    residual <- residual[back, , drop = FALSE] - v[single] * dual[single, , drop = FALSE]
+  station <- largest(residual)
   if (gauss) {
     score0 <- max(abs(.dense_crossprod(x, y)))
     if (!is.finite(score0)) return(NULL)
@@ -85,7 +127,7 @@
   }
   kkt <- pmax(station, normal, feasible)
   if (!all(is.finite(kkt) & kkt <= tol)) return(NULL)
-  fit$diagnostics$algorithms <- "group-selection-newton"
+  fit$diagnostics$algorithms <- if (sparse_group) "sparse-group-selection-newton" else "group-selection-newton"
   fit$engine_gap <- fit$engine_rss <- NULL
   fit$beta <- beta
   fit$dual <- dual

@@ -1725,7 +1725,7 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
                    rank_deficient = gf_rank_deficient), exact_zero = TRUE, head_zero = gf_head,
         head = if (length(gf_head)) lm_info$head)
     }
-    res <- if (!gf_identity && !gf_xsparse && !length(control) && m == p)
+    res <- if (!gf_identity && !gf_xsparse && !length(control) && (m == p || m == 2 * p))
       .group_selection_path(x, y, Dsparse, dgid, gw, lambda, tol)
     if (length(res)) {
       gfc <- certify(res)
