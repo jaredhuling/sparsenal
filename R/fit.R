@@ -1612,7 +1612,8 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
         spec$family$family, lambda = lambda, nlambda = nlambda,
         ratio = lambda_min_ratio %||% if (n < p) 1e-2 else 1e-4,
         w = gw, weights = obs_validation$weights %||% rep(1, n),
-        offset = obs_validation$offset %||% rep(0, n), tol = tol, max_irls = 30L)
+        offset = obs_validation$offset %||% rep(0, n), tol = tol, max_irls = 30L,
+        selection = !length(control))
       return(finish_fit(list(beta = res$beta, a0 = res$a0, lambda = res$lambda,
         df = .groupfused_df(Dsparse, res$beta), npasses = res$steps,
         kkt = res$kkt, gap = res$gap, converged = res$certified,
@@ -1714,23 +1715,32 @@ sparsenal <- function(x, y, family = "gaussian", lambda = NULL, nlambda = 100, l
                             d.groups = dgid, group.weights = gw), fit_spec, native = res))
     }
     Xs_arg <- if (gf_xsparse) x_sp else NULL
-    res <- .solver_call(ssnal_groupfused_path_cpp, control, A_arg, y, Dsparse, dgid, gw, lambda,
-                                     sigma0 = 1, tol = tol,
-                                     max_outer = 500L, max_inner = 500L,
-                                     is_identity = gf_identity,
-                                     Xsparse = Xs_arg,
-                                     rank_deficient = gf_rank_deficient,
-                                     obs_weights = if (gauss_denoise) gauss_dw,
-                                     return_dual = TRUE, allow_nested = TRUE)
-    # Duality gap (R/genlasso-gap.R), required for certification; points
-    # whose KKT residual passed but whose gap did not are re-solved at tol / 100
-    # and tol / 1000.
-    gfc <- .groupfused_gap_certify(if (gf_identity) NULL else if (gf_xsparse) x_sp else x, y,
-      Dsparse, dgid, gw, lambda, res$beta, res$kkt, res$dual, tol,
-      weights = if (gauss_denoise) gauss_dw,
-      eng = list(A = A_arg, is_identity = gf_identity, Xsparse = Xs_arg,
-                 rank_deficient = gf_rank_deficient), exact_zero = TRUE, head_zero = gf_head,
-      head = if (length(gf_head)) lm_info$head)
+    # Verify both routes on the original scale, including the check for
+    # inactive groups. A failed selection fit leaves the general path intact.
+    certify <- function(path) {
+      .groupfused_gap_certify(if (gf_identity) NULL else if (gf_xsparse) x_sp else x, y,
+        Dsparse, dgid, gw, lambda, path$beta, path$kkt, path$dual, tol,
+        weights = if (gauss_denoise) gauss_dw,
+        eng = list(A = A_arg, is_identity = gf_identity, Xsparse = Xs_arg,
+                   rank_deficient = gf_rank_deficient), exact_zero = TRUE, head_zero = gf_head,
+        head = if (length(gf_head)) lm_info$head)
+    }
+    res <- if (!gf_identity && !gf_xsparse && !length(control) && m == p)
+      .group_selection_path(x, y, Dsparse, dgid, gw, lambda, tol)
+    if (length(res)) {
+      gfc <- certify(res)
+      if (!all(is.finite(gfc$kkt) & gfc$kkt <= tol & is.finite(gfc$gap) & gfc$gap <= tol))
+        res <- NULL
+    }
+    if (!length(res)) {
+      res <- .solver_call(ssnal_groupfused_path_cpp, control, A_arg, y, Dsparse, dgid, gw, lambda,
+                           sigma0 = 1, tol = tol, max_outer = 500L, max_inner = 500L,
+                           is_identity = gf_identity, Xsparse = Xs_arg,
+                           rank_deficient = gf_rank_deficient,
+                           obs_weights = if (gauss_denoise) gauss_dw,
+                           return_dual = TRUE, allow_nested = TRUE)
+      gfc <- certify(res)
+    }
     res$dual <- NULL
     res$beta <- gfc$beta; res$kkt <- gfc$kkt; gf_gap <- gfc$gap
     res$diagnostics <- .gl_tag_refined(res$diagnostics, gfc$refined & !gfc$head_used)

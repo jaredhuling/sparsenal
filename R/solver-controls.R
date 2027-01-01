@@ -110,9 +110,15 @@
     environment_keys <- c(environment_keys, "SSNAL_GF_NESTED", "SSNAL_GF_SELECTION_NEWTON",
                           "SSNAL_NO_GF_PARTITION", "SSNAL_NO_GF_ADAPT", "SSNAL_NO_GF_CYCLE",
                           "SSNAL_GF_BETA", "SSNAL_NO_GF_REUSE", "SSNAL_NO_GF_FACE")
+  if (control_entry %in% c("ssnal_groupfused_path_cpp", ".groupfused_glm", "group_newton_path_cpp"))
+    environment_keys <- c(environment_keys, "SPARSENAL_GROUP_SELECTION", "SPARSENAL_GROUP_PCG",
+                          "SPARSENAL_GROUP_PAIR", "SPARSENAL_GROUP_GRAM", "SSNAL_ENGINE_GAP", "SSNAL_GLM_GROUP_NEWTON")
   environment <- Sys.getenv(environment_keys,unset=NA_character_)
   environment <- environment[!is.na(environment)]
   usage <- stats::setNames(rep(TRUE,length(effective)),names(effective))
+  if (control_entry == ".groupfused_glm" &&
+      any(result$diagnostics$algorithms == "group-selection-newton"))
+    usage[intersect(c("max_irls", "max_outer", "max_inner"), names(usage))] <- FALSE
   if (control_entry == "ssnal_groupfused_path_cpp" &&
       any(grepl("groupfused-nested", result$diagnostics$algorithms, fixed = TRUE))) {
     effective$nested_max_iter <- 40L

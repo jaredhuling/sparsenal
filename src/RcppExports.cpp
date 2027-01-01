@@ -2297,8 +2297,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // group_newton_path_cpp
-Rcpp::List group_newton_path_cpp(const Eigen::Map<Eigen::MatrixXd> A, Eigen::VectorXd y, Eigen::VectorXd weights, Eigen::VectorXd offset, int code, Eigen::VectorXd lambda, Eigen::VectorXi group_id, Eigen::VectorXd weights_grp, double alpha, double a0_init, double tol, bool intercept, Rcpp::Nullable<Rcpp::IntegerVector> colmap_r, Rcpp::Nullable<Rcpp::NumericVector> x_init, double gamma, Rcpp::Nullable<Rcpp::NumericVector> path_stop);
-RcppExport SEXP _sparsenal_group_newton_path_cpp(SEXP ASEXP, SEXP ySEXP, SEXP weightsSEXP, SEXP offsetSEXP, SEXP codeSEXP, SEXP lambdaSEXP, SEXP group_idSEXP, SEXP weights_grpSEXP, SEXP alphaSEXP, SEXP a0_initSEXP, SEXP tolSEXP, SEXP interceptSEXP, SEXP colmap_rSEXP, SEXP x_initSEXP, SEXP gammaSEXP, SEXP path_stopSEXP) {
+Rcpp::List group_newton_path_cpp(const Eigen::Map<Eigen::MatrixXd> A, Eigen::VectorXd y, Eigen::VectorXd weights, Eigen::VectorXd offset, int code, Eigen::VectorXd lambda, Eigen::VectorXi group_id, Eigen::VectorXd weights_grp, double alpha, double a0_init, double tol, bool intercept, Rcpp::Nullable<Rcpp::IntegerVector> colmap_r, Rcpp::Nullable<Rcpp::NumericVector> x_init, double gamma, Rcpp::Nullable<Rcpp::NumericVector> path_stop, int gram_tail);
+RcppExport SEXP _sparsenal_group_newton_path_cpp(SEXP ASEXP, SEXP ySEXP, SEXP weightsSEXP, SEXP offsetSEXP, SEXP codeSEXP, SEXP lambdaSEXP, SEXP group_idSEXP, SEXP weights_grpSEXP, SEXP alphaSEXP, SEXP a0_initSEXP, SEXP tolSEXP, SEXP interceptSEXP, SEXP colmap_rSEXP, SEXP x_initSEXP, SEXP gammaSEXP, SEXP path_stopSEXP, SEXP gram_tailSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -2318,7 +2318,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type x_init(x_initSEXP);
     Rcpp::traits::input_parameter< double >::type gamma(gammaSEXP);
     Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type path_stop(path_stopSEXP);
-    rcpp_result_gen = Rcpp::wrap(group_newton_path_cpp(A, y, weights, offset, code, lambda, group_id, weights_grp, alpha, a0_init, tol, intercept, colmap_r, x_init, gamma, path_stop));
+    Rcpp::traits::input_parameter< int >::type gram_tail(gram_tailSEXP);
+    rcpp_result_gen = Rcpp::wrap(group_newton_path_cpp(A, y, weights, offset, code, lambda, group_id, weights_grp, alpha, a0_init, tol, intercept, colmap_r, x_init, gamma, path_stop, gram_tail));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -3816,7 +3817,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_sparsenal_glm_group_mcp_path_cpp", (DL_FUNC) &_sparsenal_glm_group_mcp_path_cpp, 15},
     {"_sparsenal_sparse_glm_sgl_path_cpp", (DL_FUNC) &_sparsenal_sparse_glm_sgl_path_cpp, 22},
     {"_sparsenal_sparse_glm_sgl_sieve_path_cpp", (DL_FUNC) &_sparsenal_sparse_glm_sgl_sieve_path_cpp, 22},
-    {"_sparsenal_group_newton_path_cpp", (DL_FUNC) &_sparsenal_group_newton_path_cpp, 16},
+    {"_sparsenal_group_newton_path_cpp", (DL_FUNC) &_sparsenal_group_newton_path_cpp, 17},
     {"_sparsenal_chol_probe", (DL_FUNC) &_sparsenal_chol_probe, 5},
     {"_sparsenal_chol_backward_error_probe", (DL_FUNC) &_sparsenal_chol_backward_error_probe, 4},
     {"_sparsenal_chol_probe_adopt", (DL_FUNC) &_sparsenal_chol_probe_adopt, 4},

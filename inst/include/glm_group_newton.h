@@ -12,7 +12,10 @@
 //     group is factored once for the whole path.
 //   - With the zero coefficients held at zero the objective is smooth. Newton steps
 //     with a line search on the objective itself minimize it.
-//   - When the nonzero groups hold more columns than rows, the coordinates
+//   - For large convex problems try conjugate gradients with the
+//     penalty curvature in a block diagonal preconditioner.
+//   - In the factored solvers, when the nonzero groups hold more columns
+//     than rows, the coordinates
 //     orthogonal to b_g within each group are eliminated, which leaves
 //     systems of the size of the rows and of the number of groups.
 //     Otherwise the weighted Gram matrix of an earlier step is kept as a
@@ -35,6 +38,7 @@
 #include "cox_loss.h"
 #include "gaussian_group_bcd.h"    // GroupBlock, group_block_solve
 #include "path_stop.h"
+#include "engine_gap.h"
 #include "solver_diagnostics.h"
 #include <algorithm>
 #include <cmath>
@@ -53,7 +57,9 @@ inline bool glm_group_newton_enabled() {
 
 class GlmGroupNewton {
  public:
+  VectorXd engine_gap, engine_rss;  // Gaussian path in unit loss coordinates
   VectorXd dev;            // deviance of each point, with a stopping rule
+  bool continue_gram = false;  // hand the remaining Gaussian points to block descent
   bool stopped = false;    // the stopping rule ended the path
   int newton = 0, sweeps = 0, factors = 0, cg = 0, checks = 0;
 
@@ -102,8 +108,10 @@ class GlmGroupNewton {
 
   // Fits the path; returns the number of points solved.
   int path(const VectorXd& lambda, double a0, double tol, MatrixXd& beta, VectorXd& a0s, VectorXd& kkts,
-           std::vector<int>& iter, PathStop* stop = nullptr) {
-    stopped = false;
+           std::vector<int>& iter, PathStop* stop = nullptr, const CoefPenaltySpec* spec = nullptr,
+           int gram_tail = 0) {
+    stopped = continue_gram = false;
+    if (spec) { engine_gap.resize(lambda.size()); engine_rss.resize(lambda.size()); }
     dev = VectorXd::Zero(lambda.size());
     const int nl = (int)lambda.size();
     beta = MatrixXd::Zero(P_, nl); a0s = VectorXd::Zero(nl); kkts = VectorXd::Zero(nl); iter.assign(nl, 0);
@@ -125,8 +133,30 @@ class GlmGroupNewton {
                              (lambda(j - 1) - lambda(j)) / (lambda(j - 2) - lambda(j - 1)));
       if (!solve(lambda(j), prev, tol, kkt)) return j;
       for (int g : act_) for (int t = 0; t < (int)grp_[g].size(); ++t) beta(grp_[g][t], j) = x_[g](t);
+      if (spec) {
+        // The last pass of solve recomputes the residual and scores every
+        // active group. A skipped group is zero and both its stored and
+        // current scores satisfy the zero group inequality at this lambda.
+        // Neither score restricts the dual scale below one and the group
+        // contributes zero to the gap at either score.
+        const VectorXd rr = -r_ / n_;
+        engine_rss(j) = (double)n_ * rr.squaredNorm();
+        const DenseDesignMap A(X_.data(), n_, X_.cols());
+        engine_gap(j) = engine_point_gap(A, *spec, beta.col(j), rr, -score_, lambda(j));
+      }
       a0s(j) = a0_; kkts(j) = kkt; iter[j] = newton - before;
       prev = lambda(j);
+      if (!stop && gram_tail > 0 && nl - j - 1 >= gram_tail) {
+        // For the group lasso each selected group contributes all its
+        // columns to a Newton step. Check this after solving the point,
+        // before giving up the state kept for the next Newton step.
+        int active = 0;
+        for (int g : act_) active += size(g);
+        if (active >= 40 && 10.0 * active >= P_) {
+          continue_gram = true;
+          return j + 1;
+        }
+      }
       if (stop) {
         int df = 0, ever = 0;
         ever_.resize(P_, 0);
@@ -478,6 +508,9 @@ class GlmGroupNewton {
           // An operation of the descent takes about four times as long as one
           // inside the matrix products of a Newton step.
           if (left * 2.0 * n_ * k * 4.0 > newton) break;
+          // A joint step with matrix products often costs only a few
+          // sweeps. Switch sooner once the active set has settled.
+          if (left > 8.0 && !pcg_skip_ && try_pcg(k)) break;
         }
         continue;
       }
@@ -554,11 +587,15 @@ class GlmGroupNewton {
     return v;
   }
   template <typename V> VectorXd product(const Face& f, const V& q) const {
+    // face() puts columns in order of first occurrence. With no repeats
+    // f.copy is the identity, including for interleaved groups.
+    if (f.k == f.D.cols()) return f.D * q;
     VectorXd s = VectorXd::Zero(f.ids.size());
     for (int c = 0; c < f.k; ++c) s(f.copy[c]) += q(c);
     return f.D * s;
   }
   VectorXd tproduct(const Face& f, const VectorXd& r) const {
+    if (f.k == f.D.cols()) return f.D.transpose() * r;
     const VectorXd s = f.D.transpose() * r;
     VectorXd q(f.k);
     for (int c = 0; c < f.k; ++c) q(c) = s(f.copy[c]);
@@ -742,14 +779,15 @@ class GlmGroupNewton {
     out(0) = one_ * e.sum();
     out.tail(f.k) = tproduct(f, e);
     for (int b = 0; b < (int)act_.size(); ++b) {
-      const VectorXd x = part(f, b);
+      VectorXd subset;
+      const VectorXd& x = f.sz[b] == size(act_[b]) ? x_[act_[b]] : (subset = part(f, b));
       const double c = f.across(b);
       const auto qb = q.segment(f.at[b] + 1, x.size());
       out.segment(f.at[b] + 1, x.size()) += c * qb + ((f.along(b) - c) * x.dot(qb) / (f.norm(b) * f.norm(b))) * x;
     }
   }
-  // Conjugate gradients to the relative residual rel. Returns the best point
-  // when the residual stops falling, and false without progress.
+  // Conjugate gradients to the relative residual rel. Return false on
+  // loss of positive curvature or exhaustion of the iteration budget.
   template <typename Solve>
   bool conjugate(const Face& f, const VectorXd& g, double lambda, double rel, int most, const Solve& pre, VectorXd& x) {
     VectorXd r = g, z = pre(r), q = z, Hq;
@@ -767,6 +805,227 @@ class GlmGroupNewton {
       const double rz1 = r.dot(z);
       q = z + (rz1 / rz) * q; rz = rz1;
     }
+    return false;
+  }
+
+  // Conjugate gradients for a problem restricted to nonzero groups
+  // (Curtis, Dai and Robinson, 2022, Algorithm 2 and Section 5). When observations
+  // greatly outnumber active coefficients, multiplying by the design
+  // at every iteration usually costs more than factoring.
+  static bool pcg_enabled() {
+    const char* e = std::getenv("SPARSENAL_GROUP_PCG");
+    return !(e && e[0] == '0');
+  }
+  const bool pcg_ = pcg_enabled();
+  int pcg_skip_ = 0, long_solves_ = 0;
+  bool try_pcg(double k) const {
+    // The partial likelihood requires two additional risk set passes
+    // per product. Use the row factorization sooner for this loss.
+    return pcg_ && !mcp_ && k >= 128 && n_ >= 128 && n_ <= 6.0 * k &&
+           (long_solves_ < 2 || n_ <= 2.0 * k) &&
+           (!cox_ || k < 2.0 * n_);
+  }
+
+  // A shared factor can give each group a large eigenvalue when the
+  // full design has only one such direction. Estimate the mean squared
+  // cosine across groups using at most eleven pairs of columns.
+  static bool use_blocks(const Face& f) {
+    const int m = (int)f.at.size(), s = std::min(12, m);
+    double sum = 0.0;
+    for (int i = 1; i < s; ++i) {
+      const auto a = f.D.col(f.copy[f.at[(size_t)(i - 1) * m / s]]);
+      const auto b = f.D.col(f.copy[f.at[(size_t)i * m / s]]);
+      const double norms = a.squaredNorm() * b.squaredNorm();
+      if (!(norms > 0.0) || !std::isfinite(norms)) return false;
+      const double d = a.dot(b);
+      sum += d * d / norms;
+    }
+    return sum < 0.04 * (s - 1);
+  }
+
+  // For nearly repeated groups, the weak curvature of a contrast
+  // between the groups is absent from either diagonal block alone.
+  // Use one block of the Jacobi preconditioner for both groups. Their
+  // coefficients and penalty terms remain separate in every calculation.
+  bool checked_pairs_ = false;
+  std::vector<int> mate_;
+  std::vector<MatrixXd> pair_gram_;
+
+  void find_pairs() {
+    checked_pairs_ = true;
+    const char* e = std::getenv("SPARSENAL_GROUP_PAIR");
+    if ((e && e[0] == '0') || alpha_ != 0.0 || P_ != X_.cols() ||
+        G_ < 4 || G_ > 600 || P_ > 12000) return;
+    // Compare the row sums of squares after normalizing each column
+    // on the same sample. Changing signs or permuting the columns leaves
+    // these sums unchanged. This heuristic only chooses a preconditioner.
+    const int rows = 96;  // try_pcg requires n >= 128
+    MatrixXd profile = MatrixXd::Zero(rows, G_);
+    VectorXd v(rows);
+    for (int g = 0; g < G_; ++g) {
+      if (size(g) < 2 || size(g) > 24) continue;
+      auto a = profile.col(g);
+      for (int j : cols_[g]) {
+        for (int i = 0; i < rows; ++i) v(i) = X_((Eigen::Index)i * n_ / rows, j);
+        const double ss = v.squaredNorm();
+        if (ss > 0.0 && std::isfinite(ss)) a.array() += v.array().square() / ss;
+      }
+      a.array() -= a.mean();
+      a.normalize();
+    }
+    int count = 0;
+    std::vector<int> mate(G_, -1);
+    for (int g = 0; g < G_; ++g) {
+      if (mate[g] >= 0 || size(g) < 2 || size(g) > 24) continue;
+      double best = 0.0, second = 0.0;
+      int h = -1;
+      for (int j = g + 1; j < G_; ++j) {
+        if (mate[j] >= 0 || size(j) != size(g)) continue;
+        const double r = profile.col(g).dot(profile.col(j));
+        if (r > best) { second = best; best = r; h = j; }
+        else second = std::max(second, r);
+      }
+      // Skip indistinguishable profiles and ambiguous matches.
+      if (h < 0 || best < 0.8 || best >= 1.0 - 1e-8 || best - second < 0.025) continue;
+      mate[g] = h;
+      mate[h] = g;
+      ++count;
+    }
+    if (8 * count >= G_) {
+      mate_.swap(mate);
+      pair_gram_.resize(G_);
+    }
+  }
+
+  // Form the two group block using all rows and the current penalty
+  // curvature. A small diagonal addition makes the preconditioner
+  // invertible when the columns are dependent. If the factorization
+  // fails, the two individual blocks are still available.
+  void pair_blocks(const Face& f, double w, const VectorXd& u,
+                   std::vector<MatrixXd>& inv, std::vector<int>& link) {
+    const int m = (int)act_.size();
+    std::vector<int> slot(G_, -1);
+    for (int b = 0; b < m; ++b) slot[act_[b]] = b;
+    for (int b = 0; b < m; ++b) {
+      const int g = act_[b], h = mate_[g];
+      if (h < 0 || slot[h] <= b) continue;
+      const int j = slot[h], d = f.sz[b];
+      MatrixXd& H = pair_gram_[g];
+      if (!H.size()) {
+        const int i = f.at[b], k = f.at[j];
+        H.resize(2 * d, 2 * d);
+        for (int a = 0; a < 2 * d; ++a) {
+          const auto x = f.D.col(f.copy[a < d ? i + a : k + a - d]);
+          for (int t = 0; t <= a; ++t) {
+            const auto y = f.D.col(f.copy[t < d ? i + t : k + t - d]);
+            H(a, t) = H(t, a) = x.dot(y) / n_;
+          }
+        }
+      }
+      MatrixXd M = w * H;
+      M.diagonal().array() += 1e-8 * M.diagonal().maxCoeff();
+      for (int l = 0; l < 2; ++l) {
+        const int a = l ? j : b;
+        const auto v = u.segment(f.at[a], d);
+        auto T = M.block(l * d, l * d, d, d);
+        T.diagonal().array() += f.across(a);
+        T.noalias() -= f.across(a) * (v * v.transpose());
+      }
+      if (!M.allFinite()) continue;
+      Eigen::LLT<Eigen::Ref<MatrixXd>> llt(M);
+      if (llt.info() != Eigen::Success) continue;
+      MatrixXd P = llt.solve(MatrixXd::Identity(2 * d, 2 * d));
+      if (!P.allFinite()) continue;
+      inv[b].swap(P);
+      link[b] = j;
+      link[j] = b;
+    }
+  }
+
+  // Block Jacobi preconditioning (Barrett et al., 1994, Section 3.2.1).
+  // With loss curvature h I and penalty curvature c(I - vv'), divide by
+  // h along the unit vector v and by h + c in orthogonal directions.
+  bool iterative(const Face& f, const VectorXd& g, double lambda, double rel, VectorXd& x) {
+    if (!try_pcg(f.k)) return false;
+    if (pcg_skip_) { --pcg_skip_; return false; }
+    const int m = (int)act_.size();
+    const bool full = use_blocks(f);
+    const double w = W_.mean();
+    if (!(w > 0.0) || !std::isfinite(w)) return false;
+    VectorXd h(m), scale(m), u(f.k);
+    std::vector<MatrixXd> inv(m);
+    for (int b = 0; b < m; ++b) {
+      const int at = f.at[b], d = f.sz[b];
+      const GroupBlock& B = factor(act_[b]);
+      const double t = B.e.mean(), c = f.across(b);
+      h(b) = w * t;
+      if (!(h(b) > 0.0 && c >= 0.0) || !std::isfinite(h(b) + c)) return false;
+      scale(b) = 1.0 / (h(b) + c);
+      auto v = u.segment(at, d);
+      v = part(f, b) / f.norm(b);
+      if (full && d > 1 && d == B.e.size() && d <= 64 && B.e.maxCoeff() > 1.5 * t) {
+        // In a correlated group use its Gram matrix instead of h I.
+        // Invert the rank one downdate in the eigenbasis already used
+        // for descent. The floor affects only the preconditioner. Compute
+        // 1 - c v' D^{-1} v as a positive sum, D = Q diag(a + c) Q'.
+        const VectorXd a = w * B.e.cwiseMax(1e-8 * t);
+        if (!(a.minCoeff() > 0.0)) return false;
+        const VectorXd z = (a.array() + c).inverse();
+        const VectorXd q = B.Q.transpose() * v;
+        const double den = (q.array().square() * a.array() * z.array()).sum();
+        if (!(den > 0.0)) return false;
+        const VectorXd y = B.Q * z.cwiseProduct(q);
+        inv[b].noalias() = (B.Q * z.asDiagonal()) * B.Q.transpose();
+        inv[b].noalias() += (c / den) * (y * y.transpose());
+      }
+    }
+    if (!checked_pairs_) find_pairs();
+    std::vector<int> link(m, -1);
+    if (!mate_.empty()) pair_blocks(f, w, u, inv, link);
+    const auto pre = [&](const VectorXd& r) {
+      VectorXd z(f.k + 1);
+      z(0) = r(0) / w;
+      for (int b = 0; b < m; ++b) {
+        const int at = f.at[b], d = f.sz[b];
+        auto out = z.segment(at + 1, d);
+        const auto t = r.segment(at + 1, d);
+        const int j = link[b];
+        if (j >= 0) {
+          if (j < b) continue;  // both parts were filled together
+          const int k = f.at[j] + 1;
+          const auto a = r.segment(k, d);
+          auto other = z.segment(k, d);
+          out.noalias() = inv[b].topLeftCorner(d, d) * t;
+          out.noalias() += inv[b].topRightCorner(d, d) * a;
+          other.noalias() = inv[b].bottomLeftCorner(d, d) * t;
+          other.noalias() += inv[b].bottomRightCorner(d, d) * a;
+        } else if (inv[b].size()) out.noalias() = inv[b] * t;
+        else {
+          const auto v = u.segment(at, d);
+          out = scale(b) * t + ((1.0 / h(b) - scale(b)) * v.dot(t)) * v;
+        }
+      }
+      return z;
+    };
+    // A product costs order n k. The cost of forming the smaller Gram
+    // matrix grows by another factor of min(n, k). Limit the number of
+    // products accordingly. The cutoffs govern work, never accuracy.
+    const int cap = std::min(100, std::max(18, std::min(f.k, n_) / 12));
+    const int before = cg;
+    if (conjugate(f, g, lambda, rel, cap, pre, x) && x.allFinite() && x.dot(g) > 0.0) {
+      VectorXd Hx;
+      multiply(f, lambda, x, Hx);
+      if (Hx.allFinite() && (Hx - g).norm() <= rel * g.norm()) {
+        // With many rows per active coefficient the cost of repeated
+        // products can exceed that of reusing the weighted Gram matrix.
+        // After two long solves, factor until the active set grows.
+        if (n_ > 2.0 * f.k) long_solves_ = cg - before > 12 ? long_solves_ + 1 : 0;
+        return true;
+      }
+    }
+    // Nearby systems usually share the same ill conditioning. Give
+    // the factored solver time to reuse its work before trying again.
+    pcg_skip_ = 64;
     return false;
   }
 
@@ -921,7 +1180,10 @@ class GlmGroupNewton {
       const double rel = std::max(0.2 * goal / res, std::min(0.03, 30.0 * res));
       const double byrow = n_ * (double)n_ * (n_ / 3.0 + 0.3 * f.k), bycol = f.k * (double)f.k * (f.k / 3.0 + 0.3 * n_);
       const bool rows = byrow < bycol;
-      auto system = [&]() { return (rows ? wide(f, full, lambda, rel, dir) : tall(f, full, lambda, rel, dir)) && dir.allFinite(); };
+      auto system = [&]() {
+        if (iterative(f, full, lambda, rel, dir)) return true;
+        return (rows ? wide(f, full, lambda, rel, dir) : tall(f, full, lambda, rel, dir)) && dir.allFinite();
+      };
       bool bent = false;
       if (!system()) {
         if (!negative(f)) return false;

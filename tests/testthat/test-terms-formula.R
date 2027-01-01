@@ -244,3 +244,22 @@ test_that("invalid formulas are reported", {
   a <- sparsenal(y ~ g1 + g2, d, nlambda = 3)
   expect_error(predict(a, d["g1"]), "no column g2")
 })
+
+test_that("matrix columns in named sets retain order, repeats and name precedence", {
+  d <- formula_data(60L)
+  d$block <- as.matrix(d[paste0("g", 1:6)])
+  colnames(d$block) <- paste0("x", 1:6)
+  sets <- list(first = c("x6", "x2", "x2"), second = c("x5", "x2"))
+  form <- y ~ group(sets)
+  design <- function(d) sparsenal:::.formula_design(form, d, list(), FALSE)
+  a <- design(d)
+  expect_identical(colnames(a$x), c("x6", "x2", "x5"))
+  expect_equal(unname(a$x), unname(d$block[, c(6, 2, 5)]))
+  expect_identical(a$design$info[[1L]]$labels, names(sets))
+  expect_equal(unname(sparsenal:::.formula_newx(a$design, d[2:4, ])$x),
+               unname(a$x[2:4, , drop = FALSE]))
+  d$x2 <- d$g4
+  expect_equal(unname(design(d)$x[, 2]), d$x2)
+  d$second <- d$block
+  expect_error(design(d), "more than one matrix")
+})

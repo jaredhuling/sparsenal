@@ -138,6 +138,11 @@ List sgl_bcd_path_cpp(const Eigen::Map<Eigen::MatrixXd> A,
   // per point; kept to p <= 2000 like the other block routes.
   // SSNAL_GRAM_CERTIFICATE=0 does not return it (comparison only).
   const bool want_gram = !cm.size() && sparsenal::lasso_gram_certificate_enabled();
+  // A path handed over by Newton has a starting vector. Reuse the
+  // Gram matrix to detect nearly proportional columns across groups,
+  // including when the certificate itself uses the original design.
+  const bool check_groups = x0.size() && !cm.size() && A.cols() <= 1600 && A.rows() >= 4 * A.cols();
+  const bool keep_gram = want_gram || check_groups;
   Eigen::MatrixXd Gram; Eigen::VectorXd Atb;
   // Engine gaps of the certificate (engine_gap.h; physical groups only).
   sparsenal::CoefPenaltySpec es = sparsenal::coef_spec_make(sparsenal::COEF_SGL, (int)gid.size(), gid, w,
@@ -146,7 +151,7 @@ List sgl_bcd_path_cpp(const Eigen::Map<Eigen::MatrixXd> A,
   auto res = sparsenal::gaussian_group_bcd_path(Am, b, lambda, gid, w, tol,
                                                 max_outer, max_inner, sigma_max, 100000,
                                                 sparsenal::GroupLassoRule(), nullptr, x0.size() ? &x0 : nullptr,
-                                                want_gram ? &Gram : nullptr, want_gram ? &Atb : nullptr,
+                                                keep_gram ? &Gram : nullptr, keep_gram ? &Atb : nullptr,
                                                 cm.size() ? &cm : nullptr,
                                                 cm.size() ? nullptr : &es, &egap, &erss);
   const int p = (int)gid.size(), nl = (int)res.size();
@@ -155,7 +160,21 @@ List sgl_bcd_path_cpp(const Eigen::Map<Eigen::MatrixXd> A,
   for (int j = 0; j < nl; ++j) { Beta.col(j) = res[j].beta; kkt(j) = res[j].kkt; iters(j) = res[j].outer; }
   List out = List::create(Rcpp::Named("diagnostics") = diagnostics.to_R(nl), _["beta"] = Beta, _["lambda"] = lambda,
                           _["kkt"] = kkt, _["iter"] = iters);
-  if (Gram.size() && p <= 2000) { out["gram"] = Gram; out["Atb"] = Atb; out["bb"] = b.squaredNorm(); }
+  if (check_groups && Gram.size()) {
+    const Eigen::VectorXd norms = Gram.diagonal().cwiseMax(0.0).cwiseSqrt();
+    const double limit = 1.0 - std::sqrt(std::numeric_limits<double>::epsilon());
+    bool alias = false;
+    for (int j = 1; j < p && !alias; ++j) if (norms(j) > 0.0) {
+      for (int i = 0; i < j; ++i) {
+        if (gid(i) != gid(j) && norms(i) > 0.0 && std::abs(Gram(i,j)) >= limit * norms(i) * norms(j)) {
+          alias = true;
+          break;
+        }
+      }
+    }
+    if (alias) out["cross_group_alias"] = true;
+  }
+  if (want_gram && Gram.size() && p <= 2000) { out["gram"] = Gram; out["Atb"] = Atb; out["bb"] = b.squaredNorm(); }
   sparsenal::engine_gap_output(out, egap, erss, nl);
   if (cm.size()) {
     // Latent fits: the certificate's relative gap of every point, from
@@ -680,6 +699,8 @@ Rcpp::List sparse_glm_sgl_sieve_path_cpp(Eigen::Map<Eigen::SparseMatrix<double>>
 // counts the leading points that were solved; the others are zero. With a
 // finite gamma the penalty is the group MCP (alpha = 0). path_stop =
 // c(dfmax, pmax, fdev, devmax, nulldev) ends the path early (`stopped`).
+// gram_tail > 0 allows a dense Gaussian group lasso path to hand at
+// least that many remaining points to Gram descent (`continue_gram`).
 // [[Rcpp::export]]
 Rcpp::List group_newton_path_cpp(const Eigen::Map<Eigen::MatrixXd> A, Eigen::VectorXd y, Eigen::VectorXd weights,
                                  Eigen::VectorXd offset, int code, Eigen::VectorXd lambda, Eigen::VectorXi group_id,
@@ -687,7 +708,8 @@ Rcpp::List group_newton_path_cpp(const Eigen::Map<Eigen::MatrixXd> A, Eigen::Vec
                                  bool intercept = true, Rcpp::Nullable<Rcpp::IntegerVector> colmap_r = R_NilValue,
                                  Rcpp::Nullable<Rcpp::NumericVector> x_init = R_NilValue,
                                  double gamma = 1e300,
-                                 Rcpp::Nullable<Rcpp::NumericVector> path_stop = R_NilValue) {
+                                 Rcpp::Nullable<Rcpp::NumericVector> path_stop = R_NilValue,
+                                 int gram_tail = 0) {
   using namespace sparsenal;
   const bool mcp = gamma < 1e300;
   const int n = A.rows(), P = group_id.size(), G = weights_grp.size(), nl = lambda.size();
@@ -720,10 +742,24 @@ Rcpp::List group_newton_path_cpp(const Eigen::Map<Eigen::MatrixXd> A, Eigen::Vec
   Eigen::MatrixXd beta;
   Eigen::VectorXd a0, kkt;
   std::vector<int> iter;
-  const int solved = solver.path(lambda, a0_init, tol, beta, a0, kkt, iter, path_stop.isNotNull() ? &rule : nullptr);
+  // The R caller supplies the Gaussian design and response divided by
+  // sqrt(n) and constant weights n, so -r / n = A beta - y.
+  const bool reuse = !cm.size() && !mcp && !intercept && code == fglm::FAM_GAUSSIAN_IDENTITY &&
+                     (weights.array() == (double)n).all() && offset.isZero(0.0) && engine_gap_enabled();
+  CoefPenaltySpec spec;
+  if (reuse) {
+    spec = coef_spec_make(COEF_SGL, P, group_id, weights_grp, VectorXd());
+    spec.alpha = alpha;
+  }
+  const int solved = solver.path(lambda, a0_init, tol, beta, a0, kkt, iter,
+                                 path_stop.isNotNull() ? &rule : nullptr, reuse ? &spec : nullptr,
+                                 gram_tail);
   Rcpp::List out = Rcpp::List::create(Rcpp::_["diagnostics"] = diagnostics.to_R(nl), Rcpp::_["beta"] = beta,
       Rcpp::_["a0"] = a0, Rcpp::_["kkt"] = kkt, Rcpp::_["iter"] = iter, Rcpp::_["solved"] = solved,
       Rcpp::_["dev"] = solver.dev, Rcpp::_["stopped"] = solver.stopped);
+  if (solver.continue_gram) out["continue_gram"] = true;
+  if (reuse && (solved == nl || solver.continue_gram))
+    engine_gap_output(out, solver.engine_gap, solver.engine_rss, solved);
   if (cm.size() && !mcp && !intercept && code == fglm::FAM_GAUSSIAN_IDENTITY && alpha == 0.0 && solved == nl) {
     // Relative duality gap from products with the physical design. The caller
     // passes unit loss: weights n and a design scaled by 1 / sqrt(n).

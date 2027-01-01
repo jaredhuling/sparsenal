@@ -373,8 +373,8 @@ sparse_glm_sgl_sieve_path_cpp <- function(X, center, scale, y, weights, offset, 
     .Call(`_sparsenal_sparse_glm_sgl_sieve_path_cpp`, X, center, scale, y, weights, offset, code, theta, var_power, lambda, group_id, weights_grp, alpha, sigma0, tol, max_irls, max_outer, max_inner, warm_beta, colmap_r, sgl_inner, a0_init)
 }
 
-group_newton_path_cpp <- function(A, y, weights, offset, code, lambda, group_id, weights_grp, alpha, a0_init, tol, intercept = TRUE, colmap_r = NULL, x_init = NULL, gamma = 1e300, path_stop = NULL) {
-    .Call(`_sparsenal_group_newton_path_cpp`, A, y, weights, offset, code, lambda, group_id, weights_grp, alpha, a0_init, tol, intercept, colmap_r, x_init, gamma, path_stop)
+group_newton_path_cpp <- function(A, y, weights, offset, code, lambda, group_id, weights_grp, alpha, a0_init, tol, intercept = TRUE, colmap_r = NULL, x_init = NULL, gamma = 1e300, path_stop = NULL, gram_tail = 0L) {
+    .Call(`_sparsenal_group_newton_path_cpp`, A, y, weights, offset, code, lambda, group_id, weights_grp, alpha, a0_init, tol, intercept, colmap_r, x_init, gamma, path_stop, gram_tail)
 }
 
 .chol_probe <- function(G, sigma, idx0, ops, rhs_seed) {

@@ -4,7 +4,7 @@
 .groupfused_glm <- function(x, y, D, id, family, lambda = NULL, nlambda = 20L,
                             ratio = .05, w = NULL, weights = rep(1, length(y)),
                             offset = rep(0, length(y)), tol = 1e-6, max_irls = 30L,
-                            max_outer = 500L, max_inner = 500L) {
+                            max_outer = 500L, max_inner = 500L, selection = TRUE) {
   if (!is.null(lambda) && (!length(lambda) || any(!is.finite(lambda) | lambda <= 0)))
     stop("Group-fused GLMs require finite, positive lambda values.")
   stopifnot(is.matrix(x), is.numeric(x), nrow(x) == length(y), ncol(x) == ncol(D),
@@ -29,7 +29,7 @@
     rows <- w[id] > 0
     fit <- .groupfused_glm(x[obs, , drop = FALSE], y[obs], D[rows, , drop = FALSE],
                            id[rows], family, lambda, nlambda, ratio, w[w > 0],
-                           weights[obs], offset[obs], tol, max_irls, max_outer, max_inner)
+                           weights[obs], offset[obs], tol, max_irls, max_outer, max_inner, selection)
     if (!all(rows)) {
       dual <- matrix(0, nrow(D), length(fit$lambda))
       dual[rows, ] <- fit$dual
@@ -46,6 +46,10 @@
   grad <- function(e) as.numeric(crossprod(x, e))
   stopifnot(length(lambda) > 0, all(is.finite(lambda)), all(lambda > 0))
   lambda <- sort(lambda, decreasing = TRUE)
+  if (selection && max_irls == 30L && max_outer == 500L && max_inner == 500L) {
+    fit <- .group_selection_path(x, y, D, id - 1L, w, lambda, tol, spec, weights, offset, base)
+    if (length(fit)) return(fit)
+  }
   rank_def <- nrow(D) > ncol(D) - ncol(N)
   loss <- function(eta) {
     if (!all(is.finite(eta))) return(Inf)

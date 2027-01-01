@@ -274,7 +274,8 @@ NULL
   matrices <- if (!is.null(data)) names(data)[vapply(data, function(v) is.matrix(v) && !is.null(colnames(v)), NA)]
   inner <- lapply(data[matrices], colnames)
   # Names of columns of the data, or of the columns of a matrix in the data.
-  known <- function(v) v %in% names(data) | v %in% unlist(inner)
+  inner_names <- unlist(inner, use.names = FALSE)
+  known <- function(v) v %in% names(data) | v %in% inner_names
   by_name <- function(v) {
     if (!is.null(data[[v]])) return(list(variable = add(.formula_variable(as.name(v), data, env)), at = NULL))
     m <- matrices[vapply(inner, function(k) v %in% k, NA)]
@@ -291,13 +292,24 @@ NULL
         if (!length(named) || !all(vapply(named, is.character, NA)))
           .formula_stop("%s must be a list of vectors with the names of columns of data", text)
         if (!sets && is.list(v)) .formula_stop("%s: a list of sets of columns is an argument of group() without by, or of hierarchy()", text)
-        absent <- setdiff(unlist(named), c(names(data), unlist(inner)))
+        absent <- setdiff(unlist(named), c(names(data), inner_names))
         found <- lapply(named, function(k) unique(k[known(k)]))
         some <- lengths(found) > 0L
         if (!any(some)) .formula_stop("%s names no column of data", text)
         if (length(absent))
           message(sprintf("%s: %d name(s) that are not columns of data are left out: %s", text, length(absent), .formula_shown(absent)))
-        return(list(text = text, sets = lapply(found[some], function(k) lapply(k, by_name)), kept = some, list = is.list(v)))
+        sets <- found[some]
+        # Lists of names often refer to a single matrix. Locate all the
+        # columns at once. A data column with the same name takes precedence.
+        keys <- unlist(sets, use.names = FALSE)
+        if (length(matrices) == 1L && !any(keys %in% names(data))) {
+          k <- add(.formula_variable(as.name(matrices), data, env))
+          at <- match(keys, inner[[1L]])
+          indices <- split(at, rep.int(seq_along(sets), lengths(sets)))
+          sets <- lapply(indices, function(index) lapply(index, function(i) list(variable = k, at = i)))
+          names(sets) <- names(found[some])
+        } else sets <- lapply(sets, function(k) lapply(k, by_name))
+        return(list(text = text, sets = sets, kept = some, list = is.list(v)))
       }
     }
     list(text = text, variable = add(.formula_variable(e, data, env)))
@@ -439,11 +451,12 @@ NULL
     }
     q <- if (is.null(dim(v$value))) 1L else ncol(v$value)
     inner <- colnames(v$value)
-    names <- if (is.null(dim(v$value))) v$text else paste0(v$text, inner %||% seq_len(q))
-    # A matrix in the data has its own column names.
-    short <- if (!is.null(inner) && is.name(v$expr)) inner else names
     keep <- at %||% seq_len(q)
-    list(f = lapply(keep, function(l) list(variable = k, type = "value", at = l, center = 0)), names = short[keep], longer = names[keep])
+    # A set may request just one of thousands of columns in a matrix.
+    longer <- if (is.null(dim(v$value))) v$text else if (!length(keep)) character() else
+      paste0(v$text, (inner %||% seq_len(q))[keep])
+    short <- if (!is.null(inner) && is.name(v$expr)) inner[keep] else longer
+    list(f = lapply(keep, function(l) list(variable = k, type = "value", at = l, center = 0)), names = short, longer = longer)
   }
   enter_all <- function(k, at = NULL) {
     f <- factors(k, at)

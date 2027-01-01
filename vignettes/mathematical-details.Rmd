@@ -682,6 +682,16 @@ $$
 
 where $h=X_g^\top r$ is computed with $\beta_g=0$. This inequality was used for the dual vector in [Section 3](#dual-vector).
 
+For squared error loss, a score need not be evaluated each time the residual changes. Let $h_g^0=X_g^\top r^0$ be the last score evaluated for a group whose coefficients are zero. Since soft thresholding is nonexpansive,
+
+$$
+\lVert S_{\alpha\lambda}(X_g^\top r)\rVert_2
+\le \lVert S_{\alpha\lambda}(h_g^0)\rVert_2
+  +\lVert X_g\rVert_{\mathrm{op}}\lVert r-r^0\rVert_2 .
+$$
+
+If the upper bound is below $(1-\alpha)\lambda w_g$, the group satisfies its optimality condition. Neither score restricts the dual scale $\theta$ below one, and the group contributes zero to the gap. The same calculation thus suffices for both the fit and its certificate.
+
 **Proximal map.** The proximal map is soft thresholding followed by shrinkage of the group,
 
 $$
@@ -698,6 +708,21 @@ $$
 
 for each nonzero group. It is zero in the direction of $\beta_g$ and positive in the directions orthogonal to it. For the sparse group lasso $\lambda$ is replaced by $(1-\alpha)\lambda$ and the signs of the nonzero coefficients are held fixed.
 
+**Solving the Newton equations.** Suppose there are $k$ free coefficients. Let $X_A$ consist of their columns in the scaled design. For squared error loss, forming $X_A^\top X_A$ takes order $nk^2$ operations. To multiply the Hessian by a vector $v$ we can instead compute $X_A^\top(X_Av)$ and add the contribution of the penalty within each nonzero group. This takes order $nk$ operations. When relatively few products suffice, the method of conjugate gradients can substantially reduce the work of a Newton step (Curtis, Dai and Robinson, 2022, Section 5).
+
+The form of the penalty Hessian suggests a way to reduce the number of products. Write $u_g=\beta_g/\lVert\beta_g\rVert_2$ and $c_g=(1-\alpha)\lambda w_g/\lVert\beta_g\rVert_2$. Suppose for the moment that the loss Hessian for group $g$ is $h_g I$ with $h_g>0$. The inverse of the resulting block $P_g=h_g I+c_g(I-u_gu_g^\top)$ is particularly simple. For any vector $r_g$,
+
+$$
+P_g^{-1}r_g=\frac{u_gu_g^\top r_g}{h_g}
+ +\frac{r_g-u_gu_g^\top r_g}{h_g+c_g}.
+$$
+
+Thus the component along the fitted coefficients is divided by $h_g$, and the component orthogonal to them by $h_g+c_g$. When the norm of the group is small, these two divisors can differ considerably.
+
+In sparsenal these blocks serve as a preconditioner for conjugate gradients (Barrett et al., 1994, Section 3.2.1). For squared error loss, $h_g$ is the average diagonal entry of the group cross product matrix. For some groups with correlated predictors the calculation uses the entire group cross product matrix in place of $h_g I$. When two groups have very similar columns, the loss may change little if the contribution of one group increases and that of the other decreases by the same amount. Separate blocks omit this dependence. For the group lasso, sparsenal can use a single block of the preconditioner for both groups. To identify candidate pairs it compares the sums of squared entries within each row of the two groups, after scaling the columns on a common sample of rows. The cross products for the block use all observations. The two groups retain their individual penalties.
+
+The products in the Newton equations retain the dependence both within and between groups. The solver checks the residual of these equations directly. If the iteration budget is exhausted or the residual is too large, it returns to a factorization of the system in the coefficients or in the observations.
+
 **Exact update of one group.** With many observations and few predictors, repeated passes over the groups can be faster than Newton steps for all groups jointly. For the Gaussian group lasso the minimization over one group has a solution that requires only a scalar equation. Let $H=X_g^\top X_g$ and $h=X_g^\top r+H\beta_g$. The problem is
 
 $$
@@ -711,6 +736,22 @@ $$
 $$
 
 which must equal $\lambda^2w_g^2$. Coordinates with $d_i=0$ do not contribute, because $h$ lies in the range of $X_g^\top$. The right side increases strictly in $\chi$ from zero to $\lVert h\rVert_2^2>\lambda^2w_g^2$, so there is a unique solution. The update is exact for any correlation within the group, and no step size has to be chosen. Repeating it over the groups gives block coordinate descent.
+
+[]{#group-path}**Choice of method along a Gaussian path.** With few nonzero groups a Newton step involves only a small part of the design. When many groups enter, each sweep of block coordinate descent may also require access to nearly the entire design. We can avoid repeated passes over the observations by computing $X^\top X$ and $X^\top y$ once. For example, a change $\delta_g$ in the coefficients of group $g$ changes the vector of scores by $-X^\top X_g\delta_g$. If group $g$ has $d_g$ predictors, this update takes order $p d_g$ operations, regardless of the number of observations.
+
+Forming $X^\top X$ takes order $np^2$ operations. Whether this cost is worthwhile depends on both the size of the active set and the number of remaining values of $\lambda$. For some long paths with many more observations than predictors, sparsenal starts with Newton steps. If sufficiently many groups enter while a substantial part of the path remains, the solver forms the cross products and continues by block coordinate descent from the last solution. The change of method leaves the objective and the sequence of penalty values unchanged. When columns in distinct groups are nearly proportional, the two methods may allocate the same fitted effect to different groups. In that case sparsenal recomputes the path with Newton steps throughout. This convention does not make the individual effects identifiable. The column `solver_route` in `fit$diagnostics` records the method at each value of $\lambda$.
+
+[]{#selection-groups}**Disjoint groups in a formula.** Consider a model specified by `group(sets) + lasso(rest)`. Suppose each predictor appears in exactly one group or in `rest`. A lasso term on a single coefficient is itself a group penalty since $\lVert(\beta_j)\rVert_2=|\beta_j|$. The entire penalty is therefore a group lasso.
+
+More generally, suppose each row $i$ of $D$ contains one nonzero entry $s_i$ in column $j(i)$ and every column occurs exactly once. Write $z_i=s_i\beta_{j(i)}$ and $A_i=X_{j(i)}/s_i$, where $A_i$ denotes a column. Then
+
+$$
+X\beta=Az,\qquad
+\lambda\sum_g w_g\lVert(D\beta)_g\rVert_2
+=\lambda\sum_g w_g\lVert z_g\rVert_2.
+$$
+
+The change of variables is invertible. The package can therefore use the group lasso solver for this problem and recover $\beta_{j(i)}=z_i/s_i$. The check of the optimality conditions and the duality gap uses the original design, contrasts and penalty weights. A row that compares two coefficients, or two rows that select the same coefficient, requires a different calculation.
 
 **Latent overlapping groups.** For the latent penalty, each group has its own copy of the shared coefficients, and the coefficient of a predictor is the sum of its copies. In terms of the copies the groups are disjoint, and the results above apply to the design in which the shared columns are repeated.
 
@@ -1401,15 +1442,15 @@ The table gives the default algorithm for each penalty with a dense design. "New
 | Penalty | Gaussian response | Other families |
 |:--|:--|:--|
 | Lasso, elastic net | Newton steps on a working set | Newton steps; constrained steps for links with a restricted domain |
-| Group lasso | Newton steps on the nonzero groups; block coordinate descent when $p\le0.7n$ and $np^2\le5\times10^8$ | Newton steps on the nonzero groups |
+| Group lasso | Newton steps on the nonzero groups, with [block coordinate descent](#group-path) from the outset when $p\le0.7n$ and $np^2\le5\times10^8$ or partway through some long paths | Newton steps on the nonzero groups |
 | Sparse group lasso | Newton steps on the nonzero groups | Newton steps on the nonzero groups |
 | Overlapping groups, direct | Newton steps with the [check for shared coefficients](#nested-regression) | The same, on the original likelihood |
 | Generalized lasso, differences on a graph | Newton steps on the sets of equal coefficients; without a design, [a linear time dynamic program for a sequence](#dense-components) and [repeated minimum cuts](https://jaredhuling.org/sparsenal/articles/computational-details.html#graph-denoising) for other graphs (Hochbaum, 2001; Chambolle and Darbon, 2009) | Newton steps, each a Gaussian problem of the same type |
 | Generalized lasso, trends | SSNAL; without a design, an exact method based on the [knots of the trend](https://jaredhuling.org/sparsenal/articles/computational-details.html#trend-knots) for orders two to four (Han and Curtis, 2015; Tibshirani, 2022) | The same within each Newton step |
 | Generalized lasso, other $D$ | SSNAL; if the rows of $D$ are independent and contain many nonzero elements, conversion to a lasso (Tibshirani and Taylor, 2011) | The same within each Newton step |
-| Group fused lasso | Newton steps on the sets of equal coefficients; SSNAL without a design and for $p>3{,}000$ | Newton steps on the original likelihood (logit, Poisson log) |
+| Group fused lasso | Newton steps on the sets of equal coefficients, the group lasso for [disjoint groups](#selection-groups), or SSNAL | Newton steps on the original likelihood (logit, Poisson log), with the group lasso available for disjoint groups |
 | MCP | Coordinate descent with [joint updates](#mcp-joint) | Newton steps |
-| Group MCP | As for the group lasso | As for the group lasso |
+| Group MCP | Block coordinate descent when $p\le0.7n$ and $np^2\le5\times10^8$, otherwise Newton steps on the nonzero groups | Newton steps on the nonzero groups |
 | Generalized MCP, group fused MCP | [Local linear approximation](#local-linear-approximation-and-group-refinement) with Newton steps between the stages | The same (logit and Poisson log for group fused MCP) |
 | Spike-and-slab lasso | SSNAL | Weighted steps with SSNAL |
 | TWIN | Coordinate descent with joint updates | Newton steps, with exact coordinate updates for the zero coefficients |
@@ -1423,6 +1464,8 @@ For Cox regression each penalty is fitted with [Newton steps](#cox-newton) on th
 
 Bareilles, G., Iutzeler, F. and Malick, J. (2023). Newton acceleration on manifolds identified by proximal gradient methods. *Mathematical Programming*, 200(1), 37 to 70. <https://doi.org/10.1007/s10107-022-01873-w>.
 
+Barrett, R., Berry, M., Chan, T. F., Demmel, J., Donato, J., Dongarra, J., Eijkhout, V., Pozo, R., Romine, C. and van der Vorst, H. (1994). *Templates for the Solution of Linear Systems: Building Blocks for Iterative Methods*. SIAM. <https://netlib.org/templates/templates.pdf>.
+
 Boyd, S., Parikh, N., Chu, E., Peleato, B. and Eckstein, J. (2011). Distributed optimization and statistical learning via the alternating direction method of multipliers. *Foundations and Trends in Machine Learning*, 3(1), 1 to 122.
 
 Breheny, P. and Huang, J. (2011). Coordinate descent algorithms for nonconvex penalized regression, with applications to biological feature selection. *The Annals of Applied Statistics*, 5(1), 232 to 253.
@@ -1432,6 +1475,8 @@ Breslow, N. (1974). Covariance analysis of censored survival data. *Biometrics*,
 Chambolle, A. and Darbon, J. (2009). On total variation minimization and surface evolution using parametric maximum flows. *International Journal of Computer Vision*, 84(3), 288 to 307. <https://doi.org/10.1007/s11263-009-0238-9>.
 
 Chiquet, J., Grandvalet, Y. and Charbonnier, C. (2012). Sparsity with sign-coherent groups of variables via the cooperative-Lasso. *The Annals of Applied Statistics*, 6(2), 795 to 830. <https://doi.org/10.1214/11-AOAS520>.
+
+Curtis, F. E., Dai, Y. and Robinson, D. P. (2022). A subspace acceleration method for minimization involving a group sparsity-inducing regularizer. *SIAM Journal on Optimization*, 32(2), 545 to 572. <https://doi.org/10.1137/21M1411111>.
 
 Dai, X. and Huling, J. D. (2018). Selection and estimation optimality in high dimensions with the TWIN penalty. arXiv:1806.01936.
 
