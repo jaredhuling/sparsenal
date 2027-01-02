@@ -693,23 +693,30 @@ ggplot(times, aes(seconds, solver, color = solver == "sparsenal")) +
   geom_text(aes(x = high * 1.25, label = ifelse(seconds < 1, sprintf("%.2g", seconds), sprintf("%.1f", seconds))),
             hjust = 0, size = 3.4) +
   facet_wrap(~panel, ncol = 2, scales = "free_y") +
-  scale_x_log10(limits = c(0.008, 60), breaks = 10^(-2:1), labels = c("0.01", "0.1", "1", "10")) +
+  scale_x_log10(limits = c(min(0.008, min(times$low) / 1.2), max(60, 3 * max(times$high))), breaks = 10^(-2:1), labels = c("0.01", "0.1", "1", "10")) +
   scale_color_manual(values = c("grey45", colors[["lasso"]]), guide = "none") +
   labs(x = "seconds", y = NULL) + plain
 ```
 
 ```{r check-speed, include=FALSE}
 sec <- function(p, s) times$seconds[times$problem == p & times$solver == s]
-ratio <- function(p) sec(p, "vennLasso") / sec(p, "sparsenal")
 span <- times[times$problem == "overlap_direct_wide" & times$solver == "sparsenal", c("low", "high")]
-stopifnot(nrow(times) == 18, all(times$excess < 1e-3), ratio("overlap_direct_wide") > 2, ratio("overlap_direct_logistic") > 10,
-          ratio("overlap_direct_tall") < 1, sec("overlap_direct_tall", "sparsenal") < 0.1, sec("overlap_latent_wide", "adelie") == min(times$seconds[times$problem == "overlap_latent_wide"]),
-          all(sapply(c("overlap_latent_tall", "overlap_latent_logistic"), function(p) abs(log(sec(p, "adelie") / sec(p, "sparsenal"))) < log(1.25))),
-          all(sapply(grep("latent", problems, value = TRUE), function(p) sec(p, "sparsenal") < min(sec(p, "gglasso"), sec(p, "sparsegl")))),
-          all(times$excess[times$solver == "sparsenal"] < 1e-12))
+stopifnot(nrow(times) == 18L, !anyNA(times$solver), !anyDuplicated(times[c("problem", "solver")]),
+          all(is.finite(times$excess)), all(times$low > 0), all(times$low <= times$seconds),
+          all(times$high >= times$seconds), all(is.finite(times$high)),
+          all(times$sets == ifelse(times$problem == "overlap_direct_wide", 20, 5)))
+direct <- grep("^overlap_direct", problems, value = TRUE)
+latent <- grep("^overlap_latent", problems, value = TRUE)
+stopifnot(all(vapply(direct, function(p) setequal(times$solver[times$problem == p],
+                                                c("sparsenal", "vennLasso")), logical(1))),
+          all(vapply(latent, function(p) setequal(times$solver[times$problem == p],
+                                                c("sparsenal", "adelie", "gglasso", "sparsegl")), logical(1))))
+tsec <- function(p, s) sprintf("%.3f", sec(p, s))
 ```
 
-For the direct penalty and a linear model, vennLasso is faster when there are many more observations than predictors, although both packages take less than 0.1 seconds. With 2,000 predictors, sparsenal is `r round(ratio("overlap_direct_wide"))` times as fast in the median dataset, and its times range from `r sprintf("%.1f", span[["low"]])` to `r sprintf("%.1f", span[["high"]])` seconds. For logistic regression it is `r round(ratio("overlap_direct_logistic"))` times as fast. The [benchmark article](benchmark.html#overlapping-groups) has times for the direct penalty with up to 100,000 observations, including Cox models. For the latent penalty, the problem is a group lasso with repeated columns, for which several packages are fast. adelie is the fastest with 2,000 predictors, and adelie and sparsenal take similar times for the two problems with 200 predictors. sparsenal is faster than gglasso and sparsegl in all three comparisons. The solutions of sparsenal had the smallest objective, up to rounding, and the objectives of the other packages at their default tolerances exceeded it by at most `r sprintf("%.2f", 100 * max(times$excess))` percent.
+The direct and latent penalties define different estimators. For the direct penalty, the median times for sparsenal and vennLasso in the linear model with 200 predictors were `r tsec("overlap_direct_tall", "sparsenal")` and `r tsec("overlap_direct_tall", "vennLasso")` seconds, respectively. With 2,000 predictors the corresponding medians were `r tsec("overlap_direct_wide", "sparsenal")` and `r tsec("overlap_direct_wide", "vennLasso")` seconds. The time for sparsenal ranged from `r sprintf("%.2f", span$low)` to `r sprintf("%.2f", span$high)` seconds across the 20 data sets. For logistic regression the medians were `r tsec("overlap_direct_logistic", "sparsenal")` and `r tsec("overlap_direct_logistic", "vennLasso")` seconds.
+
+For the latent penalty the other packages solve a group lasso with repeated columns. For example, in the linear model with 2,000 predictors the median times were `r tsec("overlap_latent_wide", "sparsenal")` seconds for sparsenal and `r tsec("overlap_latent_wide", "adelie")` for adelie. These comparisons use each package's default stopping rule. At each penalty value we compared the objective of each fit to the smallest attained for that data set and penalty. The largest relative excess over these comparisons was `r sprintf("%.3g", 100 * max(times$excess))` percent. The [benchmark article](benchmark.html#overlapping-groups) also considers the direct penalty in larger samples and in Cox regression.
 
 ## Explicit forms {#forms}
 
@@ -744,4 +751,4 @@ cat("```{=html}", "<script>", readLines("js/geometry.js"), readLines("js/slider.
 
 ---
 
-*Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.*
+*Claude assisted with the preparation of this article. Codex assisted with the revision of the timing comparison.*

@@ -3,23 +3,25 @@
 # fit, read by analysis/benchmark/summarize_selection.R. Columns: gap and kkt,
 # the fit's largest relative objective gap and KKT residual over the path;
 # nlam_diff, the number of lambdas at which its selected set differs from the
-# reference's; FI and FE, variables wrongly included and wrongly excluded,
-# summed over the lambdas; FE_rel_max, the largest reference |coefficient| of a
-# wrongly excluded variable relative to the largest reference |coefficient| at
+# reference's; FI and FE, variables included and omitted relative to the reference,
+# summed over the lambdas; FE_rel_max, the largest reference |coefficient| of an
+# omitted variable relative to the largest reference |coefficient| at
 # that lambda; FI_ref_score and FI_ref_score_min, the largest and smallest
-# reference |g_j| / lambda over the wrongly included variables (1 is the
+# reference |g_j| / lambda over the added variables (1 is the
 # threshold for entering), the minimum leaving out lambdas at which every
-# wrongly included coefficient is below 1e-12 (numerical zeros); FE_fit_score,
-# the largest fit-side |g_j| / lambda of a wrongly excluded variable;
+# added coefficient is below 1e-12 (numerical zeros); FE_fit_score,
+# the largest fit-side |g_j| / lambda of an omitted variable;
 # sens_FI_FE, FI/FE at each nonzero threshold in THR.
 #   Rscript analysis/benchmark/selection/summarize_study.R
 S <- paste0(file.path("analysis", "benchmark", "output", "selection"), "/")
 THR <- c(0, 1e-10, 1e-8, 1e-6, 1e-4); MAIN <- 2
 fs <- list.files(S, "^res_.*rds$"); rows <- list()
-mx <- function(x) if (length(x)) max(x, na.rm = TRUE) else 0
+mx <- function(x) if (!length(x)) 0 else if (all(is.na(x))) NA_real_ else max(x, na.rm = TRUE)
 for (f in fs) { r <- readRDS(paste0(S, f)); nm <- r$name
   for (lab in names(r$results)) { x <- r$results[[lab]]
     if (!is.null(x$skipped)) { rows[[length(rows) + 1]] <- data.frame(point = nm, fit = lab, setting = x$skipped); next }
+    stopifnot(identical(r$protocol, "common-grid-v2"), x$cmp$m == 50L,
+              length(x$cmp$rmse_rel) == 50L, all(is.finite(x$cmp$rmse_rel)))
     R <- x$cmp$res[seq_len(x$cmp$m)]
     pm <- function(k) { P <- lapply(R, function(z) z$per[[k]]); list(
       nd = sum(vapply(P, function(q) q$nfe + q$nfi > 0, TRUE)), fi = sum(vapply(P, `[[`, 0, "nfi")), fe = sum(vapply(P, `[[`, 0, "nfe")),
@@ -31,12 +33,17 @@ for (f in fs) { r <- readRDS(paste0(S, f)); nm <- r$name
     cd <- max(vapply(R, function(z) z$coefdiff, 0)) / max(vapply(R, function(z) z$mxref, 0))
     sens <- vapply(seq_along(THR), function(k) { p <- pm(k); sprintf("%d/%d", p$fi, p$fe) }, "")
     rows[[length(rows) + 1]] <- data.frame(point = nm, fit = lab, setting = x$label, sec = round(x$seconds, 1), gap = signif(x$max_gap, 2), kkt = signif(x$max_kkt, 2),
-      nlam_diff = a$nd, FI = a$fi, FE = a$fe, FE_maxbref = signif(a$fe_ref, 2), FE_rel_med = signif(a$fe_rel, 2), FE_rel_max = signif(a$fe_relmax, 2), FE_fit_score = signif(a$fe_fitscore, 4),
-      FI_maxbfit = signif(a$fi_fit, 2), FI_rel_med = signif(a$fi_rel, 2), FI_ref_score = signif(a$fi_refscore, 5), FI_ref_score_min = signif(a$fi_refscore_min, 5),
+      nlam_diff = a$nd, FI = a$fi, FE = a$fe, FE_maxbref = signif(a$fe_ref, 2), FE_rel_med = signif(a$fe_rel, 2), FE_rel_max = a$fe_relmax, FE_fit_score = signif(a$fe_fitscore, 4),
+      FI_maxbfit = signif(a$fi_fit, 2), FI_rel_med = signif(a$fi_rel, 2), FI_ref_score = signif(a$fi_refscore, 5), FI_ref_score_min = a$fi_refscore_min,
       coefdiff_rel = signif(cd, 2), sens_FI_FE = paste(sens, collapse = " | "),
-      ref_exactzero_same = { # does thr=0 give the same support as 1e-10 (reference side): compare nref
+      rmse_rel_max = max(x$cmp$rmse_rel), mean_diff_max = max(x$cmp$mean_max),
+      nref_total = {
         sum(vapply(R, function(z) z$nref, 0)) }) } }
-D <- do.call(rbind, lapply(rows, function(z) { for (n in c("sec","gap","kkt","nlam_diff","FI","FE","FE_maxbref","FE_rel_med","FE_rel_max","FE_fit_score","FI_maxbfit","FI_rel_med","FI_ref_score","FI_ref_score_min","coefdiff_rel","sens_FI_FE","ref_exactzero_same")) if (is.null(z[[n]])) z[[n]] <- NA; z[names(rows[[1]])[0]]; z }))
+fields <- c("sec","gap","kkt","nlam_diff","FI","FE","FE_maxbref","FE_rel_med","FE_rel_max","FE_fit_score","FI_maxbfit","FI_rel_med","FI_ref_score","FI_ref_score_min","coefdiff_rel","sens_FI_FE","rmse_rel_max","mean_diff_max","nref_total")
+D <- do.call(rbind, lapply(rows, function(z) {
+  for (n in setdiff(fields, names(z))) z[[n]] <- NA
+  z[c("point", "fit", "setting", fields)]
+}))
 options(width = 250); D <- D[order(D$point), ]
 write.csv(D, paste0(S, "summary.csv"), row.names = FALSE)
 print(D[, c("point","fit","setting","gap","kkt","nlam_diff","FI","FE")], row.names = FALSE)

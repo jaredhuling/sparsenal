@@ -24,8 +24,8 @@ v <- old$versions[setdiff(names(old$versions), "sparsenal")]
 now <- vapply(names(v), function(p) as.character(utils::packageVersion(p)), "")
 if (!identical(unname(now), unname(v))) stop("package versions changed: ", paste(names(v)[now != v], collapse = ", "))
 
-pick <- function(l, ok) {   # fastest row satisfying ok, as in summarize_scaling.R
-  hit <- which(ok & !is.na(l$seconds)); at <- if (length(hit)) hit[which.min(l$seconds[hit])] else nrow(l)
+pick <- function(l, ok) {   # first row satisfying ok, as in summarize_scaling.R
+  hit <- which(ok & !is.na(l$seconds)); at <- if (length(hit)) hit[1L] else nrow(l)
   list(at = at, reached = length(hit) > 0)
 }
 within_tol <- function(x, tol) is.finite(x) & x <= tol
@@ -57,48 +57,42 @@ for (point in unique(ms$point)) {
   }
   for (solver in unique(ms$solver[ms$point == point])) {
     d <- default_fit(point, solver)
+    complete <- d$n_missing %in% 0L && is.finite(d$max_gap) && is.finite(d$max_kkt)
     i <- which(ms$point == point & ms$solver == solver & ms$measure == "default"); stopifnot(length(i) == 1L)
     ms[i, c("reached", "seconds", "setting", "gap", "kkt", "missing", "source")] <-
-      list(TRUE, d$seconds, d$setting, d$max_gap, d$max_kkt, d$n_missing, "defaults.R")
+      list(complete, d$seconds, d$setting, d$max_gap, d$max_kkt, d$n_missing, "defaults.R")
     i <- which(tab$point == point & tab$solver == solver)
     tab[i, c("default_setting", "default_seconds", "default_accuracy", "default_gap", "default_kkt", "default_missing", "default_source")] <-
       list(d$setting, d$seconds, accuracy(point, d$max_gap, d$max_kkt), d$max_gap, d$max_kkt, d$n_missing, "defaults.R")
-    if (solver == "sparsenal") next
-    # As for sparsenal, the default setting counts toward the same-accuracy times.
+    if (solver == "sparsenal" || !complete) next
+    # The default precedes tighter comparator settings if it meets the criterion.
     a <- accuracy(point, d$max_gap, d$max_kkt)
     ok <- list(matched = within_tol(a, 1e-6), objective = within_tol(d$max_gap, 1e-6), stationary = within_tol(d$max_kkt, 1e-6))
     for (m in names(ok)[unlist(ok)]) {
       i <- which(ms$point == point & ms$solver == solver & ms$measure == m); stopifnot(length(i) == 1L)
-      if (!ms$reached[i] || d$seconds < ms$seconds[i])
-        ms[i, c("reached", "seconds", "setting", "gap", "kkt", "missing", "n_higher_stationary", "source")] <-
+      ms[i, c("reached", "seconds", "setting", "gap", "kkt", "missing", "n_higher_stationary", "source")] <-
           list(TRUE, d$seconds, d$setting, d$max_gap, d$max_kkt, d$n_missing, d$n_higher_stationary, "defaults.R")
     }
     for (target in unique(tab$target)) if (within_tol(a, target)) {
       i <- which(tab$point == point & tab$solver == solver & tab$target == target); stopifnot(length(i) == 1L)
-      if (!tab$reached[i] || d$seconds < tab$seconds[i])
-        tab[i, c("reached", "seconds", "runs", "setting", "accuracy", "n_higher_stationary")] <-
+      tab[i, c("reached", "seconds", "runs", "setting", "accuracy", "n_higher_stationary")] <-
           list(TRUE, d$seconds, d$runs, d$setting, a, d$n_higher_stationary)
     }
   }
 }
-# The other packages' times for MCP, by the KKT residual alone. The 1e-4 target
-# uses the stored runs of scaling.R where the objective had kept it unreached.
+# The archived MCP results already use stationarity for both targets.
+# Do not silently substitute measurements from a different benchmark directory.
 for (i in which(ms$key == "mcp_gaussian" & ms$solver != "sparsenal" & ms$measure == "matched")) {
-  j <- which(ms$point == ms$point[i] & ms$solver == ms$solver[i] & ms$measure == "stationary"); stopifnot(length(j) == 1L)
-  ms[i, setdiff(names(ms), "measure")] <- ms[j, setdiff(names(ms), "measure")]
-  at <- which(tab$point == ms$point[i] & tab$solver == ms$solver[i])
-  k <- at[tab$target[at] == 1e-6]
-  tab[k, c("reached", "seconds", "setting", "accuracy", "n_higher_stationary")] <-
-    list(ms$reached[i], ms$seconds[i], ms$setting[i], ms$kkt[i], ms$n_higher_stationary[i])
-  k <- at[tab$target[at] == 1e-4 & !tab$reached[at]]
-  if (length(k)) {
-    l <- readRDS(file.path("analysis", "benchmark", "output", "scaling", paste0(ms$point[i], "__", ms$solver[i], ".rds")))$ladder
-    h <- pick(l, within_tol(l$max_kkt, 1e-4))
-    if (h$reached) tab[k, c("reached", "seconds", "runs", "setting", "accuracy", "n_higher_stationary")] <-
-      list(TRUE, l$seconds[h$at], l$runs[h$at], l$setting[h$at], l$max_kkt[h$at], l$n_higher_stationary[h$at])
-  }
+  j <- which(ms$point == ms$point[i] & ms$solver == ms$solver[i] & ms$measure == "stationary")
+  if (length(j) != 1L || ms$reached[i] != ms$reached[j] ||
+      (ms$reached[i] && ms$setting[i] != ms$setting[j]))
+    stop("Regenerate the full MCP benchmark using the stationarity criterion before refreshing.")
 }
-new <- old; new$measures <- ms; new$table <- tab
+new <- old
+new$measures <- ms
+new$table <- tab
+new$baseline_revision <- old$revision
+new$revision <- new$termination <- new$complete_group_control <- NULL
 new$other_run_date <- if (is.null(old$other_run_date)) old$run_date else old$other_run_date
 new$run_date <- format(max(file.mtime(list.files(file.path(dir, "scaling"), "__sparsenal[.]rds$", full.names = TRUE))), "%Y-%m-%d")
 new$sparsenal_lib <- NULL

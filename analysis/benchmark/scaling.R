@@ -8,9 +8,12 @@
 # responses shifted by 10 noise standard deviations, delta = 1.345 times the
 # nominal noise sd).
 #
-#   Rscript analysis/benchmark/scaling.R [--quick] [--keys=<key>,...] [--solvers=<package>,...] [--out=<folder>] [--retime=qualifying]
+#   Rscript analysis/benchmark/scaling.R [--quick] [--keys=<key>,...] [--solvers=<package>,...] [--out=<folder>] [--retime=targets] [--max-n=100000]
 #
-# --retime=qualifying (the comparison with every major package) runs each ladder setting once
+# --retime=targets repeats the default and the first setting to meet each
+# accuracy criterion. The release study uses --max-n=100000. A separate
+# defaults.R run supplies sparsenal defaults when a looser setting suffices.
+# --retime=qualifying runs each ladder setting once
 # and times only the first qualifying setting reps times (median), as the
 # census does; without it every setting within the cap is timed reps times,
 # the protocol of the 2026-11-08 scaling runs. --guards
@@ -34,10 +37,10 @@
 # Blocks are cached in analysis/benchmark/output/scaling/ (quick:
 # output/scaling-quick/), so a killed run resumes.
 #
-# Grid. For the fused lasso regression (ordered predictors whose coefficients
-# are constant between 20 change points), n = 1,000 to 30,000 at p = 500 and
+# Grid with --max-n=100000. For the fused lasso regression (ordered predictors whose coefficients
+# are constant between 20 change points), n = 1,000 to 100,000 at p = 500 and
 # p = 100 to 3,000 at n = 3,000, tall designs only, because genlasso adds a
-# ridge term when p > n. For the other coefficient penalties, the n axis is n = 1,000 to 30,000 at
+# ridge term when p > n. For the other coefficient penalties, the n axis is n = 1,000 to 100,000 at
 # p = 1,000 and the p axis is p = 1,000 to 30,000 at n = 1,000; the two axes
 # share the point n = p = 1,000. The fused lasso has no design matrix and
 # varies the signal length from 1,000 to 100,000. Each point is one simulated
@@ -46,9 +49,8 @@
 # grid has 50 points down to 0.01 lambda_max when n >= p and 0.05 lambda_max
 # when p > n (0.001 for the fused lasso).
 #
-# Memory: the largest coefficient designs hold n p = 3e7 doubles (240 MB) in
-# x and in two standardized copies, plus the solvers' working copies (peak
-# about 2 GB); the guard cap is 6000 MB.
+# Each dense matrix with 100,000 rows and 1,000 columns takes 800 MB.
+# Allow for standardized copies and package workspaces before choosing max-n.
 options(sparsenal.benchmark.source_only = TRUE)
 source(file.path("analysis", "benchmark", "run.R"))
 reps <- if (quick) 1L else 3L
@@ -62,8 +64,16 @@ dir.create(odir, recursive = TRUE, showWarnings = FALSE)
 
 source(file.path("analysis", "benchmark", "scaling_grid.R"))
 grid <- scaling_grid(quick)
+max_n <- argval("max-n")
+if (!is.null(max_n)) {
+  limit <- as.numeric(max_n)
+  stopifnot(length(limit) == 1L, is.finite(limit), limit > 0)
+  grid <- Filter(function(g) g$spec$n <= limit, grid)
+  stopifnot(length(grid) > 0L)
+}
 keys <- argval("keys")
-if (identical(argval("retime"), "qualifying")) ladder_retime <- "qualifying"
+if (!is.null(argval("retime")))
+  ladder_retime <- match.arg(argval("retime"), c("every", "qualifying", "targets"))
 if (!is.null(argval("solvers"))) only_solvers <- strsplit(argval("solvers"), ",")[[1]]   # time these packages only
 if ("--guards" %in% argv) ladder_guards <- TRUE   # stall rule and predicted-cap skip (helpers.R run_ladder)
 if (!is.null(keys)) grid <- grid[vapply(grid, function(g) g$key %in% strsplit(keys, ",")[[1]], TRUE)]

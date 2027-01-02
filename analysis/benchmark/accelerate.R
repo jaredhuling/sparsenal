@@ -89,15 +89,36 @@ for (nm in points) {
   pr <- make_problem(d, if (spec$penalty == "fusedreg") "fusedreg" else spec$family)
   if (spec$penalty %in% c("fused", "fusedreg")) pr$D <- fusion_matrix_1d(spec$p)
   lam <- grid_for(spec, d, pr)
+  tol <- if (spec$penalty == "huber_lasso") eval(formals(sparsenal::fit_robust)$solver_tol) else
+    eval(formals(sparsenal::sparsenal)$tol)
   timed <- function(on) {
     use_library(on); if (!identical(as.logical(use_library(NA)), on)) stop("Apple's library is not available")
-    time_fit(function() sparsenal_fit(spec, d, pr, lam, 1e-6))
+    time_fit(function() sparsenal_fit(spec, d, pr, lam, tol))
   }
-  timed(FALSE); s <- NULL
-  for (i in 1:5) { off <- timed(FALSE); on <- timed(TRUE); s <- rbind(s, c(off$seconds, on$seconds)); if (sum(s) > 120) break }
-  objective <- function(r) as.numeric(r$value$objective)
-  out <- data.frame(point = nm, key = g$key, axis = g$axis, n = spec$n, p = spec$p, off = median(s[, 1]), on = median(s[, 2]), reps = nrow(s),
-                    certified = mean(as.logical(c(off$value$certified, on$value$certified))),
-                    objective_difference = max(abs(objective(off) - objective(on)) / abs(objective(off))))
-  print(out, digits = 3); saveRDS(out, file.path(out_dir, paste0(nm, ".rds"))); rm(d, pr, off, on); gc()
+  use_library(FALSE)
+  invisible(sparsenal_fit(spec, d, pr, lam, tol))
+  use_library(TRUE)
+  invisible(sparsenal_fit(spec, d, pr, lam, tol))
+  s <- NULL
+  err <- numeric()
+  for (i in seq_len(5L)) {
+    if ((i + match(nm, names(grid))) %% 2L == 0L) {
+      off <- timed(FALSE)
+      on <- timed(TRUE)
+    } else {
+      on <- timed(TRUE)
+      off <- timed(FALSE)
+    }
+    a <- off$value
+    b <- on$value
+    stopifnot(length(a$certified) == length(lam), length(b$certified) == length(lam),
+              all(a$certified), all(b$certified))
+    err[i] <- max(abs(a$objective - b$objective) / abs(a$objective))
+    s <- rbind(s, c(off$seconds, on$seconds))
+    if (sum(s) > 120) break
+  }
+  out <- data.frame(point = nm, key = g$key, axis = g$axis, n = spec$n, p = spec$p,
+                    off = median(s[, 1]), on = median(s[, 2]), reps = nrow(s),
+                    certified = 1, objective_difference = max(err), tol = tol)
+  print(out, digits = 3); saveRDS(out, file.path(out_dir, paste0(nm, ".rds"))); rm(d, pr, a, b, off, on); gc()
 }

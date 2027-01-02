@@ -241,6 +241,26 @@ score_point <- function(pr, a0, beta, pen) {
   v * pmax(1 - tvec / pmax(nrm, .Machine$double.xmin), 0)
 }
 
+# A separate objective bound for the reference problem with X = I.
+# For forward first differences D, u with |u| <= lambda is dual feasible.
+# If r = y - b, the gap equals ||r - D'u||^2 / 2 + lambda ||Db||_1 - u'Db.
+# This form avoids subtracting two nearly equal objective values.
+signal_reference_bound <- function(y, beta, lambda) {
+  stopifnot(length(y) == nrow(beta), length(lambda) == ncol(beta),
+            length(y) > 1L, all(is.finite(lambda)), all(lambda >= 0))
+  vapply(seq_along(lambda), function(i) {
+    b <- as.numeric(beta[, i])
+    r <- y - b
+    z <- -cumsum(r - mean(r))[-length(y)]
+    u <- pmax(-lambda[i], pmin(z, lambda[i]))
+    dt <- c(-u[1], -diff(u), u[length(u)])
+    db <- diff(b)
+    objective <- sum(r^2) / 2 + lambda[i] * sum(abs(db))
+    gap <- sum((r - dt)^2) / 2 + sum(abs(db) * pmax(0, lambda[i] - sign(db) * u))
+    if (objective > 0) gap / objective else if (gap == 0) 0 else Inf
+  }, numeric(1L))
+}
+
 # Fused lasso signal approximator (and, with grad = X'(X beta - y) and the
 # matching loss, fused lasso regression), objective 1/2 ||y - beta||^2 + lambda
 # ||D beta||_1 with D the first differences, (D beta)_i = beta_{i+1} - beta_i.
@@ -364,8 +384,9 @@ other_r_load <- function() {
 # qualifying ends the ladder (tighter settings take longer).
 # retime = "every" (the 2026-11-08 scaling protocol) times every setting reps
 # times (those within the cap); retime = "qualifying" (the census protocol) runs
-# each setting once and times only the qualifying
-# setting reps times, so a non-qualifying row has runs = 1.
+# each setting once and times only the qualifying setting reps times.
+# retime = "targets" repeats the defaults and the first setting to meet
+# each of the reported criteria, including the secondary tolerance.
 # guards = TRUE (off by default, so earlier stages are
 # unchanged) adds two rules, both shared with census.R (ladder_guard_*):
 #   stall rule  a setting that lowers neither the largest KKT residual nor the
@@ -404,8 +425,9 @@ ladder_guard_predict <- function(times) {
 }
 run_ladder <- function(solver, settings, fit_fun, score_fun, Fref, reps,
                        cap = 300, stop_after_qualify = FALSE, log = cat, retime = "every",
-                       guards = FALSE, stall_factor = 2) {
-  retime <- match.arg(retime, c("every", "qualifying"))
+                       guards = FALSE, stall_factor = 2, stationary_only = FALSE) {
+  retime <- match.arg(retime, c("every", "qualifying", "targets"))
+  seen <- rep(FALSE, 4L)
   rows <- list(); paths <- list(); floor <- NULL; first_times <- numeric(); prev <- NULL
   for (i in seq_along(settings)) {
     s <- settings[[i]]
@@ -436,7 +458,19 @@ run_ladder <- function(solver, settings, fit_fun, score_fun, Fref, reps,
     q <- sm$max_gap <= 1e-6 && sm$max_kkt <= 1e-6
     times <- first$seconds
     load <- other_r_load()
-    if ((retime == "every" && first$seconds <= cap) || q) {
+    # The first success for each reported measure is timed in full. The
+    # first comparator setting is its default. sparsenal's default may occur
+    # later in the sequence and is also timed separately in defaults.R.
+    meets <- c(q, sm$max_gap <= 1e-6, sm$max_kkt <= 1e-6,
+               (stationary_only || sm$max_gap <= 1e-4) && sm$max_kkt <= 1e-4)
+    default <- if (solver == "sparsenal") {
+      # The two tolerances can differ. Repeat either when it occurs.
+      s$tol %in% c(eval(formals(sparsenal::sparsenal)$tol),
+                   eval(formals(sparsenal::fit_robust)$solver_tol))
+    } else i == 1L
+    repeat_target <- retime == "targets" && (any(meets & !seen) || default)
+    seen <- seen | meets
+    if ((retime == "every" && first$seconds <= cap) || q || repeat_target) {
       for (r in seq_len(reps - 1L)) {
         times <- c(times, elapsed(function() fit_fun(s))$seconds)
         load <- max(load, other_r_load())

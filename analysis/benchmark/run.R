@@ -127,7 +127,8 @@ ladders <- list(
 if (quick) ladders <- lapply(ladders, function(l) l[unique(c(1, ceiling(length(l) / 2), length(l)))])
 # Ladder of a solver: run.R's own ladders above for sparsenal and the design's
 # own comparator (spec$comparator), else the registry's (comp.R), shrunk the
-# same way under --quick. The first entry is the package default. (ncvreg has
+# same way under --quick. Only the sparsenal sequence starts at settings
+# looser than the package default. (ncvreg has
 # both: run.R's MCP ladder, and the registry ladder used when it is an added
 # lasso comparator.)
 ladder_for <- function(sv, spec = NULL) {
@@ -301,6 +302,9 @@ run_design <- function(name, spec) {
                 kkt = as.numeric(f$kkt), my_kkt = sc[, "kkt"], certified = as.logical(f$certified),
                 df = if (spec$penalty %in% c("fused", "fusedreg")) colSums(abs(as.matrix(pr$D %*% cf$beta)) > 1e-8) + 1 else
                   colSums(cf$beta != 0), seconds = t$seconds, seed = seed, coefs = cf)
+    if (spec$penalty == "fused") {
+      ref$signal_bound <- signal_reference_bound(d$y, cf$beta, lam)
+    }
     saveRDS(ref, rfile)
   }
   logf(sprintf("  reference: %d of %d points certified, max KKT %.1e (recomputed %.1e), objective check %.1e, df %d to %d, %.1f s\n",
@@ -327,7 +331,7 @@ run_design <- function(name, spec) {
         function(f) score_coefs(coefs_sparsenal(f))
       res <- run_ladder(sv, ladders$sparsenal, function(s) sparsenal_fit(spec, d, pr, lam, s$tol),
                         score_fun, Fref, reps, cap = ladder_cap, stop_after_qualify = TRUE, log = logf,
-                        retime = ladder_retime, guards = ladder_guards)
+                        retime = ladder_retime, guards = ladder_guards, stationary_only = spec$penalty == "mcp")
     } else {
       lad <- ladder_for(sv, spec)
       nonmatched <- spec$penalty == "mcp" && spec$family == "binomial"
@@ -338,7 +342,7 @@ run_design <- function(name, spec) {
       res <- run_ladder(sv, lad, function(s) comparator_fit(spec, d, pr, lam, s, sv, ctx),
                         function(f) score_coefs(comparator_coefs(spec, f, length(lam), sv, ctx)),
                         Fref, reps, cap = ladder_cap, stop_after_qualify = TRUE, log = logf,
-                        retime = ladder_retime, guards = ladder_guards)
+                        retime = ladder_retime, guards = ladder_guards, stationary_only = spec$penalty == "mcp")
       if (nonmatched) {
         fp <- function(cf) max(vapply(seq_along(lam), function(j)
           ncv_fixed_point_residual(pr, cf$a0[j], cf$beta[, j], lam[j], spec$gamma), 0))
@@ -351,6 +355,15 @@ run_design <- function(name, spec) {
           ncvreg_fixed_point = fp(ref$coefs), mean_selected = mean(ref$df)))
         print(res$task)
       }
+    }
+    if (ladder_retime == "targets" && sv == "adelie" && spec$penalty == "group" &&
+        spec$family == "gaussian") {
+      ctrl <- COMP$adelie$ladder[2L]
+      stopifnot(identical(ctrl[[1L]]$tol, 1e-7))
+      res$complete_group_control <- run_ladder(sv, ctrl,
+        function(s) comparator_fit(spec, d, pr, lam, s, sv, ctx),
+        function(f) score_coefs(comparator_coefs(spec, f, length(lam), sv, ctx)),
+        Fref, reps, cap = Inf, log = logf)$ladder
     }
     res$other_r_at_start <- other_r_load()
     res$retime <- ladder_retime; res$guards <- ladder_guards

@@ -1,9 +1,146 @@
 # benchmark
 
-Matched-accuracy speed benchmark of sparsenal against glmnet, grpreg, ncvreg,
-SSLASSO and genlasso on simulated data, one design per penalty family. The
-results feed the website article `vignettes/articles/benchmark.Rmd` and the
-speed figure and table of the package README.
+The article and README report elapsed times for full paths. The main
+comparison uses the same 50 penalty values for every implementation at
+each design. The supplementary comparison of ordinary lasso fits uses
+each package's own sequence.
+
+## Reading the time ratios in the README
+
+For each model and package, divide the other package's time by the time
+for sparsenal on the same data. Take the median of these ratios over
+the data sets on which both packages returned all requested fits. In
+the common accuracy panel both fits must also meet the stated criteria
+at every penalty value. The fraction alongside the median gives the
+number of data sets used out of the number studied for that row.
+
+The first two panels use 50 penalty values from the main study, with
+a separate logarithmic scale for each stopping rule. The counts in the
+text for the full study instead select the fastest eligible alternative
+at each size, including one-dimensional fusion and denoising.
+
+The fused lasso panel and the separate graph figure use the December
+2026 study. Each path has 30 fits with the packages' usual stopping
+rules. For regression we used all five predictor counts at 3,000
+observations for each tree, grid, map and line. For denoising we used
+all seven image sizes (400 to 90,000 pixels) and all seven signal
+lengths (1,000 to 1,000,000 observations). The genlasso call computes
+the knots down to the smallest penalty and evaluates the path at the
+requested values. An arrow in the graph figure marks a run that was
+incomplete at 600 seconds. Time limits are excluded from the ratios.
+
+The command `Rscript analysis/readme/speed_fig.R` draws the graph and
+relative time figures at both widths from the stored `fused_n.rds`
+and `scaling.rds` files. To repeat the graph study, use
+`make -f analysis/Makefile benchmark-fused-n` in a fresh copy before
+drawing the figures. The graph results do not enter the counts for the
+50-value comparison.
+
+## Reproducing the main comparison
+
+Use a fresh copy with an empty `analysis/benchmark/output` directory.
+Use one process, limit numerical libraries to one thread and run on an
+otherwise idle machine. The largest designs need several GB of memory.
+A full run can take hours. Use the `--quick` option with each of the
+first three commands to check the code on small designs first.
+
+```sh
+export SPARSENAL_ACCELERATE=0
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1
+Rscript analysis/benchmark/scaling.R --retime=targets --max-n=100000
+Rscript analysis/benchmark/defaults.R --max-n=100000
+Rscript analysis/benchmark/summarize_scaling.R
+Rscript analysis/readme/speed_fig.R
+Rscript analysis/readme/time_fig.R
+```
+
+The limit on n includes 54 designs. It excludes six larger designs to
+keep working memory within the study budget. The first call at each
+setting is scored on the original problem. For each reported criterion
+the first qualifying setting in the specified order is timed three times
+including the first call. The default time is also a median of three.
+For the Gaussian group lasso, a separate fit at the default adelie
+tolerance disables early termination and sets the iteration limit to
+10 million. Its timing is stored in `complete_group_control`.
+The public drivers permit separate runs of defaults and accuracy
+comparisons. The reported study reused calls with identical arguments,
+rotated the package order and reran measurements affected by competing R
+processes. It used the same generators, settings and scoring functions.
+Each time is for a single path and excludes the search over settings.
+A comparator that returns fewer than 50 points cannot enter the comparison
+of complete paths. After an unsuccessful call of more than 120 seconds,
+the study stops trying tighter settings for that solver at that design.
+
+For denoising on a line, also inspect `signal_reference`. The table
+preserves the package certificate at the requested tolerance of 1e-10,
+the independently evaluated optimality residual and an upper bound on
+the relative objective error based on a feasible dual. The summarizer
+requires the bound to be at most 1e-10 and the common residual to be
+at most 1e-6 whenever it uses this check.
+
+For a convex problem we require both the largest signed relative objective
+excess and the largest relative KKT residual to be at most the specified
+threshold. For MCP we use the residual and also report objective excess.
+The article gives the definitions and the comparison by package. Results
+in other sections of this file may refer to separate studies.
+
+## Selection and prediction in lasso regression
+
+After the main comparison, run the following commands from the package
+root. The first three reuse the original penalty sequences for ten
+examples and compare each path with the reference. The last command
+compares the predictions and selected variables at a common penalty and
+with the penalty selected by cross validation. It also simulates 20
+additional data sets for each of Gaussian and logistic regression.
+A small check using `--quick` with `decisions.R` runs independently of
+the main comparison and writes to a separate folder.
+
+```sh
+Rscript analysis/benchmark/selection/study.R
+Rscript analysis/benchmark/selection/summarize_study.R
+Rscript analysis/benchmark/summarize_selection.R
+Rscript analysis/benchmark/selection/decisions.R
+```
+
+The fixed sequences in `selection/study.R` require full reference
+coefficients. The analysis of expected loss in `selection/decisions.R`
+requires glmnet with the `control` argument, as in version 5.2. It
+saves one record per training sample under `output/selection/cv-study`
+and writes `vignettes/articles/results/benchmark/decisions.rds`. To
+repeat a study after changing the settings or package versions use an
+empty output directory. The five folds use the same penalty grid and
+the same observations across implementations. The supplemental test
+sample is generated after all choices are fixed. Expected loss is
+calculated from the simulation model.
+
+For the additional check of sensitivity to column order, run
+`Rscript analysis/benchmark/selection/order.R` from the package root after
+`decisions.R`. This uses the 40 simulated data sets and the original folds,
+compares each method with itself and writes `order.csv` under
+`analysis/benchmark/output/selection`. With `--quick` it uses one
+training sample per family and writes `order-pilot.csv`.
+
+The columns `risk_pct` and `refit_pct` give percentage changes in expected
+prediction loss after reversing the predictors. Each uses its own fit
+in the original order for the denominator. For the second column we
+fit an unpenalized model on the selected variables using the same
+training observations. The penalty is still selected for the lasso.
+The variable sets are restored to the original order before refitting.
+The column `near_tie_pct` compares the validation losses at the two
+choices on the original validation curve.
+
+Run `Rscript analysis/benchmark/selection/threshold.R` to compare the
+two glmnet thresholds at the penalty chosen by the default fit and
+at every other penalty. This script uses the decisions and scaling
+results in `vignettes/articles/results/benchmark`. The comparison
+includes all ten designs, including the path that exceeded the 30
+second limit on refits in the separate selection table. The script
+uses the first setting that met the two numerical criteria in the
+saved scaling study. It reports any failure to meet the criteria
+in a new fit. The complete run can take several minutes. It writes
+`threshold.csv` in the same output directory as `order.csv`.
+With `--quick` it uses two of the ten designs and writes
+`threshold-pilot.csv`.
 
 ## Files
 
@@ -23,7 +160,7 @@ speed figure and table of the package README.
 - `defaults.R`: accuracy and time at each package's default setting, on every scaling point (scored by `helpers.R`) and on the census lasso cells with each package's own lambda sequence (scored by `census/score.R`); writes `vignettes/articles/results/benchmark/defaults.rds` (`benchmark-defaults`, quiet machine).
 - `broad_summary.R`: the comparison against every major package: reads the census cells of `output/census-broad/` and the scaling blocks of `output/scaling-broad/`, prints the README table (one row per penalty and family; for each package the median ratio of its time to sparsenal's at matched accuracy, the number of designs on which it reached 1e-6, and its worst KKT residual at the default), and writes `vignettes/articles/results/benchmark/broad.rds` and `man/figures/README-broad-speed.png` (`benchmark-broad-summary`; the timing stage is `benchmark-broad`).
 - `census/summarize_path.R`: the census path cells of `output/census-broad/` for every package, at matched accuracy, at a matched objective alone and at the default, into `vignettes/articles/results/benchmark/census_path.rds` for the benchmark article (`benchmark-census-path-summary`). With `--sparsenal=<cells folder>` it replaces only sparsenal's rows, and with `--defaults=<census folder>` the lasso designs of `defaults.rds` (README and article); last used 2026-12-25.
-- `selection/`: the selection check for the README. `study.R` refits ten lasso scaling points (glmnet at its default and at the first `thresh` matching the objective, and at the criterion where its time is at most 30 s; sparsenal at `tol` 1e-4 and 1e-6) on the lambda grid of each scaling reference and compares the selected sets with the reference's at every lambda; blocks in `output/selection/`. `summarize_study.R` writes `output/selection/summary.csv`, and `summarize_selection.R` (in this folder) writes `vignettes/articles/results/benchmark/selection.rds` (`benchmark-selection`).
+- `selection/`: the selection comparison for the lasso article. `study.R` refits ten lasso scaling points (glmnet at its default and at the first `thresh` matching the objective, and at the criterion where its time is at most 30 s; sparsenal at `tol` 1e-4 and 1e-6) on the lambda grid of each scaling reference and compares the selected sets with the reference's at every lambda; blocks in `output/selection/`. `summarize_study.R` writes `output/selection/summary.csv`, and `summarize_selection.R` (in this folder) writes `vignettes/articles/results/benchmark/selection.rds` (`benchmark-selection`).
 - `speed_plots.R`: the figures with the default-accuracy row, the census speed figure, the default-accuracy figure and the speedup summary (functions only), shared by the README and the article.
 - `summarize.R`: merges the blocks and writes `vignettes/articles/results/benchmark/summary.rds` through `write_results()`.
 - `output/`: cached blocks (not read by the article).
@@ -60,7 +197,7 @@ not reaching the accuracy at that ladder point.
 
 ### Ladders
 
-| solver | settings (first = package default) |
+| solver | settings in order of evaluation |
 |---|---|
 | sparsenal | `tol` = 1e-4, 1e-5, 1e-6 (default), 1e-7, 1e-8 |
 | glmnet | `thresh` = 1e-7 with `maxit` = 1e5 (default), then 1e-8 to 1e-14 with `maxit` = 1e7 |
@@ -379,12 +516,10 @@ ncvreg, sparsegl and gglasso serial only.
 Nonconvex fits (MCP, SSL, TWIN) are judged by the shared objective and by
 sparsenal's residual, not by coefficient agreement.
 
-## Build and environment
+## Environment for the November experiments
 
-The reported results use four builds of sparsenal (the original and builds 1
+The November results use four builds of sparsenal (the original and builds 1
 to 3, see Reruns), each installed from a copy of the repository working tree
 at that time with `src/*.o` removed first, compiled with `-O2` (checked in each
-install log; no `-O0`) and `R_MAKEVARS_USER` set to an empty file. Build 3
-differs from the current working tree only in code comments and in naming the
-Gram budget as a constant. Versions, CPU, R and
+install log; no `-O0`) and `R_MAKEVARS_USER` set to an empty file. Build 3 was used for the last set of reruns described above. Versions, CPU, R and
 BLAS are recorded in `summary$meta`.

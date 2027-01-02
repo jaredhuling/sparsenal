@@ -8,12 +8,12 @@ tt <- readRDS(file.path("vignettes", "articles", "results", "benchmark", "struct
 stopifnot(all(tt$finished))
 rows <- utils::read.table(sep = "|", header = TRUE, strip.white = TRUE, stringsAsFactors = FALSE, text = "
 problem                 | part                              | label
+grid                    | Fused lasso and trend filtering   | Grid
+image                   | Fused lasso and trend filtering   | Image
 line_tall               | Fused lasso and trend filtering   | Line
 line_wide               | Fused lasso and trend filtering   | Line
 line_logistic           | Fused lasso and trend filtering   | Line, logistic
 line_cox                | Fused lasso and trend filtering   | Line, Cox
-grid                    | Fused lasso and trend filtering   | Grid
-image                   | Fused lasso and trend filtering   | Image
 signal                  | Fused lasso and trend filtering   | Signal
 trend                   | Fused lasso and trend filtering   | Linear trend
 overlap_direct_tall     | Overlapping groups, direct        | Linear
@@ -52,13 +52,17 @@ fusion <- as.integer(rows$part) == 1L
 rows$color <- ifelse(fusion, sn_family_colors[["fusion"]], ifelse(rows$problem == "groupmcp_wide", sn_family_colors[["mcp"]], sn_family_colors[["lasso"]]))
 d$color <- rows$color[match(d$problem, rows$problem)]
 heads <- aggregate(y ~ part, rows, max); heads$y <- heads$y + 0.95
-rng <- c(0.045, 9000); top <- max(heads$y) + 1.15
+rng <- c(0.022, 9000); top <- max(heads$y) + 1.15
 at <- function(inches) rng[1] * 10^(-inches / decade)       # positions of the columns, left of the panel
 far <- lab$ratio * 10^(wide(lab$name) / decade) > rng[2]      # no room on the right: names left of the group of points
-stopifnot(sum(far) == 1, lab$problem[far] == "grid"); lab$ratio[far] <- min(d$ratio[d$problem == "grid"]); lab$hjust[far] <- 1
+if (any(far)) {
+  left <- tapply(d$ratio, d$problem, min)
+  lab$ratio[far] <- left[as.character(lab$problem[far])]
+  lab$hjust[far] <- 1
+}
 fig <- ggplot(d, aes(ratio, y)) +
   geom_segment(data = rows, aes(x = rng[1], xend = rng[2], yend = y), colour = "grey92", linewidth = 0.4) +
-  annotate("segment", x = 10^(1:3), xend = 10^(1:3), y = min(rows$y) - 0.6, yend = max(heads$y) + 0.4, colour = "grey92", linewidth = 0.4) +
+  annotate("segment", x = 10^c(-1, 1:3), xend = 10^c(-1, 1:3), y = min(rows$y) - 0.6, yend = max(heads$y) + 0.4, colour = "grey92", linewidth = 0.4) +
   annotate("segment", x = 1, xend = 1, y = min(rows$y) - 0.6, yend = max(heads$y) + 0.4, colour = "grey30", linewidth = 0.6) +
   geom_segment(aes(x = 1, xend = ratio, yend = y, colour = color), linewidth = 0.6, alpha = 0.4) +
   geom_point(aes(colour = color), size = 2.7) +
@@ -71,7 +75,7 @@ fig <- ggplot(d, aes(ratio, y)) +
   annotate("text", x = at(0.08), y = top, label = "sparsenal,\nseconds", hjust = 1, size = 3.4, lineheight = 0.9, colour = "grey15") +
   annotate("text", x = c(1 / 1.15, 1.15), y = top, label = c("other package\nfaster", "sparsenal\nfaster"), hjust = c(1, 0), size = 3.4, lineheight = 0.9, colour = "grey15") +
   scale_colour_identity() +
-  scale_x_log10("Time of the other package divided by the time of sparsenal (log scale)", breaks = 10^(0:3), labels = c("1", "10", "100", "1,000"), expand = expansion(0)) +
+  scale_x_log10("Time of the other package divided by the time of sparsenal (log scale)", breaks = 10^(-1:3), labels = c("0.1", "1", "10", "100", "1,000"), expand = expansion(0)) +
   scale_y_continuous(NULL, breaks = NULL, expand = expansion(0)) +
   coord_cartesian(xlim = rng, ylim = c(min(rows$y) - 0.6, top + 0.7), clip = "off") + theme_sn(12.5) +
   theme(panel.grid = element_blank(), panel.border = element_blank(), axis.ticks.y = element_blank(), axis.text.x = element_text(size = 10.5),

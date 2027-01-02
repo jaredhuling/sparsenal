@@ -2,7 +2,7 @@
 # the top panels of the scaling figures; benchmark article, section "Accuracy
 # at the default settings").
 #
-#   Rscript analysis/benchmark/defaults.R [--quick] [--part=scaling,census] [--only=<name>,...] [--reps=3]
+#   Rscript analysis/benchmark/defaults.R [--quick] [--part=scaling,census] [--only=<name>,...] [--reps=3] [--max-n=100000]
 #
 # Run from the package root, one process, under the memory guard, on a quiet
 # machine (the times are wall times). No forking; every fit is serial.
@@ -53,9 +53,8 @@
 # beside the number returned, and a path that ended early counts the rest as
 # missing ("path ended early: k of N lambdas returned").
 #
-# Memory: the largest scaling points hold n p = 3e7 doubles (240 MB) in x and
-# two standardized copies, as in scaling.R (peak about 2 GB); the census large
-# cell (n = 5000, p = 2000) is smaller. Cap 6000 MB, as for scaling.R.
+# --max-n applies only to the scaling designs. The separate census uses
+# each package's own sequence of penalty values.
 args <- commandArgs(trailingOnly = TRUE)
 argval <- function(k, default = NULL) {
   v <- sub(paste0("^--", k, "="), "", grep(paste0("^--", k, "="), args, value = TRUE))
@@ -268,6 +267,12 @@ bind_rows_fill <- function(rows) {
 res <- list(scaling = NULL, census = NULL)
 if ("scaling" %in% parts) {
   grid <- scaling_grid(quick)
+  if (!is.null(argval("max-n"))) {
+    limit <- as.numeric(argval("max-n"))
+    stopifnot(length(limit) == 1L, is.finite(limit), limit > 0)
+    grid <- Filter(function(g) g$spec$n <= limit, grid)
+    stopifnot(length(grid) > 0L)
+  }
   if (!is.null(only)) grid <- grid[intersect(names(grid), only)]
   rows <- list()
   for (nm in names(grid)) {

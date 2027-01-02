@@ -14,8 +14,10 @@ navbar:
       menu:
         - text: Getting started
           href: articles/sparsenal.html
-        - text: Speed at matched accuracy
+        - text: Computing time and numerical accuracy
           href: articles/benchmark.html
+        - text: Lasso accuracy and prediction
+          href: articles/lasso-accuracy.html
         - text: Hyperparameter tuning
           href: articles/choosing-lambda.html
         - text: Inference after selection
@@ -133,6 +135,7 @@ articles:
       - mathematical-details
       - articles/computational-details
       - articles/benchmark
+      - articles/lasso-accuracy
   - title: Gallery
     contents:
       - articles/births

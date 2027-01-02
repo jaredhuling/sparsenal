@@ -1,0 +1,554 @@
+---
+title: "Lasso accuracy, variable selection and prediction"
+description: "The effect of stopping rules on cross validation, fitted values and expected prediction loss in Gaussian and logistic regression."
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", echo = FALSE,
+                      fig.width = 7.5, fig.height = 4, dpi = 140)
+source("../_style.R")
+source("../../analysis/_common.R")
+library(sparsenal)
+options(width = 98)
+scal <- read_results("benchmark", "scaling")
+ms <- scal$measures
+e1 <- function(x) gsub("e-0", "e-", sprintf("%.1e", x))
+setting <- function(x) sub(" (default)", "", x, fixed = TRUE)
+select_result <- function(x, key, n, p, m) {
+  x[x$key == key & x$n == n & x$p == p & x$measure == m, ]
+}
+```
+
+Consider a Gaussian lasso with 1,000 observations and 1,000 predictors. At its default settings glmnet took 0.044 seconds to fit a sequence of 50 models. Requiring a small objective error and a small residual in the optimality conditions at every penalty increased the time to 20.689 seconds. Most of the additional work occurred at penalties smaller than the one chosen by cross validation.
+
+Repeating cross validation with the smaller glmnet threshold gave the same choice of penalty. At that penalty the more accurate fit included one additional predictor, whose population coefficient was zero. The expected squared prediction error of the more accurate fit was 0.024% higher. The effect of numerical accuracy on an analysis depends in part on the use of the selected model. We examine prediction with the lasso, interpretation of individual coefficients and refitting on a selected set of predictors.
+
+## Computing time for a specified numerical accuracy
+
+For the Gaussian lasso we minimize
+$$
+ F_\lambda(a,b) = \frac{1}{2n}\sum_{i=1}^n(y_i-a-x_i^\top b)^2
+              + \lambda\sum_{j=1}^p |b_j|,
+$$
+where $a$ is an intercept and the columns of $X$ are centered and have mean square one. At a fixed $\lambda$ we compare the objective of each fit with that of a reference fit obtained using sparsenal with `tol = 1e-10`. We also measure how closely each fit satisfies the first order optimality conditions using a relative Karush, Kuhn and Tucker (KKT) residual. The [timing study](benchmark.html#accuracy-of-a-solution-path) defines both measures.
+
+The convergence threshold in glmnet applies to the changes made during coordinate descent. For example, changing $b_j$ by $\delta_j$ changes the vector of fitted values by $X_j\delta_j$. The mean square of this change is $\delta_j^2$ with our standardization. For Gaussian regression glmnet uses the largest such change over a sweep in its stopping rule. Subsequent updates of correlated predictors can affect the first order conditions for a coefficient updated earlier in the sweep. Thus glmnet can meet its stopping criterion while the KKT residual we compute is larger than $10^{-6}$. See [Friedman, Hastie and Tibshirani (2010)](https://doi.org/10.18637/jss.v033.i01) and [Appendix 0 of the glmnet vignette](https://cran.r-project.org/web/packages/glmnet/vignettes/glmnet.pdf#page=34).
+
+We require each relative discrepancy to be at most $10^{-6}$. We start with the glmnet default of `thresh = 1e-7` and reduce it by factors of ten. For each accuracy requirement we report the time at the first setting tried that meets the requirement at all 50 penalties. We use the default limit of $10^5$ passes at the default threshold and increase it to $10^7$ at smaller thresholds. The times exclude the search over thresholds.
+
+```{r lasso-accuracy-example}
+timed_lasso <- function(measure, solver) {
+  z <- select_result(ms, "lasso_gaussian", 1000, 1000, measure)
+  z <- z[z$solver == solver, ]
+  stopifnot(nrow(z) == 1L, z$reached, z$missing == 0)
+  z
+}
+timed_case <- rbind(timed_lasso("default", "glmnet"), timed_lasso("objective", "glmnet"),
+                    timed_lasso("matched", "glmnet"), timed_lasso("default", "sparsenal"))
+knitr::kable(data.frame(Package = timed_case$solver, Setting = setting(timed_case$setting),
+  Criterion = c("Default", "Objective", "Both", "Default"),
+  Seconds = sprintf("%.3f", timed_case$seconds),
+  Excess = e1(timed_case$gap), KKT = e1(timed_case$kkt)),
+  row.names = FALSE, align = "lllrrr", caption =
+  "A single path of 50 solutions. The last two columns give the largest relative objective excess and KKT residual on the path. The common tolerance is 1e-6.")
+```
+
+With the objective criterion alone the time for glmnet was 0.331 seconds. A fit can have nearly the minimum objective value over a range of coefficients. The [two predictor example](#column-order) illustrates this property.
+
+```{r lasso-extract}
+dec <- read_results("benchmark", "decisions")
+demo <- "lasso_gaussian_n1000_p1000"
+g0 <- dec$path[dec$path$id == demo & dec$path$method == "glmnet", ]
+r0 <- dec$path[dec$path$id == demo & dec$path$method == "reference", ]
+j <- which.min(r0$cv)
+diffset <- g0$added + g0$omitted
+stopifnot(nrow(g0) == 50L, nrow(r0) == 50L, all(g0$lambda == r0$lambda),
+          all(g0$index == seq_len(50)), j == which.min(g0$cv))
+```
+
+## A single path and the choice of penalty
+
+The default glmnet fit and the sparsenal reference fit minimized the cross validation error at the `r j`th penalty value, $\lambda=$ `r sprintf("%.4f", r0$lambda[j])`. We used the same five folds and calculated the prediction error on the observations left out of each fit. The stronger penalties are at the left of the figure. Moving to the right allows more predictors to enter the model.
+
+```{r lasso-path-figure, fig.height=5.3, fig.width=8.2, out.width="100%", fig.cap="Gaussian lasso with 1,000 observations and 1,000 predictors. The upper panel gives the mean squared validation error for the default glmnet fit. The lower panel counts the predictors selected in only one of the two fits at the same penalty. The vertical line marks the penalty selected by both methods."}
+local({
+  old <- par(mfrow = c(2, 1), mar = c(1, 4.4, 2.0, 1.4), mgp = c(2.5, .75, 0),
+             las = 1, bty = "l", col.axis = "#394F5F", col.lab = "#14354D",
+             col.main = "#14354D", cex = .95, xaxs = "i")
+  on.exit(par(old))
+  x <- g0$index
+  line <- "#117466"
+  ink <- "#194E75"
+  select <- paste("Selected penalty", j)
+  plot(x, g0$cv, type = "n", ylab = "Mean squared error", xlab = "", xaxt = "n",
+       xlim = c(.5, 50.5), ylim = range(g0$cv) * c(.90, 1.04))
+  title(main = "Cross validation error", adj = 0, line = .55, cex.main = 1.06)
+  abline(h = axTicks(2), col = "#E5ECEF")
+  abline(v = j, col = line, lty = 2, lwd = 1.5)
+  lines(x, g0$cv, col = ink, lwd = 2.5)
+  points(j, g0$cv[j], pch = 21, col = "white", bg = line, cex = 1.5)
+  text(j + .75, mean(range(g0$cv)) + .6, select, adj = 0, col = line, font = 2, cex = .92)
+  text(j + .75, mean(range(g0$cv)) - .5,
+       sprintf("Error %.2f", g0$cv[j]), adj = 0, col = line, cex = .92)
+  par(mar = c(3.8, 4.4, 1.9, 1.4))
+  bottom <- max(diffset)
+  plot(x, diffset, type = "n", xlim = c(.5, 50.5), xlab = "", ylab = "Predictors",
+       ylim = c(0, 1.12 * bottom), yaxs = "i", xaxt = "n")
+  title(main = "Differences between the two selected sets", adj = 0, line = .5, cex.main = 1.06)
+  abline(h = axTicks(2), col = "#E5ECEF")
+  abline(v = j, col = line, lty = 2, lwd = 1.5)
+  rect(x - .33, 0, x + .33, diffset, col = ifelse(x == j, line, ink), border = NA)
+  text(j - .8, 0.6 * bottom, sprintf("%d predictor at the selected penalty", diffset[j]),
+       adj = 1, col = line, font = 2, cex = .92)
+  axis(1, at = c(1, 10, 20, 30, 40, 50))
+  mtext("Penalty index", 1, 2.15)
+  mtext("Stronger penalty", 1, 2.15, adj = 0, cex = .84)
+  mtext("Weaker penalty", 1, 2.15, adj = 1, cex = .84)
+})
+```
+
+At the selected penalty the glmnet fit included `r g0$selected[j]` variables and the reference included `r r0$selected[j]`. At the weakest penalty the fits included `r g0$selected[50]` and `r r0$selected[50]`, respectively. At that penalty `r diffset[50]` predictors belonged to only one of the two sets. We counted a predictor as selected when its absolute standardized coefficient exceeded $10^{-10}$ times the largest absolute reference coefficient at the same penalty. At the strongest penalty the exact solution has all slopes zero. The cutoff is then zero, so even a difference due to rounding can change the count.
+
+The work required for the last few fits can account for much of the computing time for the entire path. At the default threshold, glmnet made 1,274 passes over the predictors, including 188 at the last ten penalties. At `thresh = 1e-14`, 178,214 of 212,066 passes (84%) occurred at the last ten penalties. Cross validation selected the 35th penalty. The cost of computing all 50 solutions to this accuracy is of interest when the analysis uses the entire path.
+
+<details>
+<summary>Counting passes and changing the Gaussian algorithm in glmnet</summary>
+
+For each threshold we fit two paths starting at the same penalty. Subtracting the number of passes for the first 40 penalties from the number for all 50 gives the number for the last ten. The coefficients at the first 40 penalties agreed in these two fits. The number of predictors updated in a pass can vary.
+
+For 1,000 predictors glmnet uses residual updates by default. The covariance algorithm stores inner products involving the predictors that have entered the model. See [Friedman, Hastie and Tibshirani (2010), Sections 2.1 and 2.2](https://doi.org/10.18637/jss.v033.i01). With `type.gaussian = "covariance"` the median time over three calls changed from 0.044 to 0.084 seconds at the default threshold and from 20.689 to 8.591 seconds at the strictest threshold in the table. Both algorithms met the two criteria at that threshold.
+
+The following code uses the data generation script and saved penalty sequence in the package source. It runs from the root directory of the source tree with glmnet 5.2.
+
+```{r count-passes, eval=FALSE, echo=TRUE}
+options(sparsenal.benchmark.source_only = TRUE)
+source("analysis/benchmark/selection/decisions.R")
+id <- "lasso_gaussian_n1000_p1000"
+task <- .decision_tasks()[[id]]
+d <- make_design(task$spec, task$seed)
+z <- read_results("benchmark", "decisions")$path
+lambda <- z$lambda[z$id == id & z$method == "reference"]
+
+fit <- function(k, threshold, algorithm = "naive") {
+  ctl <- list(thresh = threshold, maxit = if (threshold == 1e-7) 1e5 else 1e7)
+  glmnet::glmnet(d$x, d$y, lambda = head(lambda, k),
+                 type.gaussian = algorithm, control = ctl)
+}
+for (tolerance in c(1e-7, 1e-14)) {
+  first <- fit(40, tolerance)
+  full <- fit(50, tolerance)
+  stopifnot(first$jerr == 0, full$jerr == 0, length(full$lambda) == 50,
+    max(abs(as.matrix(coef(full))[, 1:40] - as.matrix(coef(first)))) < 1e-8)
+  print(c(total = full$npasses, last_ten = full$npasses - first$npasses))
+  print(replicate(3, system.time(fit(50, tolerance, "covariance"))[["elapsed"]]))
+}
+```
+
+</details>
+
+## Estimation at the selected penalty
+
+A call to `cv.glmnet()` or `cv.sparsenal()` fits the model on the full data as well as in the training folds. For prediction at the chosen penalty we can use the solution already returned. In the preceding example five fold cross validation with the same 50 penalties took 0.249 seconds with glmnet and 0.170 seconds with sparsenal at their defaults. Both chose the 35th penalty. The 20.689 seconds in the first table refer to a different calculation in which we required high accuracy at every penalty.
+
+For an analysis requiring a more accurate solution only at the chosen penalty we also tried a separate glmnet fit at this one value. With `thresh = 1e-14` this fit took an additional 0.190 seconds and met both criteria. Its selected variables agreed with the reference. This calculation leaves the validation scores and the choice of penalty unchanged.
+
+<details>
+<summary>Reproducing the single fit and limitations of this approach</summary>
+
+The code continues the example in the section on counting passes. Each time reported is the median of three calls. The full sample is used for the last fit.
+
+```{r single-penalty, eval=FALSE, echo=TRUE}
+set.seed(task$fold1)
+fold <- sample(rep(1:5, each = nrow(d$x) / 5))
+cv.g <- glmnet::cv.glmnet(d$x, d$y, lambda = lambda, foldid = fold,
+                         nfolds = 5, type.measure = "mse", parallel = FALSE)
+cv.s <- sparsenal::cv.sparsenal(d$x, d$y, lambda = lambda, foldid = fold,
+                               nfolds = 5, type.measure = "mse",
+                               parallel = FALSE, threads = 1)
+match(c(cv.g$lambda.min, cv.s$lambda.min), lambda)
+at.choice <- glmnet::glmnet(d$x, d$y, lambda = cv.g$lambda.min,
+                            control = list(thresh = 1e-14, maxit = 1e7))
+```
+
+Each solution along a path can supply initial values for the next fit. A call with a single penalty lacks this benefit. The [glmnet documentation](https://cran.r-project.org/web/packages/glmnet/refman/glmnet.html) recommends supplying a decreasing sequence. In the Gaussian example with 1,000 observations and 10,000 predictors, fitting one penalty took 15.535 seconds with glmnet at the strict threshold and 2.282 seconds with sparsenal at its default. The corresponding full paths took 14.790 and 0.067 seconds. The numerical checks can also differ for the two calculations. For example, a logistic fit at a single penalty with `thresh = 1e-12` gave a relative KKT residual of $1.51\times 10^{-6}$ with 1,000 observations and 3,000 predictors. The resulting change in expected log loss relative to the reference was less than 0.0001%.
+
+</details>
+
+<details>
+<summary>Effect of tightening the threshold in glmnet on ten timing examples</summary>
+
+We repeated the glmnet fit on each of five Gaussian and five logistic data sets from the [timing study](benchmark.html#scaling-with-n-and-p). We fixed the penalty chosen by five fold cross validation at the default glmnet threshold. We then compared two fits on the full sample at that penalty. This calculation isolates the effect of the stopping rule on the full sample fit. The next section examines the choice of penalty.
+
+| Response | Threshold for both criteria | Selected set changed | Largest change in expected loss |
+|:--|:--|--:|--:|
+| Gaussian | $10^{-14}$ | 4 of 5 | 0.03235% |
+| Logistic | $10^{-12}$ | 0 of 5 | 0.00608% |
+
+The threshold is the first one tried that met both criteria throughout the path. The change in loss is the absolute percentage change from the default fit at the chosen penalty. The more accurate fits had lower expected loss in four examples and higher loss in six. All five changes in individual variables involved predictors with zero population coefficients. The selected sets of the more accurate glmnet fits agreed with those of the numerical reference at all ten choices.
+
+At the weakest penalty the more accurate fit had higher expected loss in each of the ten examples. The largest increase was 0.234%. A decrease in the penalized loss on the training observations need not decrease the prediction loss on new observations.
+
+</details>
+
+## Numerical accuracy in the training folds {#accuracy-in-the-folds}
+
+An accurate estimate at the chosen penalty leaves open the possibility that a smaller threshold would have changed the choice itself. We therefore repeated five fold cross validation with glmnet on the five Gaussian and five logistic data sets from the [timing study](benchmark.html#scaling-with-n-and-p). We held the observations, folds and sequence of 50 penalties fixed within each example. We compared the default threshold of $10^{-7}$ with $10^{-14}$ for Gaussian regression and $10^{-12}$ for logistic regression. For each example we took the first threshold tried that met both numerical criteria on the full sample path. We then used that threshold in the five training folds.
+
+For each setting we first selected the penalty with minimum mean validation loss. We also used the one standard error rule, which selects the largest penalty with mean loss within one estimated standard error of the minimum. We estimated the standard error by dividing the sample standard deviation of the five losses at the minimum by $\sqrt{5}$.
+
+| Rule | Same penalty | Different sets of predictors | Largest change in validation loss | Largest change in expected loss |
+|:--|--:|--:|--:|--:|
+| Minimum error | 10 of 10 | 4 of 10 | 0.04816% | 0.03235% |
+| One standard error | 10 of 10 | 1 of 10 | 0.02924% | 0.04733% |
+
+Each row compares the two thresholds for the same selection rule. The last two columns give the largest absolute percentage changes among the ten examples, relative to the values at the default threshold. The validation losses use the observations left out of the training fits. The sets of predictors and the expected losses refer to the models fitted on all observations at the selected penalty. Each change in membership involved a predictor with a zero population coefficient.
+
+Of 2,500 training solutions, 78 at the default threshold and 2,500 at the smaller threshold met both numerical criteria. At the penalty minimizing validation loss, the default full sample fit met the objective criterion in six examples and the KKT criterion in none. Despite these differences in numerical accuracy, neither rule changed its choice of penalty in any of the ten examples. For a comparison of computing time for prediction, we would therefore report the time for cross validation at the default settings. Requiring both criteria at every penalty measures the cost of a more stringent computational task.
+
+Each of the ten examples uses a single sample. We assess variation across samples in the next section. The script `threshold.R` reproduces the full sample comparison. Running it with `--folds` repeats the comparison in the training folds. These additional calculations do not enter the timings.
+
+## Cross validation on independent simulated data sets
+
+We simulated 20 additional data sets for each of two models, Gaussian and logistic regression, with $n=p=1,000$, 20 nonzero coefficients and pairwise predictor correlation 0.5. For each data set we compared the default fits of glmnet and sparsenal with a reference fit from sparsenal at `tol = 1e-10`. We also included glmnet with `thresh = 1e-9`. We used the same smaller threshold for each sample, with a limit of $10^7$ passes.
+
+Within each data set we used the same five folds and the same 50 penalty values. We calculated the mean squared error for Gaussian regression and the mean negative log likelihood for logistic regression on the observations left out of each fit. We used the value of $\lambda$ minimizing the average of the five losses. As a comparison, we repeated the reference analysis with a second random assignment to folds. This last comparison measures the effect of changing the folds alone.
+
+```{r lasso-decisions}
+choices <- dec$choices
+stopifnot(nrow(choices) == 900L, length(unique(choices$id)) == 50L,
+          nrow(dec$path) == 10000L, max(dec$path$bound[dec$path$method == "reference"]) < 1e-6)
+methods <- c(glmnet = "glmnet, default", tighter = "glmnet, thresh 1e-9",
+             sparsenal = "sparsenal, default", folds = "Reference, new folds")
+stat_set <- function(cohort0, rule0, tuning0) {
+  choices[choices$cohort == cohort0 & choices$rule == rule0 & choices$tuning == tuning0 &
+            choices$method %in% names(methods), ]
+}
+stat_table <- function(data) {
+  out <- list()
+  for (family in c("gaussian", "binomial")) for (method in names(methods)) {
+    z <- data[data$family == family & data$method == method, ]
+    if (!nrow(z)) next
+    stopifnot(!anyDuplicated(z$id))
+    out[[length(out) + 1L]] <- data.frame(
+      Response = if (family == "gaussian") "Gaussian" else "Binary", Method = methods[[method]],
+      Penalty = sum(z$index != z$ref_index), Set = sum(z$different > 0),
+      Active = sum(z$changed_truth > 0),
+      Median = sprintf("%.3g%%", 100 * median(abs(z$risk_rel))),
+      Largest = sprintf("%.3g%%", 100 * max(abs(z$risk_rel))))
+  }
+  do.call(rbind, out)
+}
+cross <- stat_set("replication", "min", "own")
+fixed <- stat_set("replication", "min", "fixed")
+se_rule <- stat_set("replication", "oneSE", "own")
+stopifnot(all(table(cross$family, cross$method) == 20L))
+knitr::kable(stat_table(cross), row.names = FALSE, align = "llrrrrr",
+  caption = paste("Each row summarizes 20 paired comparisons with the reference.",
+     "Penalty, Set and Active count the data sets with a different penalty, a different selected set",
+     "or a difference involving at least one of the 20 active predictors.",
+     "The last two columns give the median and largest absolute percentage change in expected prediction loss."))
+```
+
+Each method selected its own value of $\lambda$ in the table. The expected prediction loss is the mean loss for a new observation under the simulation model, conditional on the fitted model. A smaller loss is preferable. An absolute percentage change measures the size of a difference in either direction. The denominator is the expected loss of the reference fit. The [calculation](#lasso-risk) uses the known distribution of the predictors and outcome.
+
+The four sets of fits using the same folds selected the same penalty on all 40 data sets. The default glmnet and reference fits differed in the selection of 13 predictors across the 20 Gaussian samples and two across the 20 binary samples. All 15 had zero coefficients in the simulation. In each case the fitted coefficient that differed from zero had magnitude less than 0.04% of the largest absolute standardized coefficient in the reference model. Reducing the glmnet threshold to $10^{-9}$ reduced the number of differences from 15 to four.
+
+The largest absolute percentage change in expected loss with default glmnet was 0.0773% across the 40 samples. For Gaussian regression the default fit had lower expected loss in 13 of 20 samples. For logistic regression it had lower expected loss in three of 20 samples. In the independent test samples, 24 of 80,000 binary classifications at a probability cutoff of one half differed between the default glmnet and reference fits.
+
+The penalty choices agreed in all 20 independent training samples in each response family. For a probability $p$ of disagreement under one such design, the probability of no disagreements in 20 samples is $(1-p)^{20}$. Even at $p=0.139$ this probability is about 5%. Thus the results provide limited information on rare disagreements. The five folds and the 50 solutions from one training sample are dependent.
+
+Changing only the assignment to folds altered the choice of penalty in eight Gaussian and 11 logistic samples. Across the 40 samples, the two assignments to folds gave 404 differences in the inclusion of predictors. Those differences reflect the sensitivity of the tuning procedure to the observations in each fold. The results of the numerical comparisons alone would give little indication of this source of variation.
+
+```{r choice-effect, fig.width=8.2, fig.height=3.35, out.width="100%", fig.cap="Change in expected prediction loss at minimum validation loss. Each dot is a training sample. Within each row, a point to the left of zero indicates lower loss than the reference fit. The two comparisons use the same horizontal scale."}
+local({
+  old <- par(mar = c(4.0, 10.4, 1.0, 1.4), mgp = c(2.45, .75, 0), las = 1,
+             col.axis = "#364E60", col.lab = "#14354D", cex = .9, xaxs = "i")
+  on.exit(par(old))
+  both <- cross[cross$method %in% c("glmnet", "folds"), ]
+  v <- 100 * both$risk_rel
+  limit <- ceiling(4 * max(abs(v))) / 4
+  plot.new()
+  plot.window(xlim = c(-limit, limit), ylim = c(.4, 4.95), yaxs = "i")
+  ticks <- pretty(c(-limit, limit), n = 5)
+  abline(v = ticks, col = "#E1E9EC")
+  abline(h = c(1, 2, 3.4, 4.4), col = "#E1E9EC")
+  abline(v = 0, col = "#617B87", lwd = 1.5)
+  axis(1, at = ticks, labels = paste0(ticks, "%"))
+  mtext("Percentage change in expected prediction loss", 1, 2.6)
+  for (f in c("gaussian", "binomial")) {
+    for (u in c("glmnet", "folds")) {
+      use <- both$family == f & both$method == u
+      y <- (if (f == "gaussian") 3.4 else 1) + (u == "glmnet")
+      x <- v[use]
+      # A deterministic vertical offset distinguishes close values.
+      band <- round(x * 18 / limit)
+      dy <- ave(seq_along(x), band, FUN = function(q)
+        if (length(q) == 1) 0 else seq(-.31, .31, length.out = length(q)))
+      col <- if (u == "folds") "#905024" else "#0B6470"
+      points(x, y + dy, pch = 21, bg = grDevices::adjustcolor(col, .75),
+             col = "white", lwd = .7, cex = 1.02)
+      text(-limit, y, labels = paste(if (f == "gaussian") "Gaussian," else "Logistic,",
+        if (u == "folds") "new folds" else "glmnet"), xpd = NA, pos = 2, col = col, cex = 1)
+    }
+  }
+})
+```
+
+Agreement between the two fits on the active predictors does not imply recovery of the true model. For instance, both the reference and the default glmnet fits omitted at least one active predictor in 10 of the 20 logistic samples. A penalty chosen for prediction can also retain many predictors with zero coefficients.
+
+The default sparsenal fits selected exactly the same variables as the reference in all 40 samples. The two fits use the same software. This can favor agreement in penalized coefficients and selected sets. We count any change in membership, including a change involving a very small coefficient. The expected prediction loss and the identities of the 20 active predictors come from the data generating model.
+
+<details>
+<summary>Prediction loss after removing the irreducible variation in the outcome</summary>
+
+The denominator used for a percentage change can affect its interpretation. Suppose that $R_0$ is the expected prediction loss using the true conditional mean, $R_r$ is the expected loss of the reference model, and $R$ is the expected loss of a second fitted model. We used $100|R-R_r|/R_r$ above. When much of the prediction error is due to variation of the response about its conditional mean, this percentage can be small even for a substantial change in the estimated mean.
+
+In this additional comparison we remove the irreducible component of the loss and report
+$$
+ 100\,\frac{|R-R_r|}{R_r-R_0}.
+$$
+In the Gaussian model $R_0$ is the error variance. In the logistic model it is the expected log loss using the true conditional probabilities. We can calculate both quantities in this simulation.
+
+```{r risk-denominator}
+rsum <- do.call(rbind, lapply(c("gaussian", "binomial"), function(f) {
+  do.call(rbind, lapply(c("glmnet", "folds"), function(m) {
+    u <- choices[choices$cohort == "replication" & choices$rule == "min" &
+                 choices$tuning == "own" & choices$family == f & choices$method == m, ]
+    v <- u$ref_risk - u$signal_risk
+    stopifnot(length(v) == 20L, all(v > 0))
+    pct <- 100 * abs(u$risk_diff) / v
+    data.frame(Response = if (f == "gaussian") "Gaussian" else "Logistic",
+               Comparison = unname(methods[m]),
+               Median = sprintf("%.3f%%", median(pct)),
+               Largest = sprintf("%.3f%%", max(pct)))
+  }))
+}))
+knitr::kable(rsum, align = "llrr", row.names = FALSE, caption = paste(
+  "Absolute change as a percentage of the expected loss of the reference fit",
+  "above the minimum possible loss. The denominator is calculated separately",
+  "for each of the 20 training samples per family."))
+```
+
+These percentages are larger than those based on total prediction loss. The denominator can be close to zero for an accurate estimate of the conditional mean. We give both comparisons to make clear the scale of the differences.
+
+</details>
+
+<details>
+<summary>The one standard error rule and the ten original timing examples</summary>
+
+The one standard error rule chooses the largest penalty with mean validation loss within one standard error of the minimum. We use the standard deviation of the five fold averages at the minimum divided by $\sqrt{5}$. We use this as a selection rule.
+
+```{r decision-other}
+knitr::kable(stat_table(se_rule), row.names = FALSE, align = "llrrrrr",
+  caption = "The one standard error rule on the same 20 simulated data sets per response family.")
+knitr::kable(stat_table(stat_set("benchmark", "min", "own")), row.names = FALSE, align = "llrrrrr",
+  caption = paste("The five original timing examples per response family, using minimum validation loss.",
+                  "These examples have different sample sizes and dimensions."))
+```
+
+</details>
+
+## Two nearly identical predictors {#column-order}
+
+Two models can give nearly the same predictions even when the individual coefficients differ substantially. Consider two centered predictors with mean square one and correlation $\rho=0.9999$. Set $y=(x_1+x_2)/2$ and use the Gaussian lasso with $\lambda=0.1$. Our construction gives each predictor the same inner product with the response. The solution is unique because $|\rho|<1$. The optimality conditions give
+$$
+  \widehat b_1 = \widehat b_2 = \frac{1}{2}-\frac{\lambda}{1+\rho}
+               \simeq 0.45.
+$$
+
+We fit the same model a second time with the two columns in reverse order. In both fits we report each coefficient with its original predictor. The figure shows the final solution on a path of 50 penalties.
+
+```{r two-predictors}
+rho <- 0.9999
+angle <- 2 * pi * seq_len(100) / 100
+u <- sqrt(1 + rho) * cos(angle)
+v <- sqrt(1 - rho) * sin(angle)
+x <- cbind(x1 = u + v, x2 = u - v)
+y <- rowMeans(x)
+lambda <- exp(seq(log((1 + rho) / 2), log(0.1), length.out = 50))
+exact <- rep(0.5 - 0.1 / (1 + rho), 2)
+fit_order <- function(order, solver, control = NULL) {
+  z <- x[, order]
+  m <- if (is.null(control)) solver(z, y, lambda = lambda) else
+    solver(z, y, lambda = lambda, control = control)
+  stopifnot(length(m$lambda) == 50)
+  as.numeric(m$beta[match(1:2, order), 50])
+}
+b <- rbind(fit_order(1:2, glmnet::glmnet),
+           fit_order(2:1, glmnet::glmnet),
+           fit_order(1:2, sparsenal::sparsenal),
+           fit_order(2:1, sparsenal::sparsenal),
+           exact)
+```
+
+```{r compare-order, fig.width=7.6, fig.height=3.7, fig.alt="The default glmnet estimate assigns almost all of the coefficient to the first column supplied. The two sparsenal estimates and the exact solution give equal coefficients. The fitted values are close in all cases."}
+rms <- sqrt(colMeans((x %*% t(sweep(b, 2, exact)))^2))
+local({
+  op <- par(mar = c(2.9, .1, 1.6, .1), family = "sans", xaxs = "i", yaxs = "i")
+  on.exit(par(op))
+  plot.new()
+  plot.window(xlim = c(-.85, 1.63), ylim = c(-.24, 6.55))
+  text(-.84, 6.25, "Fit", adj = 0, font = 2, cex = .91)
+  text(-.40, 6.25, "First column", adj = 0, font = 2, cex = .91)
+  text(1.55, 6.25, "RMS change", font = 2, adj = 1, cex = .91)
+  text(.435, 6.25, "Estimated coefficient", font = 2, cex = .91)
+  at <- c(5.2, 4.25, 3.1, 2.15, .86)
+  label <- c("glmnet", "glmnet", "sparsenal", "sparsenal", "Exact")
+  navy <- "#124E71"
+  rust <- "#964216"
+  ticks <- c(0, .225, .45, .675, .9)
+  segments(ticks, -.24, ticks, 5.7, col = "#D7E0E5")
+  segments(.45, -.24, .45, 5.7, col = "#687981", lty = 3)
+  text(-.84, at, label, adj = 0, cex = .94)
+  text(-.25, at[1:4], rep(c("x1", "x2"), 2), cex = .94)
+  for (i in 1:5) {
+    segments(b[i, 1], at[i] + .14, b[i, 2], at[i] - .14, col = "#8D9BA2", lwd = 1.2)
+    points(b[i, 1], at[i] + .14, pch = 16, cex = 1.25, col = navy)
+    points(b[i, 2], at[i] - .14, pch = 17, cex = 1.25, col = rust)
+  }
+  text(1.55, at, c(ifelse(rms[1:4] < 1e-6, "< 0.000001", sprintf("%.6f", rms[1:4])), "0"),
+       adj = 1, cex = .91)
+  axis(1, at = ticks, labels = c("0", "0.225", "0.45", "0.675", "0.9"),
+       cex.axis = .85, tck = -.021, mgp = c(1.5, .35, 0))
+  points(c(-.78, -.47), c(.14, .14), col = c(navy, rust), pch = c(16, 17), cex = 1.18)
+  text(c(-.71, -.40), c(.14, .14), c("x1", "x2"), adj = 0, cex = .93)
+})
+```
+
+The RMS change is the root mean square difference between each model's fitted values and those for the exact solution on the 100 observations. The response has root mean square close to one. With glmnet 5.2 at its default settings, the first predictor supplied received a coefficient of about 0.891 and the second about 0.009. The root mean square change in fitted values was 0.0062 in either order. With `thresh = 1e-12` the two glmnet coefficients were approximately 0.455 and 0.445. We allowed up to ten million passes at this threshold. The default sparsenal fit agreed with the analytic solution to six decimal places in both orders.
+
+<details>
+<summary>Column order, convergence and sensitivity of the exact coefficients</summary>
+
+Transferring an amount $t$ from one slope to the other changes the fitted vector by $t(x_1-x_2)$. The root mean square change is $|t|\sqrt{2(1-\rho)}$. The penalty stays constant while both coefficients remain positive. In this example the increase in the objective from the solution is just $(1-\rho)t^2$.
+
+For cyclic coordinate descent with both coefficients positive, let $c_j=x_j^\top y/n$ and update the first coefficient and then the second. One sweep gives
+$$
+ b_1^+=c_1-\lambda-\rho b_2,\qquad
+ b_2^+=c_2-\lambda-\rho b_1^+.
+$$
+Subtracting the equations at the minimum gives $b_2^+-\widehat b_2=\rho^2(b_2-\widehat b_2)$. Thus the change in $b_2$ over the sweep has magnitude $(1-\rho^2)|b_2-\widehat b_2|$. For $\rho$ near one the change can be small even when the coefficient is far from its limiting value. The calculation describes a sweep with both predictors active at a fixed penalty.
+
+Changing the observations has a different effect. Replacing $y$ by $x_1$ changes the response by only $\sqrt{(1-\rho)/2}=0.0071$ in root mean square. The new exact slopes are $0.9$ and zero. A solution computed to high numerical accuracy can still be sensitive to the data. At $\rho=1$ many pairs of coefficients give the same minimum.
+
+Here is the construction and the code for the default fits, followed by two calls at the smaller threshold in glmnet 5.2.
+
+```{r order-precision, ref.label="two-predictors", echo=TRUE, eval=FALSE}
+```
+
+```{r order-strict, eval=FALSE, echo=TRUE}
+fit_order(1:2, glmnet::glmnet, list(thresh = 1e-12, maxit = 1e7))
+fit_order(2:1, glmnet::glmnet, list(thresh = 1e-12, maxit = 1e7))
+```
+
+</details>
+
+## Column order and a subsequent regression {#refitting}
+
+In the 40 simulated samples with correlation 0.5, we also reversed the columns while retaining the same observations, folds and penalties. We restored the original order before comparing the fits. With the penalty held at the value chosen in the original order, reversing the columns in glmnet changed the selected set in 13 Gaussian and four logistic samples. All 24 additions and omissions involved predictors with zero population coefficients. With `thresh = 1e-9` the selected set changed in four Gaussian samples and one logistic sample. With sparsenal at its default tolerance and at `tol = 1e-10` the selected set remained the same in both orders in every sample.
+
+Suppose that we use the lasso to select variables and then fit an ordinary linear or logistic regression on those variables. A coefficient very close to zero may have little effect on lasso predictions. If the variable enters the subsequent regression, its coefficient is estimated without shrinkage. We fit this regression on the original training observations with an intercept. We kept the penalty chosen for the lasso.
+
+| Response | Fit | Median change in loss | Largest change in loss |
+|:--|:--|--:|--:|
+| Gaussian | Lasso | 0.0160% | 0.0431% |
+| Gaussian | Least squares after selection | 0.0697% | 0.7631% |
+| Logistic | Lasso | 0.0025% | 0.0136% |
+| Logistic | Logistic regression after selection | 0% | 1.1864% |
+
+Each row compares two orders of the predictors in glmnet at its default threshold. We report absolute differences in expected loss as a percentage of the loss in the original order for the indicated fit. Each row includes all 20 samples for that response. For example, the two logistic regressions used identical predictors in 16 samples. The median change after refitting was therefore zero.
+
+<details>
+<summary>Reselecting the penalty after reversing the columns</summary>
+
+Repeating cross validation changed the penalty in two Gaussian samples, each by one position. In the original order the validation losses at the adjacent choices differed by 0.0078% and 0.0057%. In one sample the two models included 91 and 112 predictors. The change in expected squared prediction error was 0.181% for the lasso and 2.694% after refitting. The script `order.R` gives the results for each sample. In these calculations we selected the penalty using the lasso predictions. An analyst intending to use the second regression for prediction could instead evaluate the entire procedure on held out observations, including the selection step.
+
+</details>
+
+## Selected variables over the full path
+
+We used five Gaussian and five logistic designs from the [timing study](benchmark.html#scaling-with-n-and-p) to examine the effect of numerical accuracy on variable selection. The reference is a sparsenal fit with `tol = 1e-10`.
+
+```{r selection}
+sel0 <- read_results("benchmark", "selection")
+sel <- sel0$table
+sel <- sel[!is.na(sel$nlam_diff), ]
+labels <- c("glmnet default" = "glmnet, default", "glmnet gap<=1e-6" = "glmnet, objective",
+            "glmnet gap&KKT<=1e-6" = "glmnet, both criteria", "sparsenal tol=0.0001" = "sparsenal, tolerance 1e-4",
+            "sparsenal tol=1e-06" = "sparsenal, default")
+stopifnot(all(sel$fit %in% names(labels)), all(sel$nlam_diff <= sel0$nlambda),
+          !anyDuplicated(sel[c("point", "fit")]))
+sfit <- function(s) sel[sel$fit == s, ]
+sg_def <- sfit("glmnet default")
+sg_obj <- sfit("glmnet gap<=1e-6")
+ss6 <- sfit("sparsenal tol=1e-06")
+stopifnot(nrow(sg_def) == 10L, nrow(ss6) == 10L)
+rows <- lapply(names(labels), function(s) {
+  z <- sfit(s)
+  if (!nrow(z)) return(NULL)
+  a <- data.frame(Setting = labels[[s]], Designs = nrow(z),
+                  Different = sprintf("%d of %d", sum(z$nlam_diff), nrow(z) * sel0$nlambda),
+                  Added = sum(z$FI), Omitted = sum(z$FE))
+  if (!is.null(z$rmse_rel_max))
+    a[["Maximum RMS change"]] <- sprintf("%.4g%%", 100 * max(z$rmse_rel_max))
+  a
+})
+knitr::kable(do.call(rbind, rows), row.names = FALSE, caption =
+  "The Different column counts penalty values with a different selected set from the reference. Added and omitted count individual coefficients over all penalty values. The RMS change compares fitted responses with the reference, as a percentage of the root mean square error of the intercept-only model.")
+```
+
+The comparison for the objective criterion used the first glmnet threshold giving a relative excess of at most $10^{-6}$ over the entire path. The joint criterion also required the KKT residual to be at most $10^{-6}$. For the joint criterion in this table we repeated only fits for which a qualifying path took at most 30 seconds. The direct comparison of the two glmnet thresholds at the selected penalty included all ten examples.
+
+A difference in the selected set at a given penalty value need not imply a material change in fitted values. The last column measures changes in the training sample, including changes in fitted probabilities for logistic regression. In the ten examples, the two default methods selected the same penalty by cross validation. Differences close to zero at the first penalty and differences in larger models at weak penalties contribute to the counts over a full path.
+
+## Expected prediction loss {#lasso-risk}
+
+Let $(a,b)$ denote the intercept and slopes in the units of the original predictors. For a new observation $X\sim N(0,\Sigma)$, $\Sigma=(1-\rho)I+\rho\mathbf{1}\mathbf{1}^{\top}$, with $\rho=0.5$. Let $\beta_*$ denote the slope vector in the simulation. The Gaussian response has mean $X^\top\beta_*$ and error variance $\sigma^2$. Its expected squared prediction error is
+$$
+  \sigma^2 + a^2 + (b-\beta_*)^\top\Sigma(b-\beta_*).
+$$
+For the binary response write $p(t)=1/(1+e^{-t})$, with conditional probability $p(X^\top\beta_*)$. Let $v=b^\top\Sigma b$, $s^2=\beta_*^\top\Sigma\beta_*$ and $c=b^\top\Sigma\beta_*$. The expected negative log likelihood per observation is
+$$
+ E_Z\log\{1+\exp(a+\sqrt{v}\,Z)\}-a/2
+   - c\, E_Z[p(sZ)\{1-p(sZ)\}],\qquad Z\sim N(0,1).
+$$
+In fact, $E[p(X^\top\beta_*)]=1/2$ by symmetry. Conditioning on $X^\top\beta_*$ gives
+$E[X^\top b\,p(X^\top\beta_*)]=(c/s)E[Zp(sZ)]$.
+Integration by parts in the standard normal density gives the last term in the display. We evaluated the two expectations by numerical integration. Each fitted model was also evaluated on the same independent sample of 4,000 observations for that simulation. The calculation of expected loss reduces the variation due to the particular test sample.
+
+The simulation fixes the Gaussian noise variance or the logistic slope multiplier using the training design. We hold these values fixed for all new observations. Thus the reported risks refer to new observations from that model. The timing examples and these simulations do not cover every dependence structure, signal strength or choice of penalty sequence.
+
+
+## Bounds for the fitted means
+
+Let $F$ denote the penalized objective with the loss averaged over the $n$ training observations. Suppose an estimate has objective value $F$ and that $d$ is a lower bound on the minimum possible value $F_*$. If $U=F-d$, the root mean square difference from the optimal fitted means on those observations is at most $\sqrt{2U}$ for Gaussian regression and $\sqrt{U/2}$ for logistic regression on the probability scale. These bounds hold for a fixed penalty. The absolute objective difference enters the bound.
+
+<details>
+<summary>Derivation and numerical checks</summary>
+
+Write $F(a,b)=L(\eta)+\lambda\|b\|_1$, where $\eta=a\mathbf 1+Xb$ and $X$ has centered columns with mean square one. At a minimum $(a_*,b_*)$, write $\eta_*=a_*\mathbf 1+Xb_*$ and $h=\nabla L(\eta_*)$. The first order conditions give $\mathbf 1^\top h=0$ and $-X^\top h\in\lambda\partial\|b_*\|_1$. By the subgradient inequality,
+$$
+ F(a,b)-F_* \ \ge\
+ L(\eta)-L(\eta_*)-h^\top(\eta-\eta_*).
+$$
+For the Gaussian loss $\|y-\eta\|_2^2/(2n)$ the right side is $\|\eta-\eta_*\|_2^2/(2n)$. For the logistic loss it is the average of the Bernoulli relative entropies $D(p_{*i}\|p_i)$, with $p_i=p(\eta_i)$. As a function of $q$, $D(q\|p)$ has second derivative $1/[q(1-q)]\ge4$. Its value and derivative vanish at $q=p$. Thus $D(q\|p)\ge2(q-p)^2$, giving the bound for probabilities.
+
+For the Gaussian model any $v$ satisfying $\mathbf 1^\top v=0$ and $\|X^\top v/n\|_\infty\le\lambda$ gives $d=(v^\top y-\|v\|_2^2/2)/n$ by completing the square. We center and rescale the residuals to construct $v$. For logistic regression let $v=q-y$ satisfy the same constraints with $0\le q_i\le1$. The inequality $\log(1+e^t)\ge q_i t-q_i\log q_i-(1-q_i)\log(1-q_i)$ gives the average Bernoulli entropy of $q$ as a lower bound. We adjust the intercept and rescale $q-y$ to meet the constraints. We check the constraints in floating point arithmetic. At each penalty we take the largest lower bound across the fits.
+
+```{r accuracy-bound}
+d0 <- subset(dec$path, method == "reference")
+gx <- subset(dec$path, method == "glmnet")
+stopifnot(max(d0$bound) < 1e-6, all(gx$training <= gx$limit + 1e-7))
+```
+
+The largest relative difference between the reference objective and its own dual value over the `r format(nrow(d0), big.mark = ",")` reference solutions was `r e1(max(d0$bound))`. The triangle inequality bounds the distance between any two computed solutions on the training observations by the sum of their bounds. The largest observed root mean square change in fitted responses between the default glmnet and reference fits was `r sprintf("%.3g%%", 100 * max(gx$training_rel))` of the error of the model with only an intercept. The largest corresponding upper bound was `r sprintf("%.3g%%", 100 * max(gx$limit_rel))`.
+
+</details>
+
+## Reproducing the comparison
+
+The simulations used sparsenal and glmnet `r dec$versions[["glmnet"]]`. Each comparison uses one set of penalty values determined by the full training sample and supplied to each fold. We calculated the losses and selected the penalty using the same code for each fit. This comparison isolates differences between fitted paths. The defaults of cross validation functions can differ. The [analysis scripts](https://github.com/jaredhuling/sparsenal/tree/main/analysis/benchmark/selection) specify the data generation, folds, stopping thresholds and numerical checks.
+
+---
+
+*Codex assisted with the preparation of this article.*

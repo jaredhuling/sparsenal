@@ -13,8 +13,8 @@ scaling_plot_data <- function(tb) {
   tb$panel <- factor(lab[tb$key], levels = lab)
   tb$pkg <- ifelse(tb$solver == "sparsenal", "sparsenal", "other package")
   tb$status <- ifelse(tb$reached, "reached target",
-                 ifelse(tb$n_higher_stationary > 0, "different local solution", "not reached (time of slowest run tried)"))
-  tb$status <- factor(tb$status, c("reached target", "not reached (time of slowest run tried)", "different local solution"))
+                 ifelse(tb$n_higher_stationary > 0, "different local solution", "not reached (last setting tried)"))
+  tb$status <- factor(tb$status, c("reached target", "not reached (last setting tried)", "different local solution"))
   tb$row <- factor(ifelse(tb$target == 1e-6, "Accuracy 1e-6\n(sparsenal default)", "Accuracy 1e-4"),
                    c("Accuracy 1e-6\n(sparsenal default)", "Accuracy 1e-4"))
   base_p <- c(lasso_gaussian = 1000, lasso_binomial = 1000, group_gaussian = 1000, mcp_gaussian = 1000,
@@ -46,7 +46,7 @@ draw_scaling <- function(d, xvar, xlab, all_packages = FALSE) {
                   labels = function(b) format(b, scientific = FALSE, drop0trailing = TRUE, trim = TRUE)) +
     scale_colour_manual(NULL, values = if (all_packages) c(sparsenal = sn_family_colors[["lasso"]], sn_package_colors) else
                           c(sparsenal = sn_family_colors[["lasso"]], `other package` = "grey45")) +
-    scale_shape_manual(NULL, values = c(`reached target` = 16, `not reached (time of slowest run tried)` = 21,
+    scale_shape_manual(NULL, values = c(`reached target` = 16, `not reached (last setting tried)` = 21,
                                         `different local solution` = 4), drop = FALSE) +
     theme_sn(9.5) + theme(strip.text.y = element_text(angle = 0, hjust = 0))
 }
@@ -58,9 +58,9 @@ scaling_labels <- c(lasso_gaussian = "Lasso", lasso_binomial = "Logistic lasso",
                     mcp_gaussian = "MCP", fused_regression = "Fused lasso\non a line",
                     fused_signal = "Fused lasso\nfor a signal", huber_lasso = "Huber lasso")
 # Row labels of the measures (summarize_scaling.R) and of the 1e-4 target.
-scaling_rows <- c(matched = "Objective and KKT\nwithin 1e-6", objective = "Objective within 1e-6\n(KKT ignored)",
+scaling_rows <- c(matched = "Primary criteria\nat 1e-6", objective = "Objective within 1e-6\n(KKT ignored)",
                   stationary = "KKT within 1e-6\n(objective ignored)", default = "Default settings",
-                  loose = "Objective and KKT\nwithin 1e-4")
+                  loose = "Primary criteria\nat 1e-4")
 
 # The membership of each point in the n axis (p fixed) and the p axis (n fixed).
 scaling_axes <- function(tb) {
@@ -79,8 +79,8 @@ scaling_axes <- function(tb) {
 # are names of scaling_rows; "loose" is the 1e-4 row of scal$table.
 # fastest = TRUE replaces the other packages at each point and measure by the
 # fastest of them that met the measure (solver "fastest other package"); when
-# none did, the row is a lower bound for that package, the smallest over the
-# packages of the time of the last setting each ran, with reached = FALSE.
+# none did, return an unavailable time and reached = FALSE. The times of
+# unsuccessful attempts remain available in the individual package rows.
 scaling_long <- function(scal, measures = c("matched", "objective"), fastest = FALSE) {
   ms <- scal$measures[scal$measures$measure %in% measures,
                       c("key", "n", "p", "solver", "measure", "seconds", "reached", "n_higher_stationary")]
@@ -94,8 +94,8 @@ scaling_long <- function(scal, measures = c("matched", "objective"), fastest = F
     o <- do.call(rbind, lapply(split(o, interaction(o$key, o$n, o$p, o$measure, drop = TRUE)), function(z) {
       r <- z[z$reached, ]
       if (nrow(r)) { r <- r[which.min(r$seconds), ]; r$who <- r$solver }
-      else { r <- z[which.min(z$seconds), ]; r$who <- "none" }
-      r$n_higher_stationary <- max(z$n_higher_stationary, na.rm = TRUE)
+      else { r <- z[1L, ]; r$who <- "none"; r$seconds <- NA_real_ }
+      r$n_higher_stationary <- max(0L, z$n_higher_stationary, na.rm = TRUE)
       r$solver <- "fastest other package"; r }))
     s <- ms[ms$solver == "sparsenal", ]; s$who <- "sparsenal"
     ms <- rbind(s, o)
@@ -104,8 +104,8 @@ scaling_long <- function(scal, measures = c("matched", "objective"), fastest = F
   ms$panel <- factor(scaling_labels[ms$key], scaling_labels)
   ms$status <- ifelse(ms$reached, "reached target",
                  ifelse(ms$key == "mcp_gaussian" & ms$measure %in% c("matched", "objective", "loose") & ms$n_higher_stationary > 0,
-                        "different local solution", "not reached (time of slowest run tried)"))
-  ms$status <- factor(ms$status, c("reached target", "not reached (time of slowest run tried)", "different local solution"))
+                        "different local solution", "not reached (last setting tried)"))
+  ms$status <- factor(ms$status, c("reached target", "not reached (last setting tried)", "different local solution"))
   scaling_axes(ms)
 }
 
@@ -127,6 +127,9 @@ draw_package_scaling <- function(scal, keys, axis, measures = c("matched", "obje
              data.frame(key = tm$key, x = tm[[xvar]], y = tm$seconds, solver = tm$solver, row = as.character(tm$row),
                         open = tm$status != "reached target", cross = tm$status == "different local solution"))
   d$panel <- model(d$key); d$row <- factor(d$row, rows); d$fill <- ifelse(d$open, "open", d$solver)
+  # The last unsuccessful setting is a diagnostic observation. It should
+  # never form an endpoint of a line giving time to the requested accuracy.
+  d <- d[is.finite(d$y) & d$y > 0, ]
   d <- d[order(d$solver == "sparsenal", d$x), ]                       # sparsenal drawn last
   # name (and, with more than two packages, a small marker) at the right end of each line, moved apart where they would overlap
   # (gap: the height of a name as a fraction of the panel)
@@ -148,7 +151,8 @@ draw_package_scaling <- function(scal, keys, axis, measures = c("matched", "obje
     g <- ggplot(z, aes(x, y, group = solver)) +
       (if (first) geom_hline(yintercept = 1e-6, linetype = "dashed", colour = "grey45", linewidth = 0.4)) +
       geom_segment(data = l[l$key_shown, ], aes(x = xe, xend = xl, y = y, yend = yl), colour = "grey60", linewidth = 0.3) +
-      geom_line(aes(colour = solver, linetype = solver, linewidth = solver)) +
+      geom_line(data = transform(z, y = ifelse(open, NA_real_, y)),
+                aes(colour = solver, linetype = solver, linewidth = solver), na.rm = TRUE) +
       geom_point(aes(colour = solver, shape = solver, fill = fill), size = 2.3, stroke = 0.8) +
       geom_point(data = z[z$cross, ], shape = 4, size = 1.6, stroke = 0.8, colour = "grey10") +
       geom_label(data = l, aes(x = xt, y = yl, label = solver, fontface = ifelse(solver == "sparsenal", "bold", "plain")),
@@ -172,15 +176,14 @@ draw_package_scaling <- function(scal, keys, axis, measures = c("matched", "obje
 
 # Ratio of the fastest other package's time to sparsenal's at each point, for
 # the measures given (one row per point and measure); reached_o = FALSE when no
-# other package met the measure (then the ratio is a lower bound, see
-# scaling_long).
+# other package met the measure. Only comparisons of complete paths have a ratio.
 scaling_speedup <- function(scal, measures = c("matched", "objective")) {
   d <- scaling_long(scal, measures, fastest = TRUE)
   s <- d[d$solver == "sparsenal", c("key", "n", "p", "measure", "seconds", "reached")]
   o <- d[d$solver != "sparsenal", c("key", "n", "p", "measure", "seconds", "reached", "who")]
   m <- merge(s, o, by = c("key", "n", "p", "measure"), suffixes = c("_s", "_o"))
   stopifnot(nrow(m) == nrow(s), !any(duplicated(m[, c("key", "n", "p", "measure")])))
-  m$speedup <- m$seconds_o / m$seconds_s
+  m$speedup <- ifelse(m$reached_o & m$reached_s, m$seconds_o / m$seconds_s, NA_real_)
   m
 }
 
@@ -195,13 +198,19 @@ scaling_fastest <- function(scal, meas) {
     t4 <- scal$table[scal$table$target == 1e-4, ]
     data.frame(t4[, c("key", "n", "p", "solver", "seconds", "reached")], gap = NA_real_, kkt = t4$accuracy)
   } else scal$measures[scal$measures$measure == meas, c("key", "n", "p", "solver", "seconds", "reached", "gap", "kkt")]
+  d$reached <- d$reached & is.finite(d$kkt) & is.finite(d$seconds) & d$seconds > 0
+  if (meas == "default") {
+    missing <- scal$measures$missing[scal$measures$measure == "default"]
+    d$reached <- d$reached & missing %in% 0L
+  }
   s <- d[d$solver == "sparsenal", c("key", "n", "p", "seconds", "reached", "gap", "kkt")]
   o <- d[d$solver != "sparsenal" & d$reached & is.finite(d$kkt), ]
   o <- o[order(o$seconds), ]
   o <- o[!duplicated(o[, c("key", "n", "p")]), c("key", "n", "p", "solver", "seconds", "gap", "kkt")]
   m <- merge(s, o, by = c("key", "n", "p"), all.x = TRUE, suffixes = c("_s", "_c"))
   names(m)[names(m) == "reached"] <- "reached_s"
-  m$reached_c <- !is.na(m$solver); m$ratio <- m$seconds_c / m$seconds_s
+  m$reached_c <- !is.na(m$solver)
+  m$ratio <- ifelse(m$reached_s & m$reached_c, m$seconds_c / m$seconds_s, NA_real_)
   m[order(m$key, m$n, m$p), ]
 }
 
@@ -227,6 +236,49 @@ census_speedup <- function(tab, measures = c("matched", "objective")) {
 census_design_labels <- c(easy = "easy", corr = "correlated", wide = "wide", tall = "tall", large = "large",
                           sepa = "separable", sparse = "sparse x", tecator = "Tecator")
 census_family_labels <- c(gaussian = "Gaussian", binomial = "Logistic", poisson = "Poisson")
+
+# The README figure and table use the same slice of the 30-value graph study.
+# Return every run, including fits stopped at the time limit. The article
+# also uses the runs at other sample sizes.
+graph_fusion_runs <- function(study) {
+  graphs <- c(tree = "Binary tree", grid = "Square grid", map = "Nearest-neighbor map")
+  sizes <- c(100, 400, 900, 1600, 2500)
+  b <- subset(study$table, n == 3000 & pattern %in% names(graphs))
+  stopifnot(study$lambdas == 30, study$cap == 600, setequal(b$p, sizes),
+            setequal(b$solver, c("sparsenal", "genlasso")), setequal(b$pattern, names(graphs)),
+            all(table(b$solver, b$pattern, b$p) == 1), !anyNA(b$finished),
+            all(is.finite(b$seconds)), all(b$seconds > 0),
+            all(b$seconds[!b$finished] >= study$cap), all(grepl("time limit", b$message[!b$finished])))
+  b$graph <- factor(graphs[b$pattern], levels = unname(graphs))
+  b$solver <- factor(b$solver, levels = c("sparsenal", "genlasso"))
+  b[order(b$graph, b$p, b$solver), ]
+}
+
+# Other 30-value comparisons in the same study. Use all signal and image
+# sizes and the same predictor counts as the tree, grid and map regressions.
+# A time limit contributes to the denominator but never to a time ratio.
+fusion_times <- function(study, kind) {
+  stopifnot(kind %in% c("image", "signal", "line"))
+  z <- study$table[study$table$pattern == kind, ]
+  if (kind == "line") z <- z[z$n == 3000, ]
+  sizes <- switch(kind, image = c(20, 30, 50, 70, 100, 200, 300)^2,
+                  signal = c(1000, 3000, 10000, 30000, 1e5, 3e5, 1e6),
+                  line = c(100, 400, 900, 1600, 2500))
+  packages <- c("sparsenal", "genlasso", if (kind != "line") "flsa", if (kind != "image") "fusednet")
+  stopifnot(study$lambdas == 30, study$cap == 600,
+            setequal(z$solver, packages), setequal(z$p, sizes),
+            kind == "line" || all(z$p == z$n), all(table(z$p, z$solver) == 1),
+            !anyNA(z$finished), all(is.finite(z$seconds)), all(z$seconds > 0),
+            all(z$seconds[!z$finished] >= study$cap), all(grepl("time limit", z$message[!z$finished])))
+  z$seconds[!z$finished] <- NA_real_
+  out <- data.frame(p = sizes)
+  for (pkg in packages) {
+    part <- z[z$solver == pkg, ]
+    out[[pkg]] <- part$seconds[match(sizes, part$p)]
+  }
+  stopifnot(!anyNA(out$sparsenal))
+  out
+}
 
 # Fused lasso on trees, grids and maps (fused_n.rds): genlasso's time over
 # sparsenal's, one row per size; `finished` is FALSE where genlasso was stopped,

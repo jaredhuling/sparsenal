@@ -20,7 +20,7 @@ GUARD = $(call guard,4000)
 	benchmark benchmark-quick benchmark-summary benchmark-scaling benchmark-scaling-quick \
 	benchmark-census-cell benchmark-census-import benchmark-defaults benchmark-defaults-quick \
 	benchmark-overlap benchmark-overlap-quick benchmark-broad benchmark-broad-quick benchmark-broad-summary \
-	benchmark-census-path-summary benchmark-selection benchmark-structured benchmark-structured-quick benchmark-overlap-n \
+	benchmark-census-path-summary benchmark-selection benchmark-decisions benchmark-structured benchmark-structured-quick benchmark-overlap-n \
 	benchmark-fused-n benchmark-overlap-matched benchmark-accelerate benchmark-fused \
 	readme readme-render logo
 help:
@@ -76,14 +76,15 @@ help:
 	@echo "  benchmark-fused-n   fused lasso on trees, grids, maps, lines, images, signals and trends as n and p grow (one process per package and size); quiet machine, several hours"
 	@echo "  benchmark-overlap-matched  the direct overlapping group lasso with vennLasso at tighter tolerances (one process per family and n); quiet machine, about two hours"
 	@echo "  benchmark-accelerate  sparsenal with Apple's Accelerate library off and on at every scaling point (one process per point); Mac with an Apple processor, quiet machine"
-	@echo "  benchmark-fused     fused lasso scaling points of sparsenal and fusednet into results/benchmark/scaling.rds; needs benchmark-accelerate, quiet machine"
+	@echo "  benchmark-fused     fused lasso scaling points of sparsenal and fusednet into results/benchmark/scaling.rds; needs benchmark-defaults, quiet machine"
 	@echo "  benchmark-defaults  accuracy and time at each package's default (scaling points and census lasso cells); quiet machine"
 	@echo "  benchmark-defaults-quick  reduced smoke run, output to analysis/benchmark/output/defaults-quick/"
 	@echo "  benchmark-broad     speed against every major package (census lasso cells, lasso and group lasso scaling points, default fits), then its summary; quiet machine, about 15 hours"
 	@echo "  benchmark-broad-quick  reduced smoke run of the same stages, output to the -quick folders"
 	@echo "  benchmark-broad-summary  README table and figure, results/benchmark/broad.rds, from the cached blocks"
 	@echo "  benchmark-census-path-summary  lasso census path cells of every package into results/benchmark/census_path.rds (README census figure, benchmark article)"
-	@echo "  benchmark-selection selected sets of loose and strict lasso paths against the scaling references (README); needs the benchmark-scaling blocks"
+	@echo "  benchmark-selection selected sets on the lasso paths (requires benchmark-scaling)"
+	@echo "  benchmark-decisions lasso prediction and model selection (requires benchmark-selection)"
 	@echo "  readme              README figures and facts (null simulation included), then render README.Rmd"
 	@echo "  readme-render       render README.Rmd from the existing figures and facts"
 	@echo "  logo                package hex sticker (man/figures/logo.png)"
@@ -271,11 +272,13 @@ benchmark-summary:
 
 # Scaling in n and p at matched accuracy (README scaling figure); several hours.
 benchmark-scaling:
-	$(BENCH_GUARD) Rscript analysis/benchmark/scaling.R
+	$(call guard,9000) Rscript analysis/benchmark/scaling.R --retime=targets --max-n=100000
+	$(call guard,9000) Rscript analysis/benchmark/defaults.R --part=scaling --max-n=100000
 	$(GUARD) Rscript analysis/benchmark/summarize_scaling.R
 
 benchmark-scaling-quick:
-	$(BENCH_GUARD) Rscript analysis/benchmark/scaling.R --quick
+	$(BENCH_GUARD) Rscript analysis/benchmark/scaling.R --quick --retime=targets
+	$(BENCH_GUARD) Rscript analysis/benchmark/defaults.R --quick --part=scaling
 	$(GUARD) Rscript analysis/benchmark/summarize_scaling.R --quick
 
 # Lasso census (README speed figure and the benchmark article's
@@ -367,13 +370,13 @@ benchmark-overlap-matched:
 # output/accelerate/. The Linux blocks of the same table come from
 # accelerate.R --linux=<BLAS> <point> run on Linux and copied to that folder.
 KEYS = lasso_gaussian lasso_binomial group_gaussian mcp_gaussian huber_lasso
-APPLE_POINTS = $(foreach k,$(KEYS),$(foreach n,1000 3000 10000 30000 100000 300000,$(k)_n$(n)_p1000) \
+APPLE_POINTS = $(foreach k,$(KEYS),$(foreach n,1000 3000 10000 30000 100000,$(k)_n$(n)_p1000) \
 	$(foreach p,3000 10000 30000,$(k)_n1000_p$(p))) $(FUSED_POINTS)
-FUSED_POINTS = $(foreach n,1000 3000 10000 30000 100000 300000,fused_regression_n$(n)_p500) \
+FUSED_POINTS = $(foreach n,1000 3000 10000 30000 100000,fused_regression_n$(n)_p500) \
 	$(foreach p,100 300 1000 3000,fused_regression_n3000_p$(p)) $(foreach n,1000 3000 10000 30000 100000,fused_signal_n$(n)_p$(n))
 benchmark-accelerate:
 	for c in $(APPLE_POINTS); do \
-	  $(QUIET_WAIT); $(call guard,16000) Rscript analysis/benchmark/accelerate.R $$c; \
+	  $(QUIET_WAIT); $(call guard,9000) Rscript analysis/benchmark/accelerate.R $$c || exit 1; \
 	done
 	$(GUARD) Rscript analysis/benchmark/accelerate.R --merge
 
@@ -381,14 +384,14 @@ benchmark-accelerate:
 # times are kept, because its longest path takes about eight minutes.
 benchmark-fused:
 	$(QUIET_WAIT)
-	$(BENCH_GUARD) Rscript analysis/benchmark/scaling.R --keys=fused_signal,fused_regression --solvers=sparsenal,fusednet --out=scaling-fused
-	$(GUARD) Rscript analysis/benchmark/refresh_fused.R --blocks=analysis/benchmark/output/scaling-fused --accelerate=analysis/benchmark/output/accelerate
+	$(BENCH_GUARD) Rscript analysis/benchmark/scaling.R --keys=fused_signal,fused_regression --solvers=sparsenal,fusednet --out=scaling-fused --max-n=100000 --retime=targets
+	$(GUARD) Rscript analysis/benchmark/refresh_fused.R --blocks=analysis/benchmark/output/scaling-fused --defaults=analysis/benchmark/output/defaults/scaling
 
 # Accuracy and time at each package's default setting (README table and the
 # top rows of the scaling figures). Wall times; quiet machine; about 1 to 2 hours
 # when the scaling reference blocks are cached.
 benchmark-defaults:
-	$(BENCH_GUARD) Rscript analysis/benchmark/defaults.R
+	$(call guard,9000) Rscript analysis/benchmark/defaults.R --max-n=100000
 
 benchmark-defaults-quick:
 	$(BENCH_GUARD) Rscript analysis/benchmark/defaults.R --quick
@@ -441,14 +444,18 @@ benchmark-selection:
 	$(GUARD) Rscript analysis/benchmark/selection/summarize_study.R
 	$(GUARD) Rscript analysis/benchmark/summarize_selection.R
 
+# User decisions in the lasso study. Run the ten selection checks first.
+benchmark-decisions:
+	$(BENCH_GUARD) Rscript analysis/benchmark/selection/decisions.R
+
 # Package README (README.Rmd at the package root). figures.R draws the
 # inference figure (its null simulation takes about 10 minutes) and writes the
 # facts the README reads; structures_fig.R draws the opening figure;
 # penalty_icons.R the pictures in the penalty table;
-# speed_fig.R draws the headline speed figure and time_fig.R the figure of time
-# against n, both from the results of benchmark-scaling, benchmark-fused-n and
-# benchmark-overlap-matched, and structured_fig.R the figure of structured
-# penalties from those of benchmark-structured.
+# speed_fig.R draws the graph and relative time figures at both widths from
+# benchmark-fused-n and benchmark-scaling. time_fig.R uses benchmark-scaling
+# for time against n. structured_fig.R uses benchmark-structured.
+
 readme:
 	$(GUARD) Rscript analysis/readme/figures.R
 	$(GUARD) Rscript analysis/readme/structures_fig.R
