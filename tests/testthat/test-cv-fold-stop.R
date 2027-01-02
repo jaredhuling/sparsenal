@@ -9,8 +9,10 @@ test_that("fold.stop leaves the curve unchanged on the fitted prefix", {
   y <- rbinom(n, 1, plogis(x[, 1] - x[, 2] + 0.5 * x[, 3]))
   foldid <- rep_len(1:5, n)
   full <- cv.sparsenal(x, y, family = "binomial", foldid = foldid, lambda.min.ratio = 1e-4, threads = 1)
-  early <- cv.sparsenal(x, y, family = "binomial", foldid = foldid, lambda.min.ratio = 1e-4, threads = 1,
-                        control = list(fold.stop = TRUE))
+  warnings <- capture_warnings(
+    early <- cv.sparsenal(x, y, family = "binomial", foldid = foldid,
+                          lambda.min.ratio = 1e-4, threads = 1, control = list(fold.stop = TRUE))
+  )
   fs <- early$workflow_spec$fold_stop
   expect_null(full$workflow_spec$fold_stop)
   expect_equal(fs$patience, 5L)
@@ -22,6 +24,17 @@ test_that("fold.stop leaves the curve unchanged on the fitted prefix", {
   expect_equal(early$cvsd[seq_len(m)], full$cvsd[seq_len(m)], tolerance = 1e-5)
   expect_true(all(is.na(early$cvm[-seq_len(m)])))
   expect_false(any(early$eligible[-seq_len(m)]))
+  # Penalties outside the fitted prefix are ineligible by design.
+  expect_true(all(early$eligible[seq_len(m)]))
+  expect_false(any(grepl("not certified", warnings)))
+  d <- sparsenal_diagnostics(early, folds = TRUE)
+  expect_equal(nrow(d), length(early$lambda) + 5L * m)
+  expect_identical(d$eligible[d$sample == "full"], early$eligible)
+  for (i in seq_len(5L)) {
+    use <- d$sample == paste0("fold-", i)
+    expect_equal(d$lambda[use], early$lambda[seq_len(m)])
+    expect_identical(d$eligible[use], early$eligible[seq_len(m)])
+  }
   expect_identical(early$lambda.min, full$lambda.min)
   expect_identical(early$lambda.1se, full$lambda.1se)
   # print() notes the truncation; the default prints no such line

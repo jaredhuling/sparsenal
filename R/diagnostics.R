@@ -450,6 +450,8 @@
 #'   feasibility and a conditional numerical primal-dual gap. Their augmented
 #'   Gaussian subsolver status is reported separately.
 #' @param folds include training-fold diagnostics for a CV object (default FALSE).
+#'   When `fold.stop` ends the training paths early, the full sample retains
+#'   the entire path. Each fold contributes rows only for the penalties fitted.
 #' @return A data frame, one row per path point and sample. `sample` is `"full"`
 #'   or a fold label. CV rows additionally record selection eligibility. A
 #'   stationarity certificate does not establish a global nonconvex optimum.
@@ -496,9 +498,13 @@ sparsenal_diagnostics <- function(object,folds=FALSE) {
 .append_fold_diagnostics <- function(out, object, folds) {
   out$eligible <- object$eligible
   if (isTRUE(folds) && length(object$fold_diagnostics$paths)) {
+    # All folds use the same prefix of the full path when fold.stop applies.
+    eligible <- object$eligible
+    fs <- object$workflow_spec$fold_stop
+    if (isTRUE(fs$stopped)) eligible <- eligible[seq_len(fs$fitted)]
     pieces <- lapply(seq_along(object$fold_diagnostics$paths),function(k) {
       d <- object$fold_diagnostics$paths[[k]]
-      d$eligible <- object$eligible
+      d$eligible <- eligible
       cbind(sample=paste0("fold-",k),d,stringsAsFactors=FALSE)
     })
     # A reduced problem can use a different solver in each fold.

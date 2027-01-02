@@ -242,9 +242,13 @@ response-scale predictions from \code{sparsenal.fit} need \code{newoffset = offs
 Poisson thinning fits.
 
 Only lambdas certified on the full data and every training fold
-are eligible for selection. Other curve entries are \code{NA}, with a warning;
-if none are eligible the call errors. Inspect \code{eligible} and \code{fold_diagnostics} when
-increasing solver budgets or changing a grid. ALO additionally requires
+are eligible for selection. A fit that fails its numerical checks
+gives a warning. If \code{fold.stop} ends the fold paths early, later
+penalties have no validation estimate. These entries also have
+\code{cvm = NA} and \code{eligible = FALSE}. See \code{workflow_spec$fold_stop} for
+the number of penalties fitted in each fold. If no penalty is eligible,
+the call stops with an error. Inspect \code{eligible} and \code{fold_diagnostics}
+when increasing solver budgets or changing a grid. ALO additionally requires
 valid observed curvature and held-out predictions; otherwise it falls
 back to exact K-fold validation.
 \code{fold_diagnostics$paths} and \verb{$specifications} retain each training fit's

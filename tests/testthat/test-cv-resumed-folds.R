@@ -52,6 +52,9 @@ test_that("fold.stop = 'auto' keeps the curve and the selected values", {
   expect_null(b$workflow_spec$fold_stop)
   expect_equal(nrow(a$fold_diagnostics$paths[[1]]), s$fitted)
   expect_equal(a$fold_diagnostics$paths[[1]]$lambda, a$lambda[k])
+  diag <- sparsenal_diagnostics(a, folds = TRUE)
+  expect_equal(nrow(diag), length(a$lambda) + 4L * s$fitted)
+  expect_identical(diag$eligible[diag$sample == "fold-1"], a$eligible[k])
   # Threads and an unreachable rule give the same values.
   t2 <- f(threads = 2)
   expect_equal(t2$cvm, a$cvm)

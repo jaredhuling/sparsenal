@@ -22,7 +22,9 @@ Robust fits report an original-Huber numerical audit, including dual
 feasibility and a conditional numerical primal-dual gap. Their augmented
 Gaussian subsolver status is reported separately.}
 
-\item{folds}{include training-fold diagnostics for a CV object (default FALSE).}
+\item{folds}{include training-fold diagnostics for a CV object (default FALSE).
+When \code{fold.stop} ends the training paths early, the full sample retains
+the entire path. Each fold contributes rows only for the penalties fitted.}
 }
 \value{
 A data frame, one row per path point and sample. \code{sample} is \code{"full"}

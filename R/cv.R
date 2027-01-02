@@ -190,9 +190,13 @@
 #'   Poisson thinning fits.
 #'
 #'   Only lambdas certified on the full data and every training fold
-#'   are eligible for selection. Other curve entries are `NA`, with a warning;
-#'   if none are eligible the call errors. Inspect `eligible` and `fold_diagnostics` when
-#'   increasing solver budgets or changing a grid. ALO additionally requires
+#'   are eligible for selection. A fit that fails its numerical checks
+#'   gives a warning. If `fold.stop` ends the fold paths early, later
+#'   penalties have no validation estimate. These entries also have
+#'   `cvm = NA` and `eligible = FALSE`. See `workflow_spec$fold_stop` for
+#'   the number of penalties fitted in each fold. If no penalty is eligible,
+#'   the call stops with an error. Inspect `eligible` and `fold_diagnostics`
+#'   when increasing solver budgets or changing a grid. ALO additionally requires
 #'   valid observed curvature and held-out predictions; otherwise it falls
 #'   back to exact K-fold validation.
 #'   `fold_diagnostics$paths` and `$specifications` retain each training fit's
@@ -752,13 +756,16 @@ cv.sparsenal <- function(x, y, family = "gaussian", penalty = "lasso", lambda = 
                            "limit) at %d fold-lambda pairs in %d of %d training folds; those fold ",
                            "points are Poisson fits."), as.integer(sum(nb_inf)), sum(nb_inf > 0),
                     length(nb_inf)), call. = FALSE)
-  # A lambda at which some fit stopped short of the tolerance is not a
-  # candidate, so the selected lambda can differ from the minimum of the curve.
-  if (any(!eligible) && any(eligible)) {
-    out <- signif(range(master[!eligible]), 3)
+  # Values omitted by fold.stop have FALSE padding in fold_certified.
+  # A failure of the full fit still matters beyond the fitted fold paths.
+  failed <- !eligible
+  if (isTRUE(fold_stop$stopped))
+    failed <- failed & (seq_along(master) <= fold_stop$fitted | !full$certified)
+  if (any(failed) && any(eligible)) {
+    out <- signif(range(master[failed]), 3)
     warning(sprintf(paste0("cv.sparsenal: %d of %d lambda values, between %s and %s, are not certified on the full data ",
                            "or on some training fold; their cvm is NA and they are excluded from lambda.min and lambda.1se. ",
-                           "Inspect eligible and fold_diagnostics."), sum(!eligible), nl, out[1L], out[2L]), call. = FALSE)
+                           "Inspect eligible and fold_diagnostics."), sum(failed), nl, out[1L], out[2L]), call. = FALSE)
   }
   # held-out points where the fit defines no mean (.cv_fold_loss):
   # reason per fold and lambda, 0 valid, 1 non-finite linear predictor, 2
